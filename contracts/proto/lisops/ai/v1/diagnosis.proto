@@ -1,0 +1,154 @@
+syntax = "proto3";
+
+package lisops.ai.v1;
+
+option java_multiple_files = true;
+option java_package = "io.lisops.contracts.ai.v1";
+
+// Contract draft; application stubs are not provided.
+// Java control-plane is the authority for diagnosis events and permissions.
+// Python LangGraph is in-memory only. Lost graph => new diagnosis_id + run_id.
+// Transport: workload mTLS and dedicated service authorization.
+// Metadata: traceparent, x-request-id. IDs and trace context are not credentials.
+//
+// Serialized protobuf limits BEFORE compression; binary KiB, both peers enforce:
+// Diagnose request <=65536 bytes, each DiagnosisEvent <=262144 bytes.
+// Cancel request/response <=65536 bytes each; Health request/response same.
+// No file blobs, raw logs, full prompts, credential or presigned URL fields.
+//
+// Diagnose deadline <=60s for ENTIRE stream, including evidence/tool/model/emit.
+// Total tool calls <=8, INCLUDING initial retrieval; tool <=5s and remaining
+// diagnosis time; LangGraph supersteps <=32. No auto-remediation.
+// Disconnect/cancel propagates to running tools and prevents future tool calls;
+// it cannot roll back an already completed business operation.
+// Cancel deadline <=5s; idempotent by diagnosis_id/run_id; REQUESTED != stopped.
+// Health deadline <=2s; no model invocation or expensive dependency probes.
+//
+// gRPC error mapping: bad fields INVALID_ARGUMENT; size/budget RESOURCE_EXHAUSTED;
+// missing identity UNAUTHENTICATED; scope denied PERMISSION_DENIED; caller cancel
+// CANCELLED; timeout DEADLINE_EXCEEDED; incompatible/reused run FAILED_PRECONDITION;
+// unavailable process UNAVAILABLE; sanitized unexpected fault INTERNAL.
+// A stream may fail after prior events. Success requires validated conclusion +
+// final SUCCEEDED event + OK trailer; EOF alone is not success or execution permit.
+// Python sends ordered candidates; Java validates/deduplicates and persists facts.
+service DiagnosisService {
+  rpc Diagnose(DiagnoseRequest) returns (stream DiagnosisEvent);
+  rpc Cancel(CancelRequest) returns (CancelResponse);
+  rpc Health(HealthRequest) returns (HealthResponse);
+}
+
+message DiagnoseRequest {
+  string diagnosis_id = 1;
+  string run_id = 2;
+  string host_id = 3;
+  string case_type = 4; // CPU / MEMORY / DISK allowlist, never an arbitrary prompt.
+  int64 window_start_unix_ms = 5;
+  int64 window_end_unix_ms = 6;
+  string evidence_snapshot_id = 7; // Immutable Java-authorized evidence scope.
+  string policy_version = 8;
+  string trace_id = 9; // Must match validated traceparent.
+  uint32 tool_call_budget = 10; // 1..8 including initial evidence retrieval.
+  uint32 superstep_budget = 11; // 1..32.
+  reserved 12, 13;
+  reserved "raw_credentials", "shell_command";
+}
+
+// Required IDs are nonempty bounded opaque strings; start < end.
+// No user-selected URL, executable, SQL, filesystem path or credential field.
+message DiagnosisEvent {
+  string diagnosis_id = 1;
+  string run_id = 2;
+  uint64 sequence = 3; // Starts at 1, strictly +1 per run; no graph replay resume.
+  int64 emitted_at_unix_ms = 4;
+  string trace_id = 5;
+  oneof body {
+    Progress progress = 10;
+    EvidenceReference evidence = 11;
+    DiagnosisConclusion conclusion = 12;
+    Terminal terminal = 13;
+  }
+  reserved 6, 7, 8, 9, 14, 15;
+  reserved "raw_log", "chain_of_thought", "credential";
+}
+
+message Progress {
+  string step_code = 1; // Fixed allowlist, never internal model reasoning.
+  uint32 tool_calls_used = 2;
+  uint32 supersteps_used = 3;
+  reserved 4;
+  reserved "internal_reasoning";
+}
+
+message EvidenceReference {
+  string evidence_id = 1;
+  string kind = 2;
+  string source_snapshot_id = 3;
+  string sha256 = 4;
+  reserved 5;
+  reserved "signed_download_url";
+}
+
+message DiagnosisConclusion {
+  string summary = 1;
+  repeated string evidence_ids = 2;
+  string assessment = 3; // FAULT / SPIKE / INSUFFICIENT_EVIDENCE.
+  repeated string recommendation_codes = 4; // Suggestions, never permits.
+  reserved 5;
+  reserved "execute_now";
+}
+
+message Terminal {
+  enum Outcome {
+    OUTCOME_UNSPECIFIED = 0;
+    SUCCEEDED = 1;
+    CANCELLED = 2;
+    FAILED = 3;
+    TIMED_OUT = 4;
+  }
+  Outcome outcome = 1;
+  string reason_code = 2; // Sanitized stable error code, not stack trace.
+  uint32 tool_calls_used = 3;
+  uint32 supersteps_used = 4;
+  reserved 5;
+  reserved "stack_trace";
+}
+
+message CancelRequest {
+  string diagnosis_id = 1;
+  string run_id = 2;
+  string request_id = 3;
+  reserved 4;
+  reserved "force_shell_kill";
+}
+
+message CancelResponse {
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    REQUESTED = 1;
+    ALREADY_TERMINAL = 2;
+    UNKNOWN_RUN = 3;
+  }
+  string diagnosis_id = 1;
+  string run_id = 2;
+  State state = 3;
+  reserved 4;
+  reserved "rolled_back";
+}
+
+message HealthRequest {
+  string service = 1; // Empty or exact lisops.ai.v1.DiagnosisService only.
+  reserved 2;
+  reserved "probe_prompt";
+}
+
+message HealthResponse {
+  enum Status {
+    STATUS_UNSPECIFIED = 0;
+    SERVING = 1;
+    NOT_SERVING = 2;
+  }
+  Status status = 1;
+  string contract_version = 2;
+  reserved 3;
+  reserved "environment_dump";
+}

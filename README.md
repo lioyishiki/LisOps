@@ -1,0 +1,50 @@
+# LisOps
+
+LisOps 是一个基于 Java、Go 和 Python 的分布式 AI 运维平台，面向主机监控、探针管理、任务调度与智能故障诊断。
+
+项目处于早期开发中，目前还没有可运行的业务服务。
+
+## 规划功能
+
+- 主机监控：采集 CPU、内存、磁盘和网络指标，提供趋势查询与告警。
+- 探针管理：管理主机接入、连接状态和探针身份。
+- 任务调度：执行授权范围内的白名单任务，支持即时执行与定时调度。
+- 运维诊断：汇集日志、进程和指标信息，辅助定位故障。
+- AI 分析：通过 LangGraph 编排只读诊断工作流，生成带有证据来源的分析结果。
+- 分布式运行：支持服务拆分、消息驱动和多实例部署。
+
+## 总体架构
+
+![LisOps 总体技术架构（规划）](docs/assets/ops-platform-architecture.png)
+
+Go 探针主动建立 WSS 连接，上报主机数据并接收任务；Java 服务负责认证授权、业务管理、任务调度与连接管理；Python 服务通过 gRPC 提供 AI 诊断能力；Vue 3 前端提供统一操作界面。
+
+主机时序指标计划存入 VictoriaMetrics，业务状态与审计数据存入 PostgreSQL。RabbitMQ 用于异步任务与消息传递，Redis 用于缓存和连接路由，MinIO 用于对象存储。
+
+## 技术栈
+
+| 领域 | 计划采用的技术 |
+| --- | --- |
+| 后端服务 | Java 21、Maven |
+| 主机探针 | Go、WSS |
+| AI 服务 | Python、LangGraph、gRPC |
+| 管理界面 | Vue 3、TypeScript |
+| 业务与向量数据 | PostgreSQL、pgvector |
+| 时序指标 | VictoriaMetrics |
+| 缓存与消息 | Redis、RabbitMQ |
+| 服务注册与配置 | Nacos |
+| 对象存储 | MinIO |
+| 本地部署 | Docker Compose |
+
+## 模块职责
+
+| 目录 | 职责 |
+| --- | --- |
+| `lisops-server` | Java 后端，包括 API 网关、控制服务、探针网关、任务处理与共享契约 |
+| `lisops-agent` | Go 主机探针，负责数据采集与受控任务执行 |
+| `lisops-ai-service` | Python AI 服务，负责诊断工作流与分析结果生成 |
+| `lisops-web` | Web 管理界面 |
+| `contracts` | HTTP、WSS 和 gRPC 的跨语言协议 |
+| `deploy` | 部署配置 |
+| `scripts` | 项目辅助脚本 |
+| `tests` | 集成、端到端及性能测试与合成测试数据 |
