@@ -1,0 +1,2 @@
+# Preserve the checksum-verified license bytes on Windows checkouts.
+deploy/local/minio/LICENSE text eol=lf

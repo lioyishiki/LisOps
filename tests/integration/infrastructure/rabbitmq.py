@@ -1,0 +1,263 @@
+"""AMQP fixtures preserving observed return/confirm callback order."""
+
+from __future__ import annotations
+
+import base64
+import json
+import re
+import uuid
+import urllib.parse
+
+from common import Context, digest, json_body, request
+
+
+def confirmed_publish(ctx: Context, exchange: str, routing_key: str,
+                      event_id: str) -> dict:
+    """Capture Basic.Return and Basic.Ack from the same async protocol channel."""
+    import pika
+
+    attempt = str(uuid.uuid4())
+    generation = str(uuid.uuid4())
+    events = []
+    failure = []
+    connection = None
+    channel = None
+    completed = False
+    parameters = pika.ConnectionParameters(
+        host="127.0.0.1", port=ctx.port("rabbitmq"),
+        virtual_host=ctx.env.get("RABBITMQ_DEFAULT_VHOST", "/"),
+        credentials=pika.PlainCredentials(ctx.secret("RABBITMQ_DEFAULT_USER"),
+                                          ctx.secret("RABBITMQ_DEFAULT_PASS")),
+        connection_attempts=1, socket_timeout=8, stack_timeout=12,
+        blocked_connection_timeout=10, heartbeat=20)
+
+    def stop(error=None):
+        nonlocal completed
+        if completed:
+            return
+        completed = True
+        if error:
+            failure.append(error)
+        if connection and connection.is_open:
+            connection.close()
+        elif connection:
+            connection.ioloop.stop()
+
+    def returned(_channel, method, properties, body):
+        returned_attempt = (properties.headers or {}).get("publishAttemptId")
+        events.append({"order": len(events) + 1, "method": "Basic.Return",
+                       "publish_attempt_id": returned_attempt,
+                       "event_id": properties.message_id,
+                       "reply_code": method.reply_code, "payload_sha256": digest(body)})
+
+    def confirmation(frame):
+        method = frame.method
+        events.append({"order": len(events) + 1, "method": method.NAME,
+                       "channel_generation": generation, "delivery_tag": method.delivery_tag,
+                       "multiple": bool(method.multiple), "publish_sequence": 1})
+        stop()
+
+    def ready(_frame):
+        channel.basic_publish(
+            exchange=exchange, routing_key=routing_key, body=ctx.payload, mandatory=True,
+            properties=pika.BasicProperties(delivery_mode=2, content_type="application/octet-stream",
+                                            message_id=event_id,
+                                            headers={"publishAttemptId": attempt}))
+
+    def opened_channel(result):
+        nonlocal channel
+        channel = result
+        channel.add_on_return_callback(returned)
+        channel.add_on_close_callback(lambda _channel, _reason: stop("channel_closed"))
+        channel.confirm_delivery(confirmation, callback=ready)
+
+    def opened(result):
+        result.channel(on_open_callback=opened_channel)
+
+    def closed(result, _reason):
+        if not completed:
+            failure.append("connection_closed_before_confirm")
+        result.ioloop.stop()
+
+    connection = pika.SelectConnection(parameters, on_open_callback=opened,
+                                       on_open_error_callback=lambda _connection, _error: stop("connect_failed"),
+                                       on_close_callback=closed)
+    connection.ioloop.call_later(15, lambda: stop("confirm_timeout"))
+    try:
+        connection.ioloop.start()
+    finally:
+        connection.ioloop.close()
+    ctx.check("rabbitmq", "publish_confirm_received", not failure and any(
+        item["method"] == "Basic.Ack" and item["delivery_tag"] == 1 for item in events),
+        publish_attempt_id=attempt, event_id=event_id, channel_generation=generation,
+        publish_sequence=1, mandatory=True, delivery_mode=2, protocol_events=events,
+        failure_codes=failure)
+    returned_events = [item for item in events if item["method"] == "Basic.Return"]
+    for item in returned_events:
+        ctx.check("rabbitmq", "return_correlates_to_same_publish_attempt",
+                  item["publish_attempt_id"] == attempt and item["event_id"] == event_id and
+                  item["payload_sha256"] == digest(ctx.payload),
+                  publish_attempt_id=attempt, reply_code=item["reply_code"])
+    return {"events": events, "returned": bool(returned_events), "attempt": attempt,
+            "event_id": event_id}
+
+
+def rabbitmq(ctx: Context) -> None:
+    import pika
+
+    service = "rabbitmq"
+    vhost = ctx.env.get("RABBITMQ_DEFAULT_VHOST", "/")
+    exchange = "lisops.check." + ctx.token
+    queue = exchange
+    routing_key = "fixture"
+    credential = base64.b64encode((ctx.secret("RABBITMQ_DEFAULT_USER") + ":" +
+                                   ctx.secret("RABBITMQ_DEFAULT_PASS")).encode()).decode()
+    headers = {"Authorization": "Basic " + credential}
+    encoded_vhost = urllib.parse.quote(vhost, safe="")
+
+    def management(path, wrong=False):
+        used_headers = headers
+        if wrong:
+            invalid = base64.b64encode((ctx.secret("RABBITMQ_DEFAULT_USER") +
+                                       ":invalid-" + ctx.token).encode()).decode()
+            used_headers = {"Authorization": "Basic " + invalid}
+        return request(ctx.url("rabbitmq_management", path), headers=used_headers)
+
+    status, body = management("/api/overview")
+    ctx.check(service, "management_authenticated", status == 200, http_status=status)
+    actual_version = str(json_body(body).get("rabbitmq_version", ""))
+    major = actual_version.split(".")[0]
+    ctx.check(service, "server_major_version", major == "4", major=major)
+    expected_version = ctx.expected_version(service)
+    ctx.check(service, "server_version", actual_version == expected_version,
+              expected=expected_version, actual=actual_version)
+    parameters = pika.ConnectionParameters(
+        host="127.0.0.1", port=ctx.port(service), virtual_host=vhost,
+        credentials=pika.PlainCredentials(ctx.secret("RABBITMQ_DEFAULT_USER"),
+                                          ctx.secret("RABBITMQ_DEFAULT_PASS")),
+        connection_attempts=1, socket_timeout=8, blocked_connection_timeout=10, heartbeat=20)
+    connection = pika.BlockingConnection(parameters)
+    try:
+        channel = connection.channel()
+        ctx.check(service, "amqp_connection", channel.is_open,
+                  amqp_port=ctx.port(service), management_port=ctx.port("rabbitmq_management"))
+        if ctx.mode == "probe":
+            return
+        if ctx.mode == "cleanup":
+            # Delete only names deterministically derived from this isolated run.
+            for kind, resource in (("queues", queue), ("exchanges", exchange)):
+                path = "/api/" + kind + "/" + encoded_vhost + "/" + urllib.parse.quote(resource, safe="")
+                status, _ = request(ctx.url("rabbitmq_management", path), method="DELETE", headers=headers)
+                ctx.check(service, kind + "_delete", status in (204, 404), http_status=status)
+                status, _ = management(path)
+                ctx.check(service, kind + "_fixture_removed", status == 404, http_status=status)
+            return
+
+        if ctx.mode == "prepare":
+            status, _ = management("/api/queues/" + encoded_vhost + "/" +
+                                   urllib.parse.quote(queue, safe=""))
+            ctx.check(service, "fixture_does_not_preexist", status == 404)
+            channel.exchange_declare(exchange=exchange, exchange_type="direct", durable=True,
+                                     auto_delete=False, arguments={})
+            channel.queue_declare(queue=queue, durable=True, exclusive=False,
+                                  auto_delete=False, arguments={})
+            channel.queue_bind(queue=queue, exchange=exchange, routing_key=routing_key)
+        else:
+            ctx.require_prepared(service)
+        topology = {}
+        for kind, resource in (("exchanges", exchange), ("queues", queue)):
+            status, body = management("/api/" + kind + "/" + encoded_vhost + "/" +
+                                      urllib.parse.quote(resource, safe=""))
+            ctx.check(service, kind + "_exists", status == 200)
+            item = json_body(body)
+            arguments = item.get("arguments") or {}
+            effective = item.get("effective_policy_definition") or {}
+            valid = item.get("durable") is True and not item.get("auto_delete", False)
+            if kind == "queues":
+                valid = valid and not item.get("exclusive", False)
+            ctx.check(service, kind + "_durable_topology", valid,
+                      resource_name=resource, durable=item.get("durable"),
+                      auto_delete=item.get("auto_delete"), exclusive=item.get("exclusive", False),
+                      argument_keys=sorted(arguments), effective_policy_keys=sorted(effective),
+                      arguments_sha256=digest(json.dumps(arguments, sort_keys=True)))
+            ctx.check(service, kind + "_no_alternate_exchange",
+                      not any(key in arguments or key in effective
+                              for key in ("alternate-exchange", "alternate_exchange")))
+            topology[kind] = {"name": resource, "durable": True, "auto_delete": False,
+                              "exclusive": False, "arguments": arguments if not arguments else
+                              {"keys": sorted(arguments), "sha256": digest(json.dumps(arguments, sort_keys=True))},
+                              "effective_policy_keys": sorted(effective)}
+        policies = []
+        for policy_kind in ("policies", "operator-policies"):
+            status, body = management("/api/" + policy_kind + "/" + encoded_vhost)
+            ctx.check(service, policy_kind + "_readable", status == 200)
+            policies.extend(json_body(body))
+        applied = []
+        no_ae = True
+        for policy in policies:
+            if policy.get("apply-to", "all") in ("all", "exchanges") and re.search(
+                    policy.get("pattern", ""), exchange):
+                definition = policy.get("definition", {})
+                no_ae = no_ae and not any(key in definition for key in
+                                         ("alternate-exchange", "alternate_exchange"))
+                applied.append({"name_sha256": digest(policy.get("name", "")),
+                                "definition_keys": sorted(definition),
+                                "definition_sha256": digest(json.dumps(definition, sort_keys=True))})
+        ctx.check(service, "no_policy_injected_alternate_exchange", no_ae,
+                  applicable_policies=applied, policies_examined=len(policies))
+        status, body = management("/api/bindings/" + encoded_vhost + "/e/" +
+                                  urllib.parse.quote(exchange, safe="") + "/q/" +
+                                  urllib.parse.quote(queue, safe=""))
+        bindings = json_body(body) if status == 200 else []
+        ctx.check(service, "declared_binding_exists", status == 200 and any(
+            binding.get("routing_key") == routing_key and binding.get("arguments") == {}
+            for binding in bindings), exchange=exchange, queue=queue, routing_key=routing_key,
+            binding_arguments={})
+
+        def queue_count() -> int:
+            return channel.queue_declare(queue=queue, passive=True).method.message_count
+
+        if ctx.mode == "prepare":
+            status, _ = management("/api/overview", wrong=True)
+            ctx.check(service, "wrong_credentials_rejected", status == 401, http_status=status)
+            channel.queue_unbind(queue=queue, exchange=exchange, routing_key=routing_key)
+            negative = confirmed_publish(ctx, exchange, routing_key, ctx.token + "-unrouted")
+            methods = [item["method"] for item in negative["events"]]
+            ctx.check(service, "unbound_return_then_ack_same_attempt",
+                      methods == ["Basic.Return", "Basic.Ack"] and queue_count() == 0,
+                      protocol_events=negative["events"], target_queue_messages=queue_count(),
+                      routing_outcome="unroutable")
+            channel.queue_bind(queue=queue, exchange=exchange, routing_key=routing_key)
+            restored = confirmed_publish(ctx, exchange, routing_key, ctx.token + "-restored")
+            ctx.check(service, "restored_binding_routes", not restored["returned"] and queue_count() == 1)
+            method, properties, actual = channel.basic_get(queue=queue, auto_ack=False)
+            ctx.check(service, "restored_message_received", method is not None and actual == ctx.payload and
+                      properties.message_id == restored["event_id"] and
+                      (properties.headers or {}).get("publishAttemptId") == restored["attempt"],
+                      sha256=digest(actual or b""), event_id=properties.message_id if properties else None)
+            channel.basic_ack(delivery_tag=method.delivery_tag)
+            ctx.check(service, "restored_message_manual_ack", queue_count() == 0)
+            stable = confirmed_publish(ctx, exchange, routing_key, ctx.token + "-persistent")
+            ctx.check(service, "persistent_message_queued", not stable["returned"] and queue_count() == 1,
+                      messages=queue_count())
+            ctx.mark_prepared(service, exchange=exchange, queue=queue, routing_key=routing_key,
+                              vhost_sha256=digest(vhost), event_id=stable["event_id"],
+                              publish_attempt_id=stable["attempt"], payload_sha256=digest(ctx.payload),
+                              topology=topology)
+            return
+
+        fixture = ctx.require_prepared(service)
+        count = queue_count()
+        ctx.check(service, "restart_message_count", count == 1, messages=count)
+        method, properties, actual = channel.basic_get(queue=queue, auto_ack=False)
+        valid = (method is not None and actual == ctx.payload and properties.delivery_mode == 2 and
+                 properties.message_id == fixture["event_id"] and
+                 (properties.headers or {}).get("publishAttemptId") == fixture["publish_attempt_id"])
+        ctx.check(service, "restart_message_integrity", valid, sha256=digest(actual or b""),
+                  event_id=properties.message_id if properties else None)
+        channel.basic_ack(delivery_tag=method.delivery_tag)
+        ctx.check(service, "restart_message_manual_ack", queue_count() == 0,
+                  delivery_tag=method.delivery_tag, auto_ack=False, messages=queue_count())
+    finally:
+        if connection.is_open:
+            connection.close()

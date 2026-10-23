@@ -2,7 +2,22 @@
 
 LisOps 是一个基于 Java、Go 和 Python 的分布式 AI 运维平台，面向主机监控、探针管理、任务调度与智能故障诊断。
 
-项目处于早期开发中，目前还没有可运行的业务服务。
+项目处于早期开发中，已提供六项开发依赖的本地部署、诊断和恢复脚本，业务服务仍在开发。
+
+## 本地运行
+
+本地环境包含 PostgreSQL + pgvector、Redis、RabbitMQ、Nacos、VictoriaMetrics 和 MinIO。所有宿主端口仅绑定 `127.0.0.1`，凭证由初始化脚本随机生成。
+
+需要 Linux 容器模式的 Docker Desktop、PowerShell 7、Git、Go 1.27.3、Python 3.12 和可用网络；Docker 资源至少为 4 CPU、14 GiB 内存，数据盘至少保留 64 GiB 空间。
+
+```powershell
+pwsh -File deploy/local/init-local.ps1
+pwsh -File deploy/local/preflight-local.ps1
+pwsh -File deploy/local/build-minio.ps1
+pwsh -File deploy/local/start-local.ps1
+```
+
+MinIO 首次运行需要从锁定源码构建。完整端口、认证、诊断、停止恢复及隔离验证说明见[本地运行手册](deploy/local/README.md)。
 
 ## 规划功能
 
