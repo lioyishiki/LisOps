@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "platform": "linux/amd64",
+  "requiredTools": {
+    "dockerMinimum": "27.0.0",
+    "composeMinimum": "2.30.0",
+    "goVersion": "1.27.3",
+    "pythonVersion": "3.12"
+  },
+  "resources": {
+    "minimumDockerCpus": 4,
+    "minimumDockerMemoryGiB": 14,
+    "minimumFreeDiskGiB": 64,
+    "containerMemoryMiBTotal": 5888
+  },
+  "ports": [
+    15432,
+    16379,
+    15673,
+    15672,
+    18080,
+    18848,
+    19848,
+    18428,
+    19000,
+    19001
+  ],
+  "services": {
+    "postgres": {
+      "reference": "pgvector/pgvector@sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a",
+      "version": "16.15",
+      "platform": "linux/amd64",
+      "pgvectorVersion": "0.8.7"
+    },
+    "redis": {
+      "reference": "redis@sha256:98561ce71de3f1126e799d127a7700e8057264c9ae34cb12e662ff4d6fbefd3f",
+      "version": "8.2.10",
+      "platform": "linux/amd64"
+    },
+    "rabbitmq": {
+      "reference": "rabbitmq@sha256:8f7cd1fddbfb94b28d6adc956de2f4e6b99f67fe151f04ee97e097e814fb75ab",
+      "version": "4.4.0",
+      "platform": "linux/amd64"
+    },
+    "nacos": {
+      "reference": "nacos/nacos-server@sha256:1c191c30c8cd5ff2a72bf576555dbaa57a616378c55168651a74aefadedf7708",
+      "version": "3.2.4",
+      "platform": "linux/amd64"
+    },
+    "minio": {
+      "reference": "lisops/minio:RELEASE.2025-10-15T17-29-55Z-local",
+      "version": "RELEASE.2025-10-15T17-29-55Z",
+      "sourceLock": "minio/source.lock.json",
+      "pullPolicy": "never",
+      "runtimeUid": 10001,
+      "runtimeGid": 10001
+    },
+    "victoriametrics": {
+      "reference": "victoriametrics/victoria-metrics@sha256:c7884f32920dd45a9d86542a717227e63af03e060e53bbf8031e6e6fd0e1e05d",
+      "version": "1.154.1",
+      "platform": "linux/amd64",
+      "retentionPeriod": "7d"
+    }
+  }
+}

@@ -3,6 +3,7 @@
 !.env.example
 !.env.*.example
 .venv/
+.local/
 __pycache__/
 .build/
 node_modules/
@@ -20,6 +21,11 @@ docs/development/evidence/**/raw/
 /docs/product/
 /scripts/check-development-docs.py
 /scripts/check-p00-baseline.py
+/scripts/verify-phase.ps1
 
 # Local collaboration instructions
 /AGENTS.md
+
+# Generated local image build metadata
+/deploy/local/minio/build-info.json
+/deploy/local/minio/dependencies.json

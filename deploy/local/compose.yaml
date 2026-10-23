@@ -1,0 +1,153 @@
+name: lisops-local
+
+x-common: &common
+  restart: unless-stopped
+  networks: [lisops]
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  postgres:
+    <<: *common
+    image: pgvector/pgvector@sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a
+    platform: linux/amd64
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB required}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    command: [postgres, -c, max_connections=100, -c, shared_buffers=1024MB, -c, statement_timeout=5000, -c, lock_timeout=100]
+    ports: ["127.0.0.1:15432:5432"]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./initdb/001-vector.sql:/docker-entrypoint-initdb.d/001-vector.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 24
+      start_period: 10s
+    mem_limit: 2048m
+    cpus: 2
+
+  redis:
+    <<: *common
+    image: redis@sha256:98561ce71de3f1126e799d127a7700e8057264c9ae34cb12e662ff4d6fbefd3f
+    platform: linux/amd64
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD required}
+    command: [sh, -ec, 'exec redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes --appendfsync always --maxmemory 192mb --maxmemory-policy noeviction']
+    ports: ["127.0.0.1:16379:6379"]
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 24
+    mem_limit: 256m
+    cpus: 0.5
+
+  rabbitmq:
+    <<: *common
+    image: rabbitmq@sha256:8f7cd1fddbfb94b28d6adc956de2f4e6b99f67fe151f04ee97e097e814fb75ab
+    platform: linux/amd64
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:?RABBITMQ_DEFAULT_USER required}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:?RABBITMQ_DEFAULT_PASS required}
+      RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_DEFAULT_VHOST:?RABBITMQ_DEFAULT_VHOST required}
+    ports: ["127.0.0.1:15673:5672", "127.0.0.1:15672:15672"]
+    volumes: [rabbitmq-data:/var/lib/rabbitmq]
+    healthcheck:
+      test: [CMD, rabbitmq-diagnostics, -q, ping]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 20s
+    mem_limit: 512m
+    cpus: 1
+
+  nacos:
+    <<: *common
+    image: nacos/nacos-server@sha256:1c191c30c8cd5ff2a72bf576555dbaa57a616378c55168651a74aefadedf7708
+    platform: linux/amd64
+    environment:
+      MODE: standalone
+      PREFER_HOST_MODE: hostname
+      NACOS_AUTH_ENABLE: "true"
+      NACOS_AUTH_CONSOLE_ENABLE: "true"
+      NACOS_AUTH_ADMIN_ENABLE: "true"
+      NACOS_AUTH_TOKEN: ${NACOS_AUTH_TOKEN:?NACOS_AUTH_TOKEN required}
+      NACOS_AUTH_IDENTITY_KEY: ${NACOS_AUTH_IDENTITY_KEY:?NACOS_AUTH_IDENTITY_KEY required}
+      NACOS_AUTH_IDENTITY_VALUE: ${NACOS_AUTH_IDENTITY_VALUE:?NACOS_AUTH_IDENTITY_VALUE required}
+      JVM_XMS: 256m
+      JVM_XMX: 768m
+      JVM_XMN: 128m
+    ports: ["127.0.0.1:18080:8080", "127.0.0.1:18848:8848", "127.0.0.1:19848:9848"]
+    volumes: [nacos-data:/home/nacos/data, nacos-logs:/home/nacos/logs]
+    healthcheck:
+      test: [CMD-SHELL, 'curl --fail --silent http://127.0.0.1:8848/nacos/v3/admin/core/state/readiness >/dev/null']
+      interval: 10s
+      timeout: 5s
+      retries: 24
+      start_period: 40s
+    mem_limit: 1536m
+    cpus: 1
+
+  victoriametrics:
+    <<: *common
+    image: victoriametrics/victoria-metrics@sha256:c7884f32920dd45a9d86542a717227e63af03e060e53bbf8031e6e6fd0e1e05d
+    platform: linux/amd64
+    command:
+      - -storageDataPath=/storage
+      - -retentionPeriod=7d
+      - -httpListenAddr=:8428
+      - -maxConcurrentInserts=4
+      - -search.maxConcurrentRequests=8
+      - -search.maxQueryDuration=2s
+      - -storage.maxHourlySeries=5000
+      - -storage.maxDailySeries=5000
+    ports: ["127.0.0.1:18428:8428"]
+    volumes: [victoriametrics-data:/storage]
+    healthcheck:
+      test: [CMD, /victoria-metrics-prod, -version]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+    mem_limit: 1024m
+    cpus: 2
+
+  minio:
+    <<: *common
+    image: ${MINIO_IMAGE:?MINIO_IMAGE required}
+    pull_policy: never
+    platform: linux/amd64
+    user: "10001:10001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER required}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD required}
+    command: [server, /data, --console-address, ':9001']
+    ports: ["127.0.0.1:19000:9000", "127.0.0.1:19001:9001"]
+    volumes: [minio-data:/data]
+    healthcheck:
+      test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1:9000/minio/health/ready']
+      interval: 5s
+      timeout: 3s
+      retries: 24
+      start_period: 10s
+    mem_limit: 512m
+    cpus: 1
+
+networks:
+  lisops:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  redis-data:
+  rabbitmq-data:
+  nacos-data:
+  nacos-logs:
+  victoriametrics-data:
+  minio-data:
