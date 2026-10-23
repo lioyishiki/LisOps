@@ -2,7 +2,7 @@
 
 LisOps 是一个基于 Java、Go 和 Python 的分布式 AI 运维平台，面向主机监控、探针管理、任务调度与智能故障诊断。
 
-项目处于早期开发中，已提供六项开发依赖的本地部署、诊断和恢复脚本，业务服务仍在开发。
+项目处于早期开发中，提供六项开发依赖的本地部署、诊断和恢复脚本，以及四个 Java 角色、Python 服务、Go 入口和 Vue 页面壳。登录、主机监控、探针接入、任务调度和真实 AI 推理仍在开发。
 
 ## 本地运行
 
@@ -18,6 +18,16 @@ pwsh -File deploy/local/start-local.ps1
 ```
 
 MinIO 首次运行需要从锁定源码构建。完整端口、认证、诊断、停止恢复及隔离验证说明见[本地运行手册](deploy/local/README.md)。
+
+## 服务基础
+
+Java 角色提供健康、就绪、实例身份和 OpenAPI 导出；共享基础包括配置校验、数据库迁移、基础客户端、结构化日志及指标。Python 通过 gRPC 返回确定的合成诊断结果，并提供 LangGraph 最小图验证。Go 当前输出工程和协议版本，Vue 当前是静态页面壳。
+
+运行业务进程前需要 JDK 21、Python 3.12.10、Node 24.15.0、npm 11.12.1 和 Go 1.27.3，具体入口与边界见各模块 README。Java 使用仓库内 Maven Wrapper；依赖版本通过各语言锁文件固定。
+
+部署依赖配置位于 `deploy/local/`；Java 进程配置由各角色的 `application.yaml` 导入共享模块中按用途拆分的配置，Python 配置见 `lisops-ai-service/README.md`。初始化产生的本地秘密只保存在被忽略的环境文件中，服务地址和秘密通过各用途的环境变量注入。公共模板不包含开发者环境的实际配置。
+
+完整基础验证入口为 `pwsh -File scripts/verify-foundation.ps1 -ReportDirectory .build/foundation-report`。入口会创建干净的验证环境，运行构建、契约和真实依赖检查；需要专用 Docker 环境及额外的 Java 8/17 拒绝测试工具链，详见[验证说明](.github/workflows/README.md)。
 
 ## 规划功能
 
@@ -56,9 +66,9 @@ Go 探针主动建立 WSS 连接，上报主机数据并接收任务；Java 服�
 | 目录 | 职责 |
 | --- | --- |
 | `lisops-server` | Java 后端，包括 API 网关、控制服务、探针网关、任务处理与共享契约 |
-| `lisops-agent` | Go 主机探针，负责数据采集与受控任务执行 |
-| `lisops-ai-service` | Python AI 服务，负责诊断工作流与分析结果生成 |
-| `lisops-web` | Web 管理界面 |
+| `lisops-agent` | Go 工程入口和 WSS 消息模型；后续实现数据采集与受控任务执行 |
+| `lisops-ai-service` | Python gRPC 合成诊断和 LangGraph 最小图；后续接入真实诊断工作流 |
+| `lisops-web` | Vue 页面壳及 HTTP 类型；后续实现管理界面 |
 | `contracts` | HTTP、WSS 和 gRPC 的跨语言协议 |
 | `deploy` | 部署配置 |
 | `scripts` | 项目辅助脚本 |

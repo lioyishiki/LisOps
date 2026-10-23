@@ -1,0 +1,6 @@
+lisops:
+  ai:
+    tls:
+      certificate-file: ${LISOPS_AI_TLS_CERTIFICATE_FILE:}
+      private-key-file: ${LISOPS_AI_TLS_PRIVATE_KEY_FILE:}
+      trust-bundle-file: ${LISOPS_AI_TLS_TRUST_BUNDLE_FILE:}

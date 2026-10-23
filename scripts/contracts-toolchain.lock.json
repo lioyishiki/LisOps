@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "python": "3.12.10",
+  "go": "1.27.3",
+  "openapiGenerator": "scripts/generate-openapi.py@1.0.0",
+  "agentGenerator": "scripts/contracts-agent.py@1.0.0",
+  "externalGeneratorDependencies": []
+}

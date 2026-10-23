@@ -1,0 +1,516 @@
+{
+  "package": "lisops.ai.v1",
+  "messages": {
+    "lisops.ai.v1.DiagnoseRequest": {
+      "fields": {
+        "1": {
+          "name": "diagnosis_id",
+          "type": 9,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "2": {
+          "name": "run_id",
+          "type": 9,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "3": {
+          "name": "host_id",
+          "type": 9,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "4": {
+          "name": "case_type",
+          "type": 9,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "5": {
+          "name": "window_start_unix_ms",
+          "type": 3,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "6": {
+          "name": "window_end_unix_ms",
+          "type": 3,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "7": {
+          "name": "evidence_snapshot_id",
+          "type": 9,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "8": {
+          "name": "policy_version",
+          "type": 9,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "9": {
+          "name": "trace_id",
+          "type": 9,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "10": {
+          "name": "tool_call_budget",
+          "type": 13,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "11": {
+          "name": "superstep_budget",
+          "type": 13,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        }
+      },
+      "reservedNames": [
+        "raw_credentials",
+        "shell_command"
+      ],
+      "reservedRanges": [
+        [
+          12,
+          13
+        ],
+        [
+          13,
+          14
+        ]
+      ]
+    },
+    "lisops.ai.v1.DiagnosisEvent": {
+      "fields": {
+        "1": {
+          "name": "diagnosis_id",
+          "type": 9,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "2": {
+          "name": "run_id",
+          "type": 9,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "3": {
+          "name": "sequence",
+          "type": 4,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "4": {
+          "name": "emitted_at_unix_ms",
+          "type": 3,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "5": {
+          "name": "trace_id",
+          "type": 9,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "10": {
+          "name": "progress",
+          "type": 11,
+          "typeName": ".lisops.ai.v1.Progress",
+          "label": 1,
+          "oneof": "body"
+        },
+        "11": {
+          "name": "evidence",
+          "type": 11,
+          "typeName": ".lisops.ai.v1.EvidenceReference",
+          "label": 1,
+          "oneof": "body"
+        },
+        "12": {
+          "name": "conclusion",
+          "type": 11,
+          "typeName": ".lisops.ai.v1.DiagnosisConclusion",
+          "label": 1,
+          "oneof": "body"
+        },
+        "13": {
+          "name": "terminal",
+          "type": 11,
+          "typeName": ".lisops.ai.v1.Terminal",
+          "label": 1,
+          "oneof": "body"
+        }
+      },
+      "reservedNames": [
+        "raw_log",
+        "chain_of_thought",
+        "credential"
+      ],
+      "reservedRanges": [
+        [
+          6,
+          7
+        ],
+        [
+          7,
+          8
+        ],
+        [
+          8,
+          9
+        ],
+        [
+          9,
+          10
+        ],
+        [
+          14,
+          15
+        ],
+        [
+          15,
+          16
+        ]
+      ]
+    },
+    "lisops.ai.v1.Progress": {
+      "fields": {
+        "1": {
+          "name": "step_code",
+          "type": 9,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "2": {
+          "name": "tool_calls_used",
+          "type": 13,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "3": {
+          "name": "supersteps_used",
+          "type": 13,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        }
+      },
+      "reservedNames": [
+        "internal_reasoning"
+      ],
+      "reservedRanges": [
+        [
+          4,
+          5
+        ]
+      ]
+    },
+    "lisops.ai.v1.EvidenceReference": {
+      "fields": {
+        "1": {
+          "name": "evidence_id",
+          "type": 9,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "2": {
+          "name": "kind",
+          "type": 9,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "3": {
+          "name": "source_snapshot_id",
+          "type": 9,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "4": {
+          "name": "sha256",
+          "type": 9,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        }
+      },
+      "reservedNames": [
+        "signed_download_url"
+      ],
+      "reservedRanges": [
+        [
+          5,
+          6
+        ]
+      ]
+    },
+    "lisops.ai.v1.DiagnosisConclusion": {
+      "fields": {
+        "1": {
+          "name": "summary",
+          "type": 9,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "2": {
+          "name": "evidence_ids",
+          "type": 9,
+          "typeName": "",
+          "label": 3,
+          "oneof": null
+        },
+        "3": {
+          "name": "assessment",
+          "type": 9,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "4": {
+          "name": "recommendation_codes",
+          "type": 9,
+          "typeName": "",
+          "label": 3,
+          "oneof": null
+        }
+      },
+      "reservedNames": [
+        "execute_now"
+      ],
+      "reservedRanges": [
+        [
+          5,
+          6
+        ]
+      ]
+    },
+    "lisops.ai.v1.Terminal": {
+      "fields": {
+        "1": {
+          "name": "outcome",
+          "type": 14,
+          "typeName": ".lisops.ai.v1.Terminal.Outcome",
+          "label": 1,
+          "oneof": null
+        },
+        "2": {
+          "name": "reason_code",
+          "type": 9,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "3": {
+          "name": "tool_calls_used",
+          "type": 13,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "4": {
+          "name": "supersteps_used",
+          "type": 13,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        }
+      },
+      "reservedNames": [
+        "stack_trace"
+      ],
+      "reservedRanges": [
+        [
+          5,
+          6
+        ]
+      ]
+    },
+    "lisops.ai.v1.Terminal.Outcome": {
+      "enum": {
+        "0": "OUTCOME_UNSPECIFIED",
+        "1": "SUCCEEDED",
+        "2": "CANCELLED",
+        "3": "FAILED",
+        "4": "TIMED_OUT"
+      }
+    },
+    "lisops.ai.v1.CancelRequest": {
+      "fields": {
+        "1": {
+          "name": "diagnosis_id",
+          "type": 9,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "2": {
+          "name": "run_id",
+          "type": 9,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "3": {
+          "name": "request_id",
+          "type": 9,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        }
+      },
+      "reservedNames": [
+        "force_shell_kill"
+      ],
+      "reservedRanges": [
+        [
+          4,
+          5
+        ]
+      ]
+    },
+    "lisops.ai.v1.CancelResponse": {
+      "fields": {
+        "1": {
+          "name": "diagnosis_id",
+          "type": 9,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "2": {
+          "name": "run_id",
+          "type": 9,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        },
+        "3": {
+          "name": "state",
+          "type": 14,
+          "typeName": ".lisops.ai.v1.CancelResponse.State",
+          "label": 1,
+          "oneof": null
+        }
+      },
+      "reservedNames": [
+        "rolled_back"
+      ],
+      "reservedRanges": [
+        [
+          4,
+          5
+        ]
+      ]
+    },
+    "lisops.ai.v1.CancelResponse.State": {
+      "enum": {
+        "0": "STATE_UNSPECIFIED",
+        "1": "REQUESTED",
+        "2": "ALREADY_TERMINAL",
+        "3": "UNKNOWN_RUN"
+      }
+    },
+    "lisops.ai.v1.HealthRequest": {
+      "fields": {
+        "1": {
+          "name": "service",
+          "type": 9,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        }
+      },
+      "reservedNames": [
+        "probe_prompt"
+      ],
+      "reservedRanges": [
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    "lisops.ai.v1.HealthResponse": {
+      "fields": {
+        "1": {
+          "name": "status",
+          "type": 14,
+          "typeName": ".lisops.ai.v1.HealthResponse.Status",
+          "label": 1,
+          "oneof": null
+        },
+        "2": {
+          "name": "contract_version",
+          "type": 9,
+          "typeName": "",
+          "label": 1,
+          "oneof": null
+        }
+      },
+      "reservedNames": [
+        "environment_dump"
+      ],
+      "reservedRanges": [
+        [
+          3,
+          4
+        ]
+      ]
+    },
+    "lisops.ai.v1.HealthResponse.Status": {
+      "enum": {
+        "0": "STATUS_UNSPECIFIED",
+        "1": "SERVING",
+        "2": "NOT_SERVING"
+      }
+    }
+  },
+  "services": {
+    "DiagnosisService": {
+      "Diagnose": {
+        "input": ".lisops.ai.v1.DiagnoseRequest",
+        "output": ".lisops.ai.v1.DiagnosisEvent",
+        "clientStreaming": false,
+        "serverStreaming": true
+      },
+      "Cancel": {
+        "input": ".lisops.ai.v1.CancelRequest",
+        "output": ".lisops.ai.v1.CancelResponse",
+        "clientStreaming": false,
+        "serverStreaming": false
+      },
+      "Health": {
+        "input": ".lisops.ai.v1.HealthRequest",
+        "output": ".lisops.ai.v1.HealthResponse",
+        "clientStreaming": false,
+        "serverStreaming": false
+      }
+    }
+  }
+}

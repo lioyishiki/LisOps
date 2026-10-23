@@ -1,0 +1,165 @@
+"""Real language builds, shared contracts and deliberately rejected CI fixtures."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+import xml.etree.ElementTree as ET
+
+from verify_infrastructure import ROOT, VerificationFailure, write_json
+
+sys.path.insert(0, str(ROOT / "scripts"))
+from contracts_openapi import SPEC, check_document, validate_response
+
+ROLE_PORTS = {"api-gateway": 18081, "control-plane": 18082, "agent-gateway": 18083, "task-worker": 18084}
+
+
+def require(condition: bool, reason: str) -> None:
+    if not condition:
+        raise VerificationFailure(reason)
+
+
+def locked_dependency_versions() -> dict[str, str]:
+    manifest = json.loads((ROOT / "lisops-ai-service/dependencies.lock.json").read_text(encoding="utf-8"))
+    return {artifact["name"]: artifact["version"] for artifact in manifest["artifacts"]}
+
+
+class BuildContractChecks:
+    def update_build_report(self, section: str, details: dict) -> dict:
+        destination = self.report_dir / "build-report.json"
+        report = json.loads(destination.read_text(encoding="utf-8")) if destination.exists() else {"runId": self.run_id}
+        report[section] = details
+        write_json(destination, report)
+        return details
+
+    def build_python(self) -> dict:
+        require(not self.args.skip_build, "FULL_BUILD_REQUIRED_FOR_ACCEPTANCE")
+        require(sys.version_info[:3] == (3, 12, 10), "PYTHON_TOOLCHAIN_LOCK_MISMATCH")
+        virtual_environment = self.workspace / "ai-venv"
+        require(not virtual_environment.exists(), "CLEAN_AI_ENVIRONMENT_REQUIRED")
+        self.command([sys.executable, "-m", "venv", str(virtual_environment)], timeout=120)
+        self.ai_python = virtual_environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        requirements = ROOT / "lisops-ai-service" / ("requirements.windows.lock.txt" if os.name == "nt" else "requirements.linux.lock.txt")
+        self.command([str(self.ai_python), "-m", "pip", "install", "--no-cache-dir", "--require-hashes", "--index-url", "https://pypi.org/simple", "-r", str(requirements)], timeout=1200)
+        package_copy = self.workspace / "ai-package"
+        shutil.copytree(ROOT / "lisops-ai-service", package_copy, ignore=shutil.ignore_patterns("__pycache__", "*.egg-info", "build", ".venv"))
+        self.command([str(self.ai_python), "-m", "pip", "install", "--no-cache-dir", "--no-deps", "--no-build-isolation", str(package_copy)], timeout=180)
+        self.command([str(self.ai_python), "-m", "pip", "check"], timeout=60)
+        actual = self.python_versions()
+        tests = self.command([str(self.ai_python), "-m", "unittest", "discover", "-s", str(ROOT / "lisops-ai-service/tests"), "-v"], timeout=120)
+        matched = re.search(r"Ran (\d+) tests?", tests)
+        require(matched is not None and int(matched[1]) >= 14 and "skipped=" not in tests, "PYTHON_FOUNDATION_TESTS_MISSING_OR_SKIPPED")
+        return self.update_build_report("python", {"status": "PASS", "freshVirtualEnvironment": True, "packageCacheUsed": False, "hashLockedPackages": len(actual), "versions": actual, "tests": int(matched[1]), "requirementsSha256LF": hashlib.sha256(requirements.read_text(encoding="utf-8").encode()).hexdigest()})
+
+    def python_versions(self) -> dict:
+        expected = locked_dependency_versions()
+        script = "import importlib.metadata as m,json; print(json.dumps({name:m.version(name) for name in " + repr(list(expected)) + "}))"
+        actual = json.loads(self.command([str(self.ai_python), "-c", script]))
+        require(actual == expected, "PYTHON_DEPENDENCY_LOCK_MISMATCH")
+        return actual
+
+    def build_web_go(self) -> dict:
+        require(not self.args.skip_build, "FULL_BUILD_REQUIRED_FOR_ACCEPTANCE")
+        npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
+        require(npm is not None, "NPM_EXECUTABLE_REQUIRED")
+        versions = {"node": self.command(["node", "--version"]), "npm": self.command([npm, "--version"]), "go": self.command(["go", "version"])}
+        require(versions["node"] == "v24.15.0" and versions["npm"] == "11.12.1" and versions["go"].split()[2] == "go1.27.3", "WEB_GO_TOOLCHAIN_LOCK_MISMATCH")
+        self.command([npm, "--prefix", "lisops-web", "ci", "--ignore-scripts", "--cache", str(self.workspace / "npm-cache")], timeout=600)
+        self.command([npm, "--prefix", "lisops-web", "run", "build"], timeout=180)
+        self.environment.update({"GOTOOLCHAIN": "local", "GOSUMDB": "sum.golang.org", "GOCACHE": str(self.workspace / "go-build-cache"), "GOMODCACHE": str(self.workspace / "go-module-cache")})
+        self.command(["go", "-C", "lisops-agent", "test", "-count=1", "./..."], timeout=180)
+        executable = self.workspace / ("lisops-agent.exe" if os.name == "nt" else "lisops-agent")
+        self.command(["go", "-C", "lisops-agent", "build", "-o", str(executable), "./cmd/lisops-agent"], timeout=180)
+        identity = json.loads(self.command([str(executable)]))
+        require(identity.get("protocolVersion") == 1 and identity.get("transport") == "NOT_IMPLEMENTED", "GO_ENTRYPOINT_MISREPRESENTS_TRANSPORT")
+        return self.update_build_report("webGo", {"status": "PASS", "versions": versions, "cleanNpmCache": True, "cleanGoCache": True, "agentIdentity": identity, "agentExecutableSha256": hashlib.sha256(executable.read_bytes()).hexdigest()})
+
+    def contracts(self) -> dict:
+        document = json.loads(SPEC.read_text(encoding="utf-8"))
+        check_document(document)
+        tests = self.command([str(self.ai_python), "-m", "unittest", "discover", "-s", "tests/integration/foundation", "-p", "contracts_test.py", "-v"])
+        require("Ran 8 tests" in tests and "skipped=" not in tests, "OPENAPI_CONTRACT_TESTS_MISSING_OR_SKIPPED")
+        for generator in ("generate-openapi.py", "contracts-agent.py", "generate-proto.py"):
+            self.command([str(self.ai_python), "scripts/" + generator, "--check"], timeout=120)
+        compatibility = json.loads(self.command([str(self.ai_python), "scripts/check-proto-compatibility.py", "--self-test"], timeout=120))
+        require(len(compatibility) >= 5 and set(compatibility.values()) == {"PASS"}, "PROTO_COMPATIBILITY_CASES_INCOMPLETE")
+        details = {"status": "PASS", "runId": self.run_id, "openapiTests": 8, "generatorsUnchanged": 3, "protobufCompatibility": compatibility, "agentSchema": "WSS model only; transport not implemented"}
+        write_json(self.report_dir / "contract-report.json", details)
+        return details
+
+    def http_openapi(self) -> dict:
+        document = json.loads(SPEC.read_text(encoding="utf-8"))
+        responses = []
+        for role, port in ROLE_PORTS.items():
+            for route in ("/livez", "/readyz", "/api/v1/identity"):
+                status, encoded = self.http(f"http://127.0.0.1:{port}{route}")
+                require(status == 200, "FOUNDATION_HTTP_ENDPOINT_NOT_READY")
+                payload = json.loads(encoded)
+                validate_response(document, route, status, payload)
+                if route == "/api/v1/identity":
+                    require(payload["data"]["role"] == role, "ROLE_HTTP_IDENTITY_MISMATCH")
+                responses.append({"role": role, "route": route, "status": status, "schema": "PASS"})
+            status, encoded = self.http(f"http://127.0.0.1:{port}/openapi.json")
+            require(status == 200 and json.loads(encoded) == document, "RUNTIME_OPENAPI_EXPORT_DRIFT")
+        details = {"status": "PASS", "liveResponses": responses, "matchingOpenApiExports": len(ROLE_PORTS)}
+        destination = self.report_dir / "contract-report.json"
+        report = json.loads(destination.read_text(encoding="utf-8"))
+        report["runtimeHttp"] = details
+        write_json(destination, report)
+        return details
+
+    def static_ci_negatives(self) -> dict:
+        typescript_report = self.report_dir / "typescript-negative.json"
+        self.command([str(self.ai_python), "scripts/contracts-ci-negative.py", "--report", str(typescript_report)], timeout=180)
+        typescript = json.loads(typescript_report.read_text(encoding="utf-8"))
+        require(typescript.get("status") == "PASS" and typescript.get("exitCode") != 0 and typescript.get("fixtureRemoved"), "TYPESCRIPT_NEGATIVE_NOT_REJECTED")
+        proto = self.proto_negative()
+        secret_report = self.report_dir / "public-secret-scan.json"
+        config_report = self.report_dir / "public-config-scan.json"
+        for script, report in (("check-secrets.py", secret_report), ("check-public-config.py", config_report)):
+            self.command([str(self.ai_python), "scripts/" + script, "--report", str(report), "--negative-self-test"], timeout=120)
+        secret = json.loads(secret_report.read_text(encoding="utf-8"))
+        require(secret.get("status") == "PASS" and secret.get("negativeSelfTest", {}).get("rejectedExitCode") == 1, "SECRET_NEGATIVE_NOT_REJECTED")
+        return {"status": "PASS", "runId": self.run_id, "typescript": typescript, "proto": proto, "secrets": secret["negativeSelfTest"], "publicConfiguration": json.loads(config_report.read_text(encoding="utf-8"))["negativeSelfTest"]}
+
+    def ci_negatives(self) -> dict:
+        details = self.static_ci_negatives()
+        details["migration"] = self.migration_negative_evidence()
+        write_json(self.report_dir / "ci-negative-cases.json", details)
+        return details
+
+    def ci_build_negatives(self) -> dict:
+        details = {"scope": "BUILD_ONLY", **self.static_ci_negatives()}
+        write_json(self.report_dir / "build-ci-negative-cases.json", details)
+        return details
+
+    def proto_negative(self) -> dict:
+        source = (ROOT / "contracts/proto/lisops/ai/v1/diagnosis.proto").read_text(encoding="utf-8")
+        require(source.count("string host_id = 3;") == 1, "PROTO_NEGATIVE_FIXTURE_SOURCE_CHANGED")
+        candidate = self.workspace / "incompatible-proto/diagnosis.proto"
+        candidate.parent.mkdir(parents=True, exist_ok=False)
+        candidate.write_text(source.replace("string host_id = 3;", "int64 renamed_host = 3;"), encoding="utf-8")
+        output = self.command([str(self.ai_python), "scripts/check-proto-compatibility.py", "--candidate", str(candidate)], expected=1, timeout=120)
+        require("reused field number 3" in output, "PROTO_NEGATIVE_DIAGNOSTIC_MISSING")
+        return {"status": "PASS", "exitCode": 1, "reason": "INCOMPATIBLE_FIELD_NUMBER_REUSE"}
+
+    def migration_negative_evidence(self) -> dict:
+        require(hasattr(self, "integration_started_epoch"), "JUNIT_EXECUTION_TIMESTAMP_REQUIRED")
+        reports = ROOT / "lisops-server/lisops-shared-contracts/target"
+        matches = list(reports.glob("*-reports/TEST-*DatabaseFoundationIntegrationTest.xml"))
+        method = "checksumDriftIsRejectedWithoutDeletingExistingRows"
+        for report in sorted(matches, key=lambda path: path.stat().st_mtime, reverse=True):
+            if report.stat().st_mtime < self.integration_started_epoch:
+                continue
+            suite = ET.parse(report).getroot()
+            cases = [case for case in suite.iter("testcase") if case.get("name") == method]
+            if len(cases) != 1:
+                continue
+            require(not any(cases[0].find(tag) is not None for tag in ("failure", "error", "skipped")), "MIGRATION_NEGATIVE_JUNIT_FAILED_OR_SKIPPED")
+            return {"status": "PASS", "junitMethod": method, "report": report.relative_to(ROOT).as_posix(), "executedSeconds": float(cases[0].get("time", "0"))}
+        raise VerificationFailure("FRESH_MIGRATION_DRIFT_JUNIT_EVIDENCE_MISSING")

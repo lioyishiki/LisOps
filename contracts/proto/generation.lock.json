@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "source": "contracts/proto/lisops/ai/v1/diagnosis.proto",
+  "sourceSha256": "32946134dc6a180475a5bfdc3c2afbbed1970595d501fa126ec8538f6bb69bcd",
+  "textNormalization": "UTF-8 LF",
+  "descriptorSha256": "dd0d05be2b4ae1b4c746161c064b97a52cc07aba20c396210f34c5fad224d107",
+  "pythonGrpcTools": "1.84.0",
+  "protoc": "35.1",
+  "javaProtobuf": "4.35.1",
+  "javaGrpc": "1.84.0",
+  "pythonGeneratedSha256": {
+    "lisops/ai/v1/diagnosis_pb2.py": "ec11ebfa5a8018ea8edcb7d16c7477d38814a81c2493e34dd1570ea623dc72e8",
+    "lisops/ai/v1/diagnosis_pb2_grpc.py": "45a1d3cbec4496bf2da2a98e4c1807fdcf682bd89c4a3d8ff6da6cfe16acb0df"
+  }
+}

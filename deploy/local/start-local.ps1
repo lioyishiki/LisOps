@@ -4,6 +4,7 @@ param(
     [string]$EnvFile = (Join-Path $PSScriptRoot '.env'),
     [string]$DockerContext,
     [string]$DockerHost,
+    [string]$DockerDataPath,
     [ValidateRange(1, 300)][int]$TimeoutSeconds = 300
 )
 
@@ -75,6 +76,8 @@ try {
     $preflightArguments = @('-ProjectName', $ProjectName, '-EnvFile', $EnvFile)
     if ($DockerContext) { $preflightArguments += @('-DockerContext', $DockerContext) }
     if ($DockerHost) { $preflightArguments += @('-DockerHost', $DockerHost) }
+    $diagnosticArguments = @($preflightArguments)
+    if ($DockerDataPath) { $preflightArguments += @('-DockerDataPath', $DockerDataPath) }
     $preflight = Invoke-LocalScript -Script 'preflight-local.ps1' -Arguments $preflightArguments
     if ($preflight.ExitCode -ne 0) {
         $failureCode = 'PREFLIGHT_FAILED'
@@ -101,7 +104,7 @@ try {
     $ready = $false
     while (-not $ready) {
         $null = Get-RemainingStartupSeconds
-        $readiness = Invoke-LocalScript -Script 'diagnose-local.ps1' -Arguments $preflightArguments
+        $readiness = Invoke-LocalScript -Script 'diagnose-local.ps1' -Arguments $diagnosticArguments
         $diagnosisAttempts++
         $diagnosis = $null
         try { $diagnosis = $readiness.Output | ConvertFrom-Json } catch { }

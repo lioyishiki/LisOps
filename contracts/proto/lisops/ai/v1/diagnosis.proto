@@ -5,7 +5,8 @@ package lisops.ai.v1;
 option java_multiple_files = true;
 option java_package = "io.lisops.contracts.ai.v1";
 
-// Contract draft; application stubs are not provided.
+// Versioned transport contract; the current foundation implementation is
+// SYNTHETIC_ONLY. It does not perform model inference or host operations.
 // Java control-plane is the authority for diagnosis events and permissions.
 // Python LangGraph is in-memory only. Lost graph => new diagnosis_id + run_id.
 // Transport: workload mTLS and dedicated service authorization.
