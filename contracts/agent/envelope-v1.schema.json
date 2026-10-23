@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lisops.invalid/contracts/agent/envelope-v1.schema.json",
+  "title": "LisOps Agent WSS envelope v1 — draft",
+  "description": "Design-only schema, not a running or verified protocol implementation. Exactly nine top-level fields. Workload identity and recoveryGeneration are in authenticated session/authorization context, never added to this envelope.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocolVersion",
+    "messageId",
+    "agentId",
+    "connectionEpoch",
+    "sequence",
+    "correlationId",
+    "type",
+    "sentAt",
+    "payload"
+  ],
+  "properties": {
+    "protocolVersion": {
+      "type": "integer",
+      "const": 1,
+      "description": "Only protocol version 1 is accepted; unsupported versions fail before payload processing."
+    },
+    "messageId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "description": "Opaque message identity; duplicates are handled by message/operation semantics, never execute again merely because of reconnect."
+    },
+    "agentId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "description": "Must match authenticated session, not self-asserted ownership."
+    },
+    "connectionEpoch": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Positive epoch allocated atomically by control-plane PG; Redis is route/lease only. Parse/validate before frontend numeric conversion, reject >2^53-1; overflow requires a separately reviewed decimal-string ADR, not silent rounding. Match authenticated session and reject stale epoch.",
+      "maximum": 9007199254740991
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Positive strictly increasing sequence per connection and sender direction. Validate before frontend numeric conversion, reject >2^53-1. Sequence is not task idempotency identity; no rollover or silent rounding.",
+      "maximum": 9007199254740991
+    },
+    "correlationId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "References a related request/message, or null for unsolicited heartbeat/data. It is not an execution permit."
+    },
+    "type": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Z][A-Z0-9_]*$",
+      "description": "Must belong to implemented typed payload registry. This envelope schema does not permit unknown message types to run; runtime rejects unknown type before dispatch."
+    },
+    "sentAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "UTC RFC3339 timestamp. Receiver enforces time/skew policy per typed contract; sender time never overrides database-authoritative expiry."
+    },
+    "payload": {
+      "type": "object",
+      "description": "Typed payload validated by version+type before use. No arbitrary shell/SQL/URL dispatch. Envelope validation alone is insufficient."
+    }
+  },
+  "$comment": "Contract draft. Validation must enable date-time format checks, lossless integer parsing, exact nine-field enforcement and version/type dispatch. Existing heartbeat=10s, missed3=30s, scan/UI offline<=45s, reconnect1..60s+jitter, metrics15s, displayP95<=30s. No real WSS session was created.",
+  "examples": [
+    {
+      "protocolVersion": 1,
+      "messageId": "msg-fixture-001",
+      "agentId": "agent-fixture-001",
+      "connectionEpoch": 1,
+      "sequence": 1,
+      "correlationId": null,
+      "type": "HEARTBEAT",
+      "sentAt": "2026-10-23T01:00:00Z",
+      "payload": {}
+    }
+  ]
+}

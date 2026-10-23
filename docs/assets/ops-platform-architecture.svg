@@ -1,0 +1,291 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2800" height="2000" viewBox="0 0 2800 2000" role="img" aria-labelledby="title desc">
+<title id="title">分布式 AI 运维平台总体架构</title>
+<desc id="desc">左侧为 Java 后端与 Go 探针技术栈，右侧为前端和 Python AI 技术栈，中间按访问、网关、业务、执行、AI、存储、治理和部署分层。这是规划架构。</desc>
+<rect width="100%" height="100%" fill="#FFFFFF"/>
+<text x="1400.0" y="47" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="46" font-weight="700" fill="#253442">分布式 AI 运维平台 · 总体技术架构</text>
+<text x="1400.0" y="87" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">Java 管理平台  +  Python AI 服务  +  Go 主机探针</text>
+<rect x="324" y="110" width="145" height="150" rx="6" fill="#ABEDB5" stroke="#4C5964" stroke-width="2"/>
+<text x="396.5" y="185.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="27" font-weight="700" fill="#253442">访问层</text>
+<rect x="487" y="110" width="1960" height="150" rx="6" fill="#DCF5B6" stroke="#4C5964" stroke-width="2"/>
+<rect x="324" y="278" width="145" height="140" rx="6" fill="#ABEDB5" stroke="#4C5964" stroke-width="2"/>
+<text x="396.5" y="348.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="27" font-weight="700" fill="#253442">网关层</text>
+<rect x="487" y="278" width="1960" height="140" rx="6" fill="#F9D9E0" stroke="#4C5964" stroke-width="2"/>
+<rect x="324" y="436" width="145" height="310" rx="6" fill="#ABEDB5" stroke="#4C5964" stroke-width="2"/>
+<text x="396.5" y="591.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" fill="#253442">业务功能层</text>
+<rect x="487" y="436" width="1960" height="310" rx="6" fill="#FFF5C9" stroke="#4C5964" stroke-width="2"/>
+<rect x="324" y="764" width="145" height="250" rx="6" fill="#ABEDB5" stroke="#4C5964" stroke-width="2"/>
+<text x="396.5" y="889.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" fill="#253442">调度与执行</text>
+<rect x="487" y="764" width="1960" height="250" rx="6" fill="#D9F4DE" stroke="#4C5964" stroke-width="2"/>
+<rect x="324" y="1032" width="145" height="285" rx="6" fill="#ABEDB5" stroke="#4C5964" stroke-width="2"/>
+<text x="396.5" y="1174.5" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="27" font-weight="700" fill="#253442">AI 能力层</text>
+<rect x="487" y="1032" width="1960" height="285" rx="6" fill="#EAE2F8" stroke="#4C5964" stroke-width="2"/>
+<rect x="324" y="1335" width="145" height="155" rx="6" fill="#ABEDB5" stroke="#4C5964" stroke-width="2"/>
+<text x="396.5" y="1412.5" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="27" font-weight="700" fill="#253442">数据存储</text>
+<rect x="487" y="1335" width="1960" height="155" rx="6" fill="#DFEEF9" stroke="#4C5964" stroke-width="2"/>
+<rect x="324" y="1508" width="145" height="150" rx="6" fill="#ABEDB5" stroke="#4C5964" stroke-width="2"/>
+<text x="396.5" y="1583.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="27" font-weight="700" fill="#253442">服务治理</text>
+<rect x="487" y="1508" width="1960" height="150" rx="6" fill="#DCF2D2" stroke="#4C5964" stroke-width="2"/>
+<rect x="324" y="1676" width="145" height="168" rx="6" fill="#ABEDB5" stroke="#4C5964" stroke-width="2"/>
+<text x="396.5" y="1760.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="700" fill="#253442">部署与观测</text>
+<rect x="487" y="1676" width="1960" height="168" rx="6" fill="#E2E1F7" stroke="#4C5964" stroke-width="2"/>
+<rect x="36" y="110" width="270" height="1190" rx="6" fill="#FFD3D7" stroke="#4C5964" stroke-width="2"/>
+<text x="171.0" y="144" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="29" font-weight="700" fill="#253442">Java 后端技术栈</text>
+<rect x="56" y="176.0" width="230" height="123.75" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="171.0" y="222.65" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" fill="#253442">运行环境</text>
+<text x="171.0" y="253.1" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" fill="#253442">Java 21 · Spring Boot</text>
+<rect x="56" y="315.75" width="230" height="123.75" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="171.0" y="363.85" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="19" font-weight="400" fill="#253442">API 网关</text>
+<text x="171.0" y="391.40000000000003" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="19" font-weight="400" fill="#253442">Spring Cloud Gateway</text>
+<rect x="56" y="455.5" width="230" height="123.75" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="171.0" y="501.425" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="22" font-weight="400" fill="#253442">认证与授权</text>
+<text x="171.0" y="533.325" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="22" font-weight="400" fill="#253442">Sa-Token · 主机权限</text>
+<rect x="56" y="595.25" width="230" height="123.75" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="171.0" y="640.45" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">数据访问</text>
+<text x="171.0" y="673.8000000000001" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">MyBatis-Plus</text>
+<rect x="56" y="735.0" width="230" height="123.75" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="171.0" y="780.2" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">长连接网关</text>
+<text x="171.0" y="813.5500000000001" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">WebFlux · Netty</text>
+<rect x="56" y="874.75" width="230" height="123.75" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="171.0" y="919.95" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">跨语言 RPC</text>
+<text x="171.0" y="953.3000000000001" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">gRPC · Protobuf</text>
+<rect x="56" y="1014.5" width="230" height="123.75" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="171.0" y="1059.7" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">任务可靠性</text>
+<text x="171.0" y="1093.05" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">任务去重 · 超时重试</text>
+<rect x="56" y="1154.25" width="230" height="123.75" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="171.0" y="1200.9" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" fill="#253442">接口与校验</text>
+<text x="171.0" y="1231.3500000000001" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="21" font-weight="400" fill="#253442">OpenAPI · Validation</text>
+<rect x="36" y="1318" width="270" height="526" rx="6" fill="#FFD3D7" stroke="#4C5964" stroke-width="2"/>
+<text x="171.0" y="1352" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="29" font-weight="700" fill="#253442">Go 探针技术栈</text>
+<rect x="56" y="1384.0" width="230" height="97.5" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="171.0" y="1416.075" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">开发语言</text>
+<text x="171.0" y="1449.425" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">Go</text>
+<rect x="56" y="1497.5" width="230" height="97.5" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="171.0" y="1529.575" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">系统指标采集</text>
+<text x="171.0" y="1562.925" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">gopsutil</text>
+<rect x="56" y="1611.0" width="230" height="97.5" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="171.0" y="1643.075" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">本机运维能力</text>
+<text x="171.0" y="1676.425" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">Docker SDK · PTY</text>
+<rect x="56" y="1724.5" width="230" height="97.5" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="171.0" y="1756.575" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">通信与状态</text>
+<text x="171.0" y="1789.925" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">WSS · 任务状态记录</text>
+<rect x="2465" y="110" width="299" height="960" rx="6" fill="#FFD3D7" stroke="#4C5964" stroke-width="2"/>
+<text x="2614.5" y="144" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="29" font-weight="700" fill="#253442">前端技术栈</text>
+<rect x="2485" y="176.0" width="259" height="110.85714285714286" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="2614.5" y="214.75357142857143" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">前端框架</text>
+<text x="2614.5" y="248.10357142857143" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">Vue 3 · TypeScript</text>
+<rect x="2485" y="302.8571428571429" width="259" height="110.85714285714286" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="2614.5" y="341.6107142857143" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">路由与状态</text>
+<text x="2614.5" y="374.96071428571435" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">Vue Router · Pinia</text>
+<rect x="2485" y="429.7142857142857" width="259" height="110.85714285714286" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="2614.5" y="468.46785714285716" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">界面组件</text>
+<text x="2614.5" y="501.8178571428572" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">Element Plus</text>
+<rect x="2485" y="556.5714285714286" width="259" height="110.85714285714286" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="2614.5" y="595.325" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">HTTP 请求</text>
+<text x="2614.5" y="628.6750000000001" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">Axios</text>
+<rect x="2485" y="683.4285714285714" width="259" height="110.85714285714286" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="2614.5" y="722.1821428571429" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">指标图表</text>
+<text x="2614.5" y="755.532142857143" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">ECharts</text>
+<rect x="2485" y="810.2857142857143" width="259" height="110.85714285714286" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="2614.5" y="849.0392857142858" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">网页终端</text>
+<text x="2614.5" y="882.3892857142858" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">xterm.js</text>
+<rect x="2485" y="937.1428571428571" width="259" height="110.85714285714286" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="2614.5" y="975.8964285714286" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">实时交互</text>
+<text x="2614.5" y="1009.2464285714286" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">SSE · WebSocket</text>
+<rect x="2465" y="1088" width="299" height="756" rx="6" fill="#FFD3D7" stroke="#4C5964" stroke-width="2"/>
+<text x="2614.5" y="1122" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="29" font-weight="700" fill="#253442">Python AI 技术栈</text>
+<rect x="2485" y="1154.0" width="259" height="98.0" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="2614.5" y="1186.325" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">运行环境</text>
+<text x="2614.5" y="1219.675" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">Python 3.12</text>
+<rect x="2485" y="1268.0" width="259" height="98.0" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="2614.5" y="1300.325" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">服务接口</text>
+<text x="2614.5" y="1333.675" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">FastAPI · grpcio</text>
+<rect x="2485" y="1382.0" width="259" height="98.0" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="2614.5" y="1414.325" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">模型访问</text>
+<text x="2614.5" y="1447.675" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">模型 SDK · HTTPX</text>
+<rect x="2485" y="1496.0" width="259" height="98.0" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="2614.5" y="1528.325" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">数据结构校验</text>
+<text x="2614.5" y="1561.675" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">Pydantic</text>
+<rect x="2485" y="1610.0" width="259" height="98.0" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="2614.5" y="1644.5" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="20" font-weight="400" fill="#253442">诊断工作流</text>
+<text x="2614.5" y="1673.5" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="20" font-weight="400" fill="#253442">Python 编排 / LangGraph</text>
+<rect x="2485" y="1724.0" width="259" height="98.0" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="2614.5" y="1756.325" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">知识检索</text>
+<text x="2614.5" y="1789.675" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">RAG · pgvector</text>
+<rect x="515" y="132" width="930" height="106" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="980.0" y="163.25" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="30" font-weight="700" fill="#253442">Web 管理控制台</text>
+<text x="980.0" y="206.75" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="30" font-weight="400" fill="#253442">主机监控 · 任务管理 · 权限审计</text>
+<rect x="1467" y="132" width="952" height="106" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1943.0" y="163.975" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="29" font-weight="700" fill="#253442">AI 运维工作台（同一 Web 应用）</text>
+<text x="1943.0" y="206.02499999999998" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="29" font-weight="400" fill="#253442">智能问答 · 故障诊断 · 证据与操作方案</text>
+<text x="1467.0" y="311" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="30" font-weight="700" fill="#253442">Spring Cloud Gateway  ·  统一路由 / 鉴权入口 / 限流</text>
+<rect x="650" y="348" width="700" height="48" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="1000.0" y="372.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">网页 → Java：HTTPS / REST API</text>
+<rect x="1390" y="348" width="870" height="48" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="1825.0" y="372.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">实时展示：SSE / WebSocket</text>
+<rect x="505.0" y="452" width="467.5" height="278" rx="6" fill="#FFF5C9" stroke="#4C5964" stroke-width="2"/>
+<text x="738.75" y="483" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="29" font-weight="700" fill="#253442">主机与监控</text>
+<rect x="520.0" y="515.0" width="211.75" height="59.333333333333336" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="625.875" y="544.6666666666666" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">主机注册</text>
+<rect x="745.75" y="515.0" width="211.75" height="59.333333333333336" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="851.625" y="544.6666666666666" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">在线心跳</text>
+<rect x="520.0" y="588.3333333333334" width="211.75" height="59.333333333333336" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="625.875" y="618.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">主机分组</text>
+<rect x="745.75" y="588.3333333333334" width="211.75" height="59.333333333333336" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="851.625" y="618.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">实时指标</text>
+<rect x="520.0" y="661.6666666666667" width="211.75" height="59.333333333333336" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="625.875" y="691.3333333333334" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">历史曲线</text>
+<rect x="745.75" y="661.6666666666667" width="211.75" height="59.333333333333336" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="851.625" y="691.3333333333334" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">告警巡检</text>
+<rect x="990.5" y="452" width="467.5" height="278" rx="6" fill="#FFF5C9" stroke="#4C5964" stroke-width="2"/>
+<text x="1224.25" y="483" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="29" font-weight="700" fill="#253442">任务与运维</text>
+<rect x="1005.5" y="515.0" width="211.75" height="59.333333333333336" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1111.375" y="544.6666666666666" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">单机 / 批量</text>
+<rect x="1231.25" y="515.0" width="211.75" height="59.333333333333336" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1337.125" y="544.6666666666666" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">定时任务</text>
+<rect x="1005.5" y="588.3333333333334" width="211.75" height="59.333333333333336" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1111.375" y="618.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">Docker 管理</text>
+<rect x="1231.25" y="588.3333333333334" width="211.75" height="59.333333333333336" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1337.125" y="618.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">远程终端</text>
+<rect x="1005.5" y="661.6666666666667" width="211.75" height="59.333333333333336" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1111.375" y="691.3333333333334" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">文件管理</text>
+<rect x="1231.25" y="661.6666666666667" width="211.75" height="59.333333333333336" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1337.125" y="691.3333333333334" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">主机互传</text>
+<rect x="1476.0" y="452" width="467.5" height="278" rx="6" fill="#FFF5C9" stroke="#4C5964" stroke-width="2"/>
+<text x="1709.75" y="483" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="29" font-weight="700" fill="#253442">权限与审计</text>
+<rect x="1491.0" y="515.0" width="211.75" height="59.333333333333336" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1596.875" y="544.6666666666666" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">用户角色</text>
+<rect x="1716.75" y="515.0" width="211.75" height="59.333333333333336" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1822.625" y="544.6666666666666" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">主机授权</text>
+<rect x="1491.0" y="588.3333333333334" width="211.75" height="59.333333333333336" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1596.875" y="618.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">功能权限</text>
+<rect x="1716.75" y="588.3333333333334" width="211.75" height="59.333333333333336" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1822.625" y="618.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">操作审计</text>
+<rect x="1491.0" y="661.6666666666667" width="211.75" height="59.333333333333336" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1596.875" y="691.3333333333334" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">命令审计</text>
+<rect x="1716.75" y="661.6666666666667" width="211.75" height="59.333333333333336" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1822.625" y="691.3333333333334" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">任务追溯</text>
+<rect x="1961.5" y="452" width="467.5" height="278" rx="6" fill="#FFF5C9" stroke="#4C5964" stroke-width="2"/>
+<text x="2195.25" y="483" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="29" font-weight="700" fill="#253442">AI 工作台</text>
+<rect x="1976.5" y="515.0" width="211.75" height="59.333333333333336" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="2082.375" y="544.6666666666666" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">智能问答</text>
+<rect x="2202.25" y="515.0" width="211.75" height="59.333333333333336" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="2308.125" y="544.6666666666666" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">故障诊断</text>
+<rect x="1976.5" y="588.3333333333334" width="211.75" height="59.333333333333336" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="2082.375" y="618.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">证据引用</text>
+<rect x="2202.25" y="588.3333333333334" width="211.75" height="59.333333333333336" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="2308.125" y="618.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">操作方案</text>
+<rect x="1976.5" y="661.6666666666667" width="211.75" height="59.333333333333336" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="2082.375" y="691.3333333333334" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">执行确认</text>
+<rect x="2202.25" y="661.6666666666667" width="211.75" height="59.333333333333336" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="2308.125" y="691.3333333333334" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">诊断记录</text>
+<rect x="505.0" y="780" width="629.3333333333334" height="218" rx="6" fill="#D9F4DE" stroke="#4C5964" stroke-width="2"/>
+<text x="819.6666666666667" y="811" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="29" font-weight="700" fill="#253442">任务执行服务 · Java</text>
+<rect x="520.0" y="843.0" width="292.6666666666667" height="66.0" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="666.3333333333334" y="876.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="26" font-weight="400" fill="#253442">队列消费</text>
+<rect x="826.6666666666667" y="843.0" width="292.6666666666667" height="66.0" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="973.0000000000001" y="876.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="26" font-weight="400" fill="#253442">任务调度</text>
+<rect x="520.0" y="923.0" width="292.6666666666667" height="66.0" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="666.3333333333334" y="956.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="26" font-weight="400" fill="#253442">幂等与超时</text>
+<rect x="826.6666666666667" y="923.0" width="292.6666666666667" height="66.0" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="973.0000000000001" y="956.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="26" font-weight="400" fill="#253442">进度与结果</text>
+<rect x="1152.3333333333335" y="780" width="629.3333333333334" height="218" rx="6" fill="#D9F4DE" stroke="#4C5964" stroke-width="2"/>
+<text x="1467.0000000000002" y="811" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="29" font-weight="700" fill="#253442">探针连接网关 · Java</text>
+<rect x="1167.3333333333335" y="843.0" width="292.6666666666667" height="66.0" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1313.6666666666667" y="876.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="26" font-weight="400" fill="#253442">探针认证</text>
+<rect x="1474.0000000000002" y="843.0" width="292.6666666666667" height="66.0" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1620.3333333333335" y="876.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="26" font-weight="400" fill="#253442">连接路由</text>
+<rect x="1167.3333333333335" y="923.0" width="292.6666666666667" height="66.0" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1313.6666666666667" y="956.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="26" font-weight="400" fill="#253442">指标与心跳</text>
+<rect x="1474.0000000000002" y="923.0" width="292.6666666666667" height="66.0" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1620.3333333333335" y="956.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="26" font-weight="400" fill="#253442">任务转发</text>
+<rect x="1799.6666666666667" y="780" width="629.3333333333334" height="218" rx="6" fill="#D9F4DE" stroke="#4C5964" stroke-width="2"/>
+<text x="2114.3333333333335" y="811" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="29" font-weight="700" fill="#253442">主机探针 · Go</text>
+<rect x="1814.6666666666667" y="843.0" width="292.6666666666667" height="66.0" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1961.0" y="876.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="26" font-weight="400" fill="#253442">采集系统指标</text>
+<rect x="2121.3333333333335" y="843.0" width="292.6666666666667" height="66.0" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="2267.666666666667" y="876.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="26" font-weight="400" fill="#253442">执行命令 / 容器</text>
+<rect x="1814.6666666666667" y="923.0" width="292.6666666666667" height="66.0" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1961.0" y="956.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="26" font-weight="400" fill="#253442">文件传输</text>
+<rect x="2121.3333333333335" y="923.0" width="292.6666666666667" height="66.0" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="2267.666666666667" y="956.0" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="26" font-weight="400" fill="#253442">任务状态记录</text>
+<rect x="505.0" y="1048" width="467.5" height="253" rx="6" fill="#EAE2F8" stroke="#4C5964" stroke-width="2"/>
+<text x="738.75" y="1079" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="29" font-weight="700" fill="#253442">AI 服务接口</text>
+<rect x="520.0" y="1111.0" width="437.5" height="34.75" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="738.75" y="1128.375" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="24" font-weight="400" fill="#253442">gRPC 诊断入口</text>
+<rect x="520.0" y="1159.75" width="437.5" height="34.75" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="738.75" y="1177.125" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="24" font-weight="400" fill="#253442">流式事件输出</text>
+<rect x="520.0" y="1208.5" width="437.5" height="34.75" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="738.75" y="1225.875" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="24" font-weight="400" fill="#253442">健康检查</text>
+<rect x="520.0" y="1257.25" width="437.5" height="34.75" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="738.75" y="1274.625" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="24" font-weight="400" fill="#253442">请求身份上下文</text>
+<rect x="990.5" y="1048" width="467.5" height="253" rx="6" fill="#EAE2F8" stroke="#4C5964" stroke-width="2"/>
+<text x="1224.25" y="1079" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="29" font-weight="700" fill="#253442">诊断流程编排</text>
+<rect x="1005.5" y="1111.0" width="437.5" height="34.75" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1224.25" y="1128.375" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="24" font-weight="400" fill="#253442">上下文整理</text>
+<rect x="1005.5" y="1159.75" width="437.5" height="34.75" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1224.25" y="1177.125" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="24" font-weight="400" fill="#253442">数据采集与查证</text>
+<rect x="1005.5" y="1208.5" width="437.5" height="34.75" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1224.25" y="1225.875" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="24" font-weight="400" fill="#253442">模型工具循环</text>
+<rect x="1005.5" y="1257.25" width="437.5" height="34.75" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1224.25" y="1274.625" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="24" font-weight="400" fill="#253442">会话 / 步骤记录</text>
+<rect x="1476.0" y="1048" width="467.5" height="253" rx="6" fill="#EAE2F8" stroke="#4C5964" stroke-width="2"/>
+<text x="1709.75" y="1079" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="29" font-weight="700" fill="#253442">受控运维工具</text>
+<rect x="1491.0" y="1111.0" width="437.5" height="34.75" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1709.75" y="1128.375" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="24" font-weight="400" fill="#253442">查询指标与日志</text>
+<rect x="1491.0" y="1159.75" width="437.5" height="34.75" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1709.75" y="1177.125" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="24" font-weight="400" fill="#253442">查询近期变更</text>
+<rect x="1491.0" y="1208.5" width="437.5" height="34.75" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1709.75" y="1225.875" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="24" font-weight="400" fill="#253442">查询任务结果</text>
+<rect x="1491.0" y="1257.25" width="437.5" height="34.75" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="1709.75" y="1274.625" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="24" font-weight="400" fill="#253442">Java 后端鉴权</text>
+<rect x="1961.5" y="1048" width="467.5" height="253" rx="6" fill="#EAE2F8" stroke="#4C5964" stroke-width="2"/>
+<text x="2195.25" y="1079" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="29" font-weight="700" fill="#253442">知识与模型</text>
+<rect x="1976.5" y="1111.0" width="437.5" height="34.75" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="2195.25" y="1128.375" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="24" font-weight="400" fill="#253442">运维手册检索</text>
+<rect x="1976.5" y="1159.75" width="437.5" height="34.75" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="2195.25" y="1177.125" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="24" font-weight="400" fill="#253442">历史故障案例</text>
+<rect x="1976.5" y="1208.5" width="437.5" height="34.75" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="2195.25" y="1225.875" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="24" font-weight="400" fill="#253442">云端 / 本地模型</text>
+<rect x="1976.5" y="1257.25" width="437.5" height="34.75" rx="6" fill="#D3EBF7" stroke="#4C5964" stroke-width="2"/>
+<text x="2195.25" y="1274.625" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="24" font-weight="400" fill="#253442">证据引用与总结</text>
+<rect x="507" y="1373" width="366" height="80" rx="6" fill="#E7D6EE" stroke="#4C5964" stroke-width="2"/>
+<text x="690.0" y="1394.875" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">业务与会话</text>
+<text x="690.0" y="1431.125" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">PostgreSQL</text>
+<rect x="893" y="1373" width="366" height="80" rx="6" fill="#E7D6EE" stroke="#4C5964" stroke-width="2"/>
+<text x="1076.0" y="1394.875" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">缓存 / 会话 / 路由</text>
+<text x="1076.0" y="1431.125" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">Redis</text>
+<rect x="1279" y="1373" width="366" height="80" rx="6" fill="#E7D6EE" stroke="#4C5964" stroke-width="2"/>
+<text x="1462.0" y="1394.875" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">监控时序指标</text>
+<text x="1462.0" y="1431.125" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">VictoriaMetrics</text>
+<rect x="1665" y="1373" width="366" height="80" rx="6" fill="#E7D6EE" stroke="#4C5964" stroke-width="2"/>
+<text x="1848.0" y="1394.875" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">文件与报告</text>
+<text x="1848.0" y="1431.125" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">MinIO</text>
+<rect x="2051" y="1373" width="366" height="80" rx="6" fill="#E7D6EE" stroke="#4C5964" stroke-width="2"/>
+<text x="2234.0" y="1394.875" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">知识向量检索</text>
+<text x="2234.0" y="1431.125" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">pgvector（同 PostgreSQL）</text>
+<rect x="507" y="1542" width="463" height="82" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="738.5" y="1564.875" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">服务发现 / 配置</text>
+<text x="738.5" y="1601.125" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">Nacos</text>
+<rect x="990" y="1542" width="463" height="82" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="1221.5" y="1564.875" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">异步任务投递</text>
+<text x="1221.5" y="1601.125" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">RabbitMQ</text>
+<rect x="1473" y="1542" width="463" height="82" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="1704.5" y="1564.875" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">接口契约 / 跨语言</text>
+<text x="1704.5" y="1601.125" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">gRPC · Protobuf</text>
+<rect x="1956" y="1542" width="463" height="82" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="2187.5" y="1564.875" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">可靠执行</text>
+<text x="2187.5" y="1601.125" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">任务编号 · 确认 · 去重</text>
+<rect x="507" y="1714" width="624" height="90" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="819.0" y="1740.875" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">本地临时环境</text>
+<text x="819.0" y="1777.125" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">Docker Desktop · Compose</text>
+<rect x="1151" y="1714" width="624" height="90" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="1463.0" y="1740.875" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">后续分布式验证</text>
+<text x="1463.0" y="1777.125" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">多实例 · 连接迁移 · 故障恢复</text>
+<rect x="1795" y="1714" width="624" height="90" rx="6" fill="#FFF7AE" stroke="#4C5964" stroke-width="2"/>
+<text x="2107.0" y="1740.875" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">后续可观测性</text>
+<text x="2107.0" y="1777.125" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">OpenTelemetry · Grafana</text>
+<rect x="36" y="1870" width="2728" height="76" rx="6" fill="#F1F4F7" stroke="#4C5964" stroke-width="1"/>
+<text x="1400" y="1893" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="25" font-weight="400" fill="#253442">浏览器 &lt;-&gt; Java：HTTPS / SSE    |    Java &lt;-&gt; Python：gRPC    |    探针 &lt;-&gt; 网关：WSS    |    异步任务：RabbitMQ</text>
+<text x="1400" y="1925" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="23" font-weight="400" fill="#253442">注册发现提供服务地址；探针连接位置由 Redis 维护；文件可直传或通过 MinIO 中转。</text>
+<text x="1400" y="1972" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif" font-size="24" font-weight="400" fill="#526271">目标架构（规划）  ·  本地先验证基础依赖，业务服务、AI 工作流与探针分阶段实现</text>
+</svg>

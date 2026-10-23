@@ -1,0 +1,396 @@
+{
+  "contractVersion": "draft-v1",
+  "status": "DESIGN_ONLY_NOT_IMPLEMENTED",
+  "notice": "All identities, tokens, IDs, timestamps and addresses are synthetic fixtures. No HTTP request was executed. This is an examples document, not a complete OpenAPI specification.",
+  "rules": {
+    "basePath": "/api/v1",
+    "transport": "HTTPS; browser -> api-gateway -> control-plane",
+    "contentType": "application/json; charset=utf-8",
+    "authentication": "Browser uses __Host-lisops_session HttpOnly/Secure Cookie (SameSite and Path=/); authenticated writes require valid same-origin Origin plus X-CSRF-Token. No browser Bearer replacement. Gateway removes spoofed internal identity headers; control-plane rechecks resource authorization.",
+    "trace": "Valid W3C traceparent is continued; otherwise create trace. Request-Id is generated or validated. Both IDs appear in every JSON response.",
+    "responseEnvelope": [
+      "code",
+      "message",
+      "data",
+      "requestId",
+      "traceId"
+    ],
+    "timestamps": "UTC RFC3339",
+    "pagination": {
+      "request": "page>=1, pageSize=1..100, allowlisted sort",
+      "response": "items,page,pageSize,total; stable sort includes id tie-breaker"
+    },
+    "validation": "Reject unknown write fields, invalid bounds/format, and unauthorized scope; never mass-assign identity/role/epoch.",
+    "idempotency": "Create/mutation requires Idempotency-Key bound to principal, route, canonical request hash and retention contract. Same key+body returns original result. Same key+different body -> 409. Retry never creates a new task/host identity.",
+    "errors": "No stack traces, SQL, connection strings, credentials or raw downstream text. 404 can conceal inaccessible resource existence; collection permission denial is 403.",
+    "concurrency": "Versioned state changes use expected version/CAS; conflict -> 409. Create accepted/offline host is not an online Agent.",
+    "rateLimit": "429 includes Retry-After in integer seconds; retry preserves idempotency key.",
+    "futureDeadline": "REST entry 10 seconds, internal ordinary HTTP 8 seconds; downstream uses remaining smaller budget.",
+    "authenticationFlows": "Authenticated Cookie writes require session+Origin+CSRF. Public JSON login requires Origin+login-CSRF but no preexisting authenticated session. Agent bootstrap registration is independent; browser, Agent and service/workload identities are separate."
+  },
+  "examples": [
+    {
+      "id": "HTTP-EXAMPLE-001",
+      "category": "list",
+      "syntheticPrincipal": {
+        "id": "user-fixture-a",
+        "allowedHostIds": [
+          "host-fixture-001"
+        ]
+      },
+      "request": {
+        "method": "GET",
+        "target": "/api/v1/hosts?page=1&pageSize=20&sort=name,asc",
+        "headers": {
+          "Accept": "application/json",
+          "traceparent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
+          "X-Request-Id": "req-fixture-001",
+          "Cookie": "__Host-lisops_session=<SYNTHETIC_SESSION_USER_A>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Request-Id": "req-fixture-001"
+        },
+        "body": {
+          "code": "OK",
+          "message": "ok",
+          "data": {
+            "items": [
+              {
+                "id": "host-fixture-001",
+                "name": "fixture-linux-01",
+                "status": "OFFLINE",
+                "version": 1,
+                "createdAt": "2026-10-23T01:00:00Z"
+              }
+            ],
+            "page": 1,
+            "pageSize": 20,
+            "total": 1
+          },
+          "requestId": "req-fixture-001",
+          "traceId": "0123456789abcdef0123456789abcdef"
+        }
+      },
+      "assertions": [
+        "Only authorized hosts are returned; total is scoped to the same permission filter.",
+        "No bootstrap secret, credential, IP inventory outside scope or internal route is present.",
+        "Pagination and sort are validated, stable and bounded."
+      ]
+    },
+    {
+      "id": "HTTP-EXAMPLE-002",
+      "category": "create",
+      "syntheticPrincipal": {
+        "id": "user-fixture-a",
+        "permissions": [
+          "host:create"
+        ]
+      },
+      "request": {
+        "method": "POST",
+        "target": "/api/v1/hosts",
+        "headers": {
+          "Accept": "application/json",
+          "Content-Type": "application/json",
+          "Idempotency-Key": "create-host-fixture-001",
+          "X-Request-Id": "req-fixture-002",
+          "Cookie": "__Host-lisops_session=<SYNTHETIC_SESSION_USER_A>",
+          "Origin": "https://lisops.invalid",
+          "X-CSRF-Token": "<SYNTHETIC_CSRF_TOKEN>"
+        },
+        "body": {
+          "name": "fixture-linux-02",
+          "description": "Synthetic fixture only"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "Location": "/api/v1/hosts/host-fixture-002",
+          "X-Request-Id": "req-fixture-002"
+        },
+        "body": {
+          "code": "OK",
+          "message": "created",
+          "data": {
+            "id": "host-fixture-002",
+            "name": "fixture-linux-02",
+            "status": "PENDING_REGISTRATION",
+            "version": 1,
+            "createdAt": "2026-10-23T01:01:00Z"
+          },
+          "requestId": "req-fixture-002",
+          "traceId": "1123456789abcdef0123456789abcdef"
+        }
+      },
+      "assertions": [
+        "Exactly one pending host row and one idempotency result are committed atomically.",
+        "Replay of the same key and canonical body returns the same host identity.",
+        "No online status or executed task is claimed; sensitive bootstrap delivery is a separate authorized operation."
+      ]
+    },
+    {
+      "id": "HTTP-EXAMPLE-003",
+      "category": "forbidden",
+      "syntheticPrincipal": {
+        "id": "user-fixture-b",
+        "permissions": []
+      },
+      "request": {
+        "method": "GET",
+        "target": "/api/v1/hosts?page=1&pageSize=20",
+        "headers": {
+          "Accept": "application/json",
+          "X-Request-Id": "req-fixture-003",
+          "Cookie": "__Host-lisops_session=<SYNTHETIC_SESSION_USER_B>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Request-Id": "req-fixture-003"
+        },
+        "body": {
+          "code": "FORBIDDEN",
+          "message": "Permission denied",
+          "data": null,
+          "requestId": "req-fixture-003",
+          "traceId": "2123456789abcdef0123456789abcdef"
+        }
+      },
+      "assertions": [
+        "No host names, count or route are leaked.",
+        "No business mutation occurs.",
+        "Supplying an external X-User-Id or X-Tenant-Id cannot change the decision."
+      ]
+    },
+    {
+      "id": "HTTP-EXAMPLE-004",
+      "category": "validation_error",
+      "syntheticPrincipal": {
+        "id": "user-fixture-a",
+        "permissions": [
+          "host:create"
+        ]
+      },
+      "request": {
+        "method": "POST",
+        "target": "/api/v1/hosts",
+        "headers": {
+          "Accept": "application/json",
+          "Content-Type": "application/json",
+          "Idempotency-Key": "create-host-fixture-invalid",
+          "X-Request-Id": "req-fixture-004",
+          "Cookie": "__Host-lisops_session=<SYNTHETIC_SESSION_USER_A>",
+          "Origin": "https://lisops.invalid",
+          "X-CSRF-Token": "<SYNTHETIC_CSRF_TOKEN>"
+        },
+        "body": {
+          "name": ""
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Request-Id": "req-fixture-004"
+        },
+        "body": {
+          "code": "VALIDATION_ERROR",
+          "message": "name must not be blank",
+          "data": {
+            "fieldErrors": [
+              {
+                "field": "name",
+                "code": "NOT_BLANK"
+              }
+            ]
+          },
+          "requestId": "req-fixture-004",
+          "traceId": "3123456789abcdef0123456789abcdef"
+        }
+      },
+      "assertions": [
+        "Zero host rows created.",
+        "Rejected values and raw payload are absent from logs.",
+        "Unknown identity/epoch fields are rejected instead of copied to entity."
+      ]
+    },
+    {
+      "id": "HTTP-EXAMPLE-005",
+      "category": "conflict",
+      "syntheticPrincipal": {
+        "id": "user-fixture-a",
+        "permissions": [
+          "host:create"
+        ]
+      },
+      "precondition": "HTTP-EXAMPLE-002 was accepted with the same idempotency key and a different canonical body.",
+      "request": {
+        "method": "POST",
+        "target": "/api/v1/hosts",
+        "headers": {
+          "Accept": "application/json",
+          "Content-Type": "application/json",
+          "Idempotency-Key": "create-host-fixture-001",
+          "X-Request-Id": "req-fixture-005",
+          "Cookie": "__Host-lisops_session=<SYNTHETIC_SESSION_USER_A>",
+          "Origin": "https://lisops.invalid",
+          "X-CSRF-Token": "<SYNTHETIC_CSRF_TOKEN>"
+        },
+        "body": {
+          "name": "fixture-linux-different",
+          "description": "Synthetic fixture only"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Request-Id": "req-fixture-005"
+        },
+        "body": {
+          "code": "IDEMPOTENCY_CONFLICT",
+          "message": "Idempotency key was used with different content",
+          "data": null,
+          "requestId": "req-fixture-005",
+          "traceId": "4123456789abcdef0123456789abcdef"
+        }
+      },
+      "assertions": [
+        "No second host or bootstrap is created.",
+        "The original accepted host is unchanged.",
+        "The conflict response does not echo the previous request body."
+      ]
+    }
+  ],
+  "additionalErrorExamples": [
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/v1/hosts",
+        "headers": {
+          "Accept": "application/json",
+          "X-Request-Id": "req-fixture-401"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Request-Id": "req-fixture-401"
+        },
+        "body": {
+          "code": "UNAUTHENTICATED",
+          "message": "Authentication required",
+          "data": null,
+          "requestId": "req-fixture-401",
+          "traceId": "5123456789abcdef0123456789abcdef"
+        }
+      },
+      "assertion": "Missing/invalid/expired identity reveals no resource data."
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/v1/hosts/host-fixture-missing",
+        "headers": {
+          "Accept": "application/json",
+          "X-Request-Id": "req-fixture-404",
+          "Cookie": "__Host-lisops_session=<SYNTHETIC_SESSION_USER_A>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Request-Id": "req-fixture-404"
+        },
+        "body": {
+          "code": "NOT_FOUND",
+          "message": "Resource not found",
+          "data": null,
+          "requestId": "req-fixture-404",
+          "traceId": "6123456789abcdef0123456789abcdef"
+        }
+      },
+      "assertion": "Missing and concealed out-of-scope resource use the same externally visible response."
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/v1/hosts",
+        "headers": {
+          "Accept": "application/json",
+          "X-Request-Id": "req-fixture-429",
+          "Cookie": "__Host-lisops_session=<SYNTHETIC_SESSION_USER_A>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "Retry-After": "2",
+          "X-Request-Id": "req-fixture-429"
+        },
+        "body": {
+          "code": "RATE_LIMITED",
+          "message": "Too many requests",
+          "data": null,
+          "requestId": "req-fixture-429",
+          "traceId": "7123456789abcdef0123456789abcdef"
+        }
+      },
+      "assertion": "The limit is enforced before new business work; Retry-After is bounded and parseable."
+    },
+    {
+      "request": {
+        "method": "GET",
+        "target": "/api/v1/hosts",
+        "headers": {
+          "Accept": "application/json",
+          "X-Request-Id": "req-fixture-500",
+          "Cookie": "__Host-lisops_session=<SYNTHETIC_SESSION_USER_A>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 500,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Request-Id": "req-fixture-500"
+        },
+        "body": {
+          "code": "INTERNAL_ERROR",
+          "message": "Internal error",
+          "data": null,
+          "requestId": "req-fixture-500",
+          "traceId": "8123456789abcdef0123456789abcdef"
+        }
+      },
+      "assertion": "Internal failure is traceable in restricted logs; no stack, SQL, secret or raw downstream error is returned."
+    }
+  ],
+  "requiredStatusCoverage": [
+    200,
+    201,
+    400,
+    401,
+    403,
+    404,
+    409,
+    429,
+    500
+  ]
+}
