@@ -1,0 +1,16 @@
+spring:
+  application:
+    name: lisops-control-plane
+  config:
+    import:
+      - classpath:application-runtime.yaml
+      - classpath:application-ai.yaml
+      - classpath:application-ai-tls.yaml
+      - classpath:application-database.yaml
+      - classpath:application-logging.yaml
+      - optional:classpath:foundation-dependencies.properties
+lisops:
+  role: control-plane
+  database:
+    enabled: true
+    migrate: true

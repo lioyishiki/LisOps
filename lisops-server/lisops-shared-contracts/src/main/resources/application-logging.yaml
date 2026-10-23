@@ -1,0 +1,11 @@
+logging:
+  structured:
+    format:
+      console: logstash
+  level:
+    com.alibaba.nacos: OFF
+    com.zaxxer.hikari: OFF
+    org.flywaydb: OFF
+    org.springframework.jdbc: OFF
+    org.apache.ibatis: OFF
+    com.baomidou.mybatisplus: OFF

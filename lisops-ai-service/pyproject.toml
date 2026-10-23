@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lisops-ai-service"
+version = "0.1.0"
+description = "Synthetic-only LisOps diagnosis transport foundation"
+requires-python = ">=3.12,<3.13"
+dependencies = ["grpcio==1.84.0", "protobuf==7.36.2", "langgraph==1.2.16"]
+
+[project.scripts]
+lisops-ai-service = "lisops_ai.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+namespaces = true
+
+[tool.setuptools.package-data]
+lisops_ai = ["*.json"]

@@ -1,0 +1,30 @@
+server:
+  address: ${lisops.http.host}
+  port: ${lisops.http.port}
+  shutdown: graceful
+spring:
+  lifecycle:
+    timeout-per-shutdown-phase: 10s
+  jackson:
+    default-property-inclusion: always
+  mvc:
+    throw-exception-if-no-handler-found: true
+  web:
+    resources:
+      add-mappings: false
+  jmx:
+    enabled: false
+lisops:
+  instance-id: ${LISOPS_INSTANCE_ID:}
+  environment: ${LISOPS_ENVIRONMENT:}
+  http:
+    host: ${LISOPS_HTTP_HOST:}
+    port: ${LISOPS_HTTP_PORT:}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: prometheus
+  endpoint:
+    health:
+      show-details: never

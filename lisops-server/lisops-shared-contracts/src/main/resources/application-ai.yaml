@@ -1,0 +1,4 @@
+lisops:
+  ai:
+    target: ${LISOPS_AI_TARGET:}
+    deadline: ${LISOPS_AI_DEADLINE:500ms}

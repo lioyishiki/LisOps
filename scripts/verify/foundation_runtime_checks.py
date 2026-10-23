@@ -1,0 +1,193 @@
+"""Real application processes, protocol effects and recovery assertions."""
+from __future__ import annotations
+
+import collections
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import signal
+import shutil
+import subprocess
+import time
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+
+from verify_infrastructure import ROOT, VerificationFailure, write_json
+
+
+def require(assertion, reason):
+    if not assertion:
+        raise VerificationFailure(reason)
+
+
+class RuntimeChecks:
+    def start_process(self, name, command, overrides=None):
+        if name in self.processes:
+            raise VerificationFailure("DUPLICATE_FIXTURE_PROCESS")
+        environment = {**os.environ, **self.environment, **self.runtime_environment, **(overrides or {})}
+        self.additional_secrets = getattr(self, "additional_secrets", set())
+        for key, credential in (overrides or {}).items():
+            if re.search("PASSWORD|PASS$|TOKEN|SECRET", key) and credential:
+                self.additional_secrets.add(credential)
+        generation = 1 + sum(entry["name"] == name for entry in self.process_history)
+        log_path = self.workspace / (name + "-" + str(generation) + ".log")
+        stream = log_path.open("wb")
+        options = {"cwd": ROOT, "env": environment, "stdout": stream, "stderr": subprocess.STDOUT}
+        if os.name == "nt": options["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+        else: options["start_new_session"] = True
+        process = subprocess.Popen([str(part) for part in command], **options)
+        self.processes[name] = (process, stream, log_path)
+        self.process_history.append({"name": name, "pid": process.pid, "path": log_path, "process": process})
+        return process
+
+    def stop_process(self, name):
+        process, stream, log_path = self.processes.pop(name)
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=12)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+        stream.close()
+        text = self.sanitize(log_path.read_text(encoding="utf-8", errors="replace"))
+        for credential in getattr(self, "additional_secrets", set()): text = text.replace(credential, "[REDACTED]")
+        (self.report_dir / log_path.name).write_text(text, encoding="utf-8")
+        return process.returncode
+
+    def stop_processes(self):
+        for name in tuple(self.processes): self.stop_process(name)
+
+    def close_proxies(self):
+        for proxy in self.proxies.values(): proxy.close()
+        self.proxies.clear()
+
+    def start_role(self, role, port, name=None, overrides=None):
+        instance = name or role
+        artifact = ROOT / f"lisops-server/lisops-{role}/target/lisops-{role}-0.1.0-SNAPSHOT.jar"
+        require(artifact.is_file(), "ROLE_ARTIFACT_MISSING")
+        artifact_copy = self.workspace / (instance + ".jar")
+        shutil.copy2(artifact, artifact_copy)
+        settings = {"LISOPS_HTTP_PORT": str(port), "LISOPS_INSTANCE_ID": self.fixture_environment + "-" + instance,
+                    **(overrides or {})}
+        return self.start_process(instance, [self.java, "-Xmx192m", "-XX:MaxDirectMemorySize=64m", "-jar", artifact_copy], settings)
+
+    def ready(self, port): return self.http(f"http://127.0.0.1:{port}/readyz")[0] == 200
+
+    def json_request(self, path, body=None, *, port=18082, headers=None, method=None):
+        if path.startswith("/internal/foundation/"):
+            headers = {"X-Lisops-Diagnostic-Token": self.runtime_environment["LISOPS_DIAGNOSTIC_TOKEN"], **(headers or {})}
+        status, payload = self.http(f"http://127.0.0.1:{port}" + path, body, headers, method)
+        return status, json.loads(payload)
+
+    def start_runtime(self):
+        self.start_process("ai-service", [self.ai_python, "-m", "lisops_ai.server"])
+        self.wait_for(lambda: self.http("http://127.0.0.1:50052/readyz")[0] == 200, 30)
+        self.start_role("control-plane", 18082)
+        self.wait_for(lambda: self.ready(18082), 120)
+        self.grant_application_privileges()
+        for role, port in (("api-gateway", 18081), ("agent-gateway", 18083), ("task-worker", 18084), ("control-plane", 18085)):
+            name = "control-plane-b" if port == 18085 else role
+            self.start_role(role, port, name)
+        for port in (18081, 18083, 18084, 18085): self.wait_for(lambda: self.ready(port), 120)
+        self.wait_for(lambda: self.discovery_count() == 2, 60)
+        return {"javaProcesses": 5, "roles": 4, "controlPlaneInstances": 2, "aiCapability": "SYNTHETIC_ONLY"}
+
+    def grant_application_privileges(self):
+        from psycopg import sql
+        with self.database(self.database_name) as administration:
+            for table in ("foundation_records", "foundation_events"):
+                administration.execute(sql.SQL("GRANT SELECT,INSERT,UPDATE,DELETE ON TABLE {}.{} TO {}")
+                    .format(sql.Identifier("lisops"), sql.Identifier(table), sql.Identifier(self.runtime_name)))
+            administration.execute(sql.SQL("GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA lisops TO {}")
+                                   .format(sql.Identifier(self.runtime_name)))
+
+    def integration_junit(self):
+        self.environment.update({"LISOPS_TEST_AI_TARGET": self.runtime_environment["LISOPS_AI_TARGET"],
+            "LISOPS_TEST_AI_RUNTIME": "http://127.0.0.1:50052",
+            "LISOPS_TEST_DB_URL": f"jdbc:postgresql://127.0.0.1:15432/{self.database_name}",
+            "LISOPS_TEST_DB_USERNAME": self.runtime_name,
+            "LISOPS_TEST_DB_PASSWORD": self.runtime_environment["LISOPS_DB_PASSWORD"],
+            "LISOPS_TEST_DB_MIGRATION_USERNAME": self.migrator_name,
+            "LISOPS_TEST_DB_MIGRATION_PASSWORD": self.runtime_environment["LISOPS_DB_MIGRATION_PASSWORD"]})
+        self.integration_started_epoch = time.time()
+        self.maven("-Pintegration verify", timeout=600)
+        reports = list((ROOT / "lisops-server").rglob("target/failsafe-reports/TEST-*.xml"))
+        require(bool(reports), "REAL_INTEGRATION_REPORTS_MISSING")
+        cases = []
+        for path in reports:
+            suite = ET.parse(path).getroot()
+            require(int(suite.attrib.get("errors", 0)) == int(suite.attrib.get("failures", 0)) == int(suite.attrib.get("skipped", 0)) == 0,
+                    "INTEGRATION_TEST_FAILED_OR_SKIPPED")
+            cases.extend({"class": testcase.get("classname"), "name": testcase.get("name"), "seconds": testcase.get("time")}
+                         for testcase in suite.findall("testcase"))
+        report = {"status": "PASS", "cases": cases, "passedTests": len(cases), "skippedTests": 0}
+        write_json(self.report_dir / "integration-junit.json", report)
+        return report
+
+
+    def discovery_count(self):
+        status, response = self.json_request("/internal/foundation/discovery", {})
+        require(status == 200, "DISCOVERY_HTTP_FAILED")
+        return len(response["data"]["instances"])
+
+
+
+
+    def event_count(self, event_id):
+        with self.database(self.database_name) as connection:
+            return connection.execute("SELECT count(*) FROM lisops.foundation_events WHERE event_id=%s", (event_id,)).fetchone()[0]
+
+    def dead_message_count(self):
+        import pika
+        parameters = pika.ConnectionParameters("127.0.0.1", 15673, self.environment["RABBITMQ_DEFAULT_VHOST"],
+            pika.PlainCredentials(self.environment["RABBITMQ_DEFAULT_USER"], self.environment["RABBITMQ_DEFAULT_PASS"]), socket_timeout=2)
+        with pika.BlockingConnection(parameters) as connection:
+            return connection.channel().queue_declare("lisops." + self.fixture_environment + ".foundation.dead", passive=True).method.message_count
+
+    def _metric_value(self):
+        expression = 'lisops_foundation_fixture{environment="' + self.fixture_environment + '"}'
+        _, response = self.http("http://127.0.0.1:18428/api/v1/query?nocache=1&query=" + urllib.parse.quote(expression))
+        samples = json.loads(response)["data"]["result"]
+        return float(samples[0]["value"][1]) if samples else None
+
+
+
+
+    def prometheus(self, port):
+        status, body = self.http(f"http://127.0.0.1:{port}/internal/actuator/prometheus",
+            headers={"Authorization": "Bearer " + self.runtime_environment["LISOPS_DIAGNOSTIC_TOKEN"]})
+        require(status == 200, "AUTHORIZED_METRIC_EXPORT_FAILED")
+        return body.decode()
+
+
+
+    def default_routes(self):
+        self.start_role("agent-gateway", 18086, "default-profile", {"SPRING_PROFILES_ACTIVE": "local"})
+        try:
+            self.wait_for(lambda: self.ready(18086), 60)
+            for path in ("/foundation/http/failure", "/foundation/ai/diagnose", "/api/v1/login", "/api/v1/tasks", "/agent/connect"):
+                status, _ = self.json_request(path, {}, port=18086)
+                require(status == 404, "UNIMPLEMENTED_OR_TEST_ROUTE_EXPOSED_BY_DEFAULT")
+        finally: self.stop_process("default-profile")
+        return {"testAndFutureRoutesReturned404": 5, "businessCapabilitiesClaimed": False}
+
+
+    def secret_scan_foundation(self):
+        credentials = {credential for name, credential in self.environment.items()
+                       if credential and re.search("PASSWORD|PASS$|TOKEN|SECRET|ACCESS_KEY|IDENTITY_VALUE", name)}
+        credentials.update(getattr(self, "additional_secrets", set()))
+        files = [path for path in self.report_dir.rglob("*") if path.is_file()]
+        findings = []
+        for path in files:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if any(credential in text for credential in credentials): findings.append(path.name)
+        report = {"status": "PASS" if not findings else "FAIL", "filesScanned": len(files),
+                  "credentialMatches": len(findings), "findingPaths": findings, "credentialValuesPrinted": False}
+        write_json(self.report_dir / "secret-scan-summary.json", report)
+        require(not findings, "RUNTIME_REPORT_CREDENTIAL_LEAK")
+        return report

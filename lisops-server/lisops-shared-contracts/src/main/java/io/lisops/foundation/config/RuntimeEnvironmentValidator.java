@@ -1,0 +1,107 @@
+package io.lisops.foundation.config;
+
+import java.net.URI;
+import java.time.Duration;
+import java.util.Set;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.context.config.ConfigDataEnvironmentPostProcessor;
+import org.springframework.boot.convert.DurationStyle;
+import org.springframework.boot.env.EnvironmentPostProcessor;
+import org.springframework.core.Ordered;
+import org.springframework.core.env.ConfigurableEnvironment;
+
+public class RuntimeEnvironmentValidator implements EnvironmentPostProcessor, Ordered {
+    private static final Set<String> ROLES = Set.of("api-gateway", "control-plane", "agent-gateway", "task-worker");
+
+    @Override
+    public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
+        require(ROLES.contains(environment.getProperty("lisops.role", "")), "lisops.role", "known role required");
+        token(environment, "lisops.instance-id", "[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}");
+        token(environment, "lisops.environment", "[a-z][a-z0-9-]{0,31}");
+        token(environment, "lisops.http.host", "[a-zA-Z0-9.:_-]{1,253}");
+        integer(environment, "lisops.http.port", 1, 65535);
+        duration(environment, "lisops.ai.deadline", 1, 10000);
+        aiTarget(environment.getProperty("lisops.ai.target", ""));
+        if (environment.getProperty("lisops.database.enabled", Boolean.class, false)) {
+            database(environment);
+        }
+    }
+
+    private static void database(ConfigurableEnvironment environment) {
+        require(environment.getProperty("lisops.database.url", "").matches("jdbc:postgresql://[^\\s]+"),
+                "lisops.database.url", "PostgreSQL JDBC address required");
+        require(!environment.getProperty("lisops.database.url", "").matches("(?i).*[?&](user|password)=.*"),
+                "lisops.database.url", "credentials must use separate fields");
+        secret(environment, "lisops.database.username");
+        secret(environment, "lisops.database.password");
+        token(environment, "lisops.database.schema", "[a-z][a-z0-9_]{0,62}");
+        integer(environment, "lisops.database.maximum-pool-size", 1, 16);
+        duration(environment, "lisops.database.connection-timeout", 250, 10000);
+        duration(environment, "lisops.database.migration-lock-timeout", 1000, 60000);
+        if (environment.getProperty("lisops.database.migrate", Boolean.class, false)) {
+            secret(environment, "lisops.database.migration-username");
+            secret(environment, "lisops.database.migration-password");
+            require(!environment.getProperty("lisops.database.username", "").equals(
+                    environment.getProperty("lisops.database.migration-username", "")),
+                    "lisops.database.migration-username", "must differ from runtime account");
+        }
+    }
+
+    private static void aiTarget(String address) {
+        try {
+            URI target = URI.create(address);
+            require(("http".equals(target.getScheme()) || "https".equals(target.getScheme())) && target.getHost() != null
+                    && target.getPort() > 0 && target.getPort() <= 65535 && target.getUserInfo() == null
+                    && target.getQuery() == null && target.getFragment() == null
+                    && (target.getPath() == null || target.getPath().isEmpty()),
+                    "lisops.ai.target", "http(s) host and explicit port required");
+        } catch (IllegalArgumentException invalidAddress) {
+            throw invalid("lisops.ai.target", "http(s) host and explicit port required");
+        }
+    }
+
+    private static void integer(ConfigurableEnvironment environment, String field, int minimum, int maximum) {
+        try {
+            int configured = Integer.parseInt(environment.getProperty(field, ""));
+            require(configured >= minimum && configured <= maximum, field, "out of permitted range");
+        } catch (NumberFormatException invalidNumber) {
+            throw invalid(field, "integer required");
+        }
+    }
+
+    private static void duration(ConfigurableEnvironment environment, String field, long minimum, long maximum) {
+        try {
+            Duration configured = DurationStyle.detectAndParse(environment.getProperty(field, ""));
+            require(configured.toMillis() >= minimum && configured.toMillis() <= maximum,
+                    field, "duration outside permitted range");
+        } catch (IllegalArgumentException | ArithmeticException invalidDuration) {
+            throw invalid(field, "bounded duration required");
+        }
+    }
+
+    private static void secret(ConfigurableEnvironment environment, String field) {
+        String configured = environment.getProperty(field, "").strip();
+        String normalized = configured.toLowerCase(java.util.Locale.ROOT);
+        require(!configured.isEmpty() && !Set.of("changeme", "change-me", "change_me", "password", "your-password")
+                .contains(normalized) && !normalized.startsWith("replace") && !normalized.startsWith("example")
+                && !normalized.contains("<")
+                && !normalized.contains("${"), field, "runtime secret reference required");
+    }
+
+    private static void token(ConfigurableEnvironment environment, String field, String pattern) {
+        require(environment.getProperty(field, "").matches(pattern), field, "permitted identifier required");
+    }
+
+    private static void require(boolean condition, String field, String constraint) {
+        if (!condition) throw invalid(field, constraint);
+    }
+
+    private static IllegalStateException invalid(String field, String constraint) {
+        return new IllegalStateException("Invalid configuration: " + field + " (" + constraint + ")");
+    }
+
+    @Override
+    public int getOrder() {
+        return ConfigDataEnvironmentPostProcessor.ORDER + 1;
+    }
+}

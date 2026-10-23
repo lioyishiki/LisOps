@@ -48,10 +48,24 @@ try {
             }
         }
     }
+    if (-not $DockerDataPath -and -not $IsWindows -and $info.ContainsKey('DockerRootDir')) {
+        $DockerDataPath = [string]$info.DockerRootDir
+    }
     if (-not $DockerDataPath) { throw 'Docker data location unknown; supply -DockerDataPath explicitly.' }
-    $volumeRoot = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($DockerDataPath))
-    $drive = [IO.DriveInfo]::new($volumeRoot)
-    $freeBytes = $drive.AvailableFreeSpace
+    if ($IsWindows) {
+        $volumeRoot = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($DockerDataPath))
+        $drive = [IO.DriveInfo]::new($volumeRoot)
+        $freeBytes = $drive.AvailableFreeSpace
+    } else {
+        if (-not [IO.Path]::IsPathFullyQualified($DockerDataPath)) { throw 'Docker data path must be absolute.' }
+        if (-not (Get-Command df -CommandType Application -ErrorAction SilentlyContinue)) { throw 'Linux disk probe requires df.' }
+        $diskReading = @(& df --output=avail -B1 -- $DockerDataPath 2>$null)
+        if ($LASTEXITCODE -ne 0 -or $diskReading.Count -lt 2 -or $diskReading[-1].Trim() -notmatch '^\d+$') {
+            throw 'Docker data filesystem is unavailable; supply a host-visible -DockerDataPath.'
+        }
+        $volumeRoot = $DockerDataPath
+        $freeBytes = [long]$diskReading[-1].Trim()
+    }
     if ($fixture.ContainsKey('freeDiskBytes')) { $freeBytes = [long]$fixture.freeDiskBytes }
     Add-Check 'docker-data-disk' ($freeBytes -ge $lock.resources.minimumFreeDiskGiB * 1GB) @{ drive = $volumeRoot; availableBytes = $freeBytes; minimumGiB = $lock.resources.minimumFreeDiskGiB }
     $configured = Invoke-LisOpsCompose -ProjectName $ProjectName -EnvFile $EnvFile -Arguments @('config', '--format', 'json') -DockerContext $DockerContext -DockerHost $DockerHost -TimeoutSeconds 20

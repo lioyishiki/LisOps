@@ -1,5 +1,5 @@
-# lisops-server/lisops-agent-gateway
+# lisops-agent-gateway
 
-探针连接网关，计划维护 Go 探针主动建立的 WSS 连接，处理协议校验、连接租约和消息路由，并将业务请求交由控制服务处理。
+探针接入角色，提供独立进程、实例身份和健康检查。尚未实现探针WSS或在线状态业务。
 
-该模块尚未实现。
+使用上级工程的 Maven Wrapper 构建，运行 `target/lisops-agent-gateway-0.1.0-SNAPSHOT.jar`。启动前通过环境变量注入运行设置，配置项见 [后端说明](../README.md)。

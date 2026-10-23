@@ -1,0 +1,11 @@
+lisops:
+  database:
+    url: ${LISOPS_DB_URL:}
+    username: ${LISOPS_DB_USERNAME:}
+    password: ${LISOPS_DB_PASSWORD:}
+    migration-username: ${LISOPS_DB_MIGRATION_USERNAME:}
+    migration-password: ${LISOPS_DB_MIGRATION_PASSWORD:}
+    schema: ${LISOPS_DB_SCHEMA:lisops}
+    maximum-pool-size: ${LISOPS_DB_POOL_SIZE:4}
+    connection-timeout: ${LISOPS_DB_CONNECTION_TIMEOUT:2s}
+    migration-lock-timeout: ${LISOPS_DB_MIGRATION_LOCK_TIMEOUT:5s}
