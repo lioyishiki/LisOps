@@ -33,14 +33,15 @@ public class BrowserBoundaryFilter extends OncePerRequestFilter {
         this.properties = properties; this.runtime = runtime; this.errors = errors;
     }
 
-    @Override protected boolean shouldNotFilter(HttpServletRequest request) { return !request.getRequestURI().startsWith("/api/v1/"); }
     @Override protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         try {
-            if (!properties.localLoopbackHttp() && !request.isSecure() && !request.getRequestURI().equals("/api/v1/identity")) throw forbidden();
+            String path = ApiRequestPath.canonical(request);
+            if (!ApiRequestPath.isApi(path)) { chain.doFilter(request, response); return; }
+            if (!properties.localLoopbackHttp() && !request.isSecure() && !path.equals("/api/v1/identity")) throw forbidden();
             validateOrigin(request);
             if (request.getMethod().equals("OPTIONS")) { preflight(request, response); return; }
-            requireServiceSource(request);
+            requireServiceSource(request, path);
             validateContentType(request);
             response.setHeader("Cache-Control", "no-store");
             String origin = request.getHeader("Origin");
@@ -54,8 +55,8 @@ public class BrowserBoundaryFilter extends OncePerRequestFilter {
         if (origin != null && !properties.allowedOrigins().contains(origin)) throw forbidden();
         if (MUTATING.contains(request.getMethod()) && origin == null) throw forbidden();
     }
-    private void requireServiceSource(HttpServletRequest request) {
-        if (runtime.role().equals("control-plane") && !request.getRequestURI().equals("/api/v1/identity")
+    private void requireServiceSource(HttpServletRequest request, String path) {
+        if (runtime.role().equals("control-plane") && !path.equals("/api/v1/identity")
                 && !SecuritySecrets.equal(properties.serviceToken(), request.getHeader("X-Lisops-Service-Token"))) {
             throw BrowserSessions.anonymous();
         }

@@ -14,7 +14,7 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 public class AuthorizationConfiguration implements WebMvcConfigurer {
     private final AuthorizationInterceptor interceptor;
     public AuthorizationConfiguration(AuthorizationInterceptor interceptor) { this.interceptor = interceptor; }
-    @Override public void addInterceptors(InterceptorRegistry registry) { registry.addInterceptor(interceptor).addPathPatterns("/api/v1/**"); }
+    @Override public void addInterceptors(InterceptorRegistry registry) { registry.addInterceptor(interceptor); }
 
     @Bean
     public SmartInitializingSingleton verifyPermissionDeclarations(@Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping routes) {

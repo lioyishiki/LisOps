@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { queryString, request } from '../api/client';
 import { useOperation } from '../composables/operation';
 import { useSession } from '../composables/session';
@@ -20,17 +20,20 @@ const { pending, failure, success, execute } = useOperation();
 const credentials = shallowRef<CredentialPage>({ items: [], total: 0, page: 1, size: 10 });
 const issued = shallowRef<IssuedCredential | null>(null);
 const page = ref(1);
-const basePath = `/hosts/${props.host.id}/registration-credentials`;
+const basePath = computed(() => `/hosts/${props.host.id}/registration-credentials`);
+let secretGeneration = 0;
+let mounted = false;
 
 async function loadCredentials(): Promise<void> {
   if (can('credential:read'))
     credentials.value = await request(
-      basePath + queryString({ page: page.value, size: 10 }),
+      basePath.value + queryString({ page: page.value, size: 10 }),
       'CredentialPage'
     );
 }
 
 function forgetSecret(): void {
+  secretGeneration += 1;
   issued.value = null;
 }
 function forgetOnHidden(): void {
@@ -38,26 +41,32 @@ function forgetOnHidden(): void {
 }
 
 onMounted(() => {
+  mounted = true;
   document.addEventListener('visibilitychange', forgetOnHidden);
   window.addEventListener('pagehide', forgetSecret);
   void execute(loadCredentials);
 });
 onBeforeUnmount(() => {
+  mounted = false;
   forgetSecret();
   document.removeEventListener('visibilitychange', forgetOnHidden);
   window.removeEventListener('pagehide', forgetSecret);
 });
+watch(() => props.host.id, forgetSecret, { flush: 'sync' });
 
 function issueCredential(): void {
   void execute(async () => {
-    issued.value = await request(basePath, 'IssuedCredential', { method: 'POST', body: {} });
+    const issuanceGeneration = secretGeneration;
+    const credential = await request(basePath.value, 'IssuedCredential', { method: 'POST', body: {} });
+    if (!mounted || document.hidden || issuanceGeneration !== secretGeneration) return;
+    issued.value = credential;
     await loadCredentials();
   });
 }
 
 function revokeCredential(credential: CredentialMetadata): void {
   void execute(async () => {
-    await request(`${basePath}/${credential.id}`, 'CredentialMetadata', { method: 'DELETE' });
+    await request(`${basePath.value}/${credential.id}`, 'CredentialMetadata', { method: 'DELETE' });
     if (issued.value?.metadata.id === credential.id) forgetSecret();
     await loadCredentials();
     success.value = '注册凭证已撤销。';

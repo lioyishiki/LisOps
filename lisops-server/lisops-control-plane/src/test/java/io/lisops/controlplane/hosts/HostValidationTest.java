@@ -30,6 +30,26 @@ class HostValidationTest {
                 failure -> assertThat(failure.status()).isEqualTo(HttpStatus.BAD_REQUEST));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"::", "::1", "1::", "1::2", "1:2:3:4:5:6:7::", "::1:2:3:4:5:6:7",
+            "1:2:3:4:5:6:7:8", "FFFF:0:a:B:00:000:0000:1234", "::ffff:192.0.2.1",
+            "::192.0.2.1", "1:2:3:4:5:6:192.0.2.1", "1:2:3:4:5::192.0.2.1"})
+    void acceptsCompleteAndCompressedIpv6WithAnOptionalIpv4Tail(String address) {
+        assertThatCode(() -> HostValidation.address(address)).doesNotThrowAnyException();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {":", ":1::2", "1::2:", ":1::", "::1:", ":1:2:3:4:5:6:7", "1:2:3:4:5:6:7:",
+            "1::2::3", ":::1", "1:::2", "1:::", "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9",
+            "1:2:3:4:5:6:7:8::", "::1:2:3:4:5:6:7:8", "1:2:3:4:5:6::7:8", "12345::1",
+            "::ffff:192.0.2.256", "::ffff:192.0.2.01", "::ffff:192.0.2", "192.0.2.1::",
+            "1:192.0.2.1::2", "1:2:3:4:5:192.0.2.1", "1:2:3:4:5:6:7:192.0.2.1",
+            "1:2:3:4:5:6::192.0.2.1", ":1::192.0.2.1", "::192.0.2.1:"})
+    void rejectsUnmatchedColonsAndInvalidIpv6ExpansionOrIpv4Tail(String address) {
+        assertThatThrownBy(() -> HostValidation.address(address)).isInstanceOfSatisfying(ApiException.class,
+                failure -> assertThat(failure.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+    }
+
     @Test
     void hostnameLabelLengthHasAnExplicitBoundary() {
         assertThatCode(() -> HostValidation.address("a".repeat(63) + ".test")).doesNotThrowAnyException();

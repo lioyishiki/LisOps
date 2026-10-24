@@ -39,23 +39,28 @@ final class HostValidation {
     }
 
     private static boolean ipv6(String address) {
-        if (!address.matches("[A-Fa-f0-9:.]+")) return false;
+        if (!address.matches("[A-Fa-f0-9:.]+") || address.contains(":::")) return false;
+        if ((address.startsWith(":") && !address.startsWith("::"))
+                || (address.endsWith(":") && !address.endsWith("::"))) return false;
         String[] compression = address.split("::", -1);
         if (compression.length > 2) return false;
+        int hextets = ipv6HextetCount(address);
+        return hextets >= 0 && (compression.length == 2 ? hextets < 8 : hextets == 8);
+    }
+
+    private static int ipv6HextetCount(String address) {
         int hextets = 0;
         String[] tokens = address.split(":", -1);
         for (int index = 0; index < tokens.length; index++) {
             String token = tokens[index];
             if (token.isEmpty()) continue;
             if (token.contains(".")) {
-                if (index != tokens.length - 1 || !ipv4(token)) return false;
+                if (index != tokens.length - 1 || !ipv4(token)) return -1;
                 hextets += 2;
             } else if (token.matches("[A-Fa-f0-9]{1,4}")) hextets++;
-            else return false;
+            else return -1;
         }
-        if (address.contains(":::")) return false;
-        if (compression.length == 2) return hextets < 8;
-        return !address.startsWith(":") && !address.endsWith(":") && hextets == 8;
+        return hextets;
     }
 
     private static boolean dns(String address) {
