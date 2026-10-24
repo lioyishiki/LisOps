@@ -23,5 +23,10 @@ public class IdentityController {
         return new ClassPathResource("openapi/foundation-v1.openapi.json").getContentAsByteArray();
     }
 
+    @GetMapping(value = "/openapi/identity-hosts.json", produces = MediaType.APPLICATION_JSON_VALUE)
+    public byte[] identityHostsOpenapi() throws IOException {
+        return new ClassPathResource("openapi/identity-hosts-v1.openapi.json").getContentAsByteArray();
+    }
+
     public record Identity(String role, String instanceId, String version) {}
 }

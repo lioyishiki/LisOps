@@ -25,13 +25,14 @@ from foundation_observability_checks import ObservabilityChecks
 from foundation_persistence_checks import PersistenceChecks
 from foundation_resource_checks import ResourceChecks
 from foundation_runtime_checks import RuntimeChecks
+from foundation_security_fixtures import SecurityFixtures
 from verify_infrastructure import ROOT, Runner, VerificationFailure, write_json
 
 ROLES = {"api-gateway": 18081, "control-plane": 18082, "agent-gateway": 18083, "task-worker": 18084}
 
 
 class FoundationRunner(RoleChecks, AdapterChecks, ObservabilityChecks, PersistenceChecks, ResourceChecks,
-                       CleanBuildChecks, BuildContractChecks, RuntimeChecks, Runner):
+                       CleanBuildChecks, BuildContractChecks, RuntimeChecks, SecurityFixtures, Runner):
     def __init__(self, arguments):
         arguments.mode = "foundation"
         arguments.docker_context = arguments.docker_host = None
@@ -229,14 +230,21 @@ class FoundationRunner(RoleChecks, AdapterChecks, ObservabilityChecks, Persisten
                 self.created_roles.add(username)
             administration.execute(sql.SQL("CREATE DATABASE {} OWNER {}").format(sql.Identifier(self.database_name), sql.Identifier(self.migrator_name)))
             self.created_databases.add(self.database_name)
-        with self.database(self.database_name) as administration:
+        self.prepare_application_schema(self.database_name)
+        self.application_environment()
+        return {"separateMigrationAndRuntimeIdentities": True, "databaseCreated": True, "schema": "lisops"}
+
+    def prepare_application_schema(self, database_name):
+        from psycopg import sql
+        with self.database(database_name) as administration:
             administration.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
             administration.execute(sql.SQL("CREATE SCHEMA lisops AUTHORIZATION {}").format(sql.Identifier(self.migrator_name)))
             administration.execute(sql.SQL("GRANT USAGE ON SCHEMA lisops TO {}").format(sql.Identifier(self.runtime_name)))
-            administration.execute(sql.SQL("ALTER DEFAULT PRIVILEGES FOR ROLE {} IN SCHEMA lisops GRANT SELECT ON TABLES TO {}")
+            # Bootstrap writes IAM and audit rows before readiness. V2 removes audit UPDATE/DELETE.
+            administration.execute(sql.SQL("ALTER DEFAULT PRIVILEGES FOR ROLE {} IN SCHEMA lisops GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO {}")
                                    .format(sql.Identifier(self.migrator_name), sql.Identifier(self.runtime_name)))
-        self.application_environment()
-        return {"separateMigrationAndRuntimeIdentities": True, "databaseCreated": True, "schema": "lisops"}
+            administration.execute(sql.SQL("ALTER DEFAULT PRIVILEGES FOR ROLE {} IN SCHEMA lisops GRANT USAGE,SELECT ON SEQUENCES TO {}")
+                                   .format(sql.Identifier(self.migrator_name), sql.Identifier(self.runtime_name)))
 
     def application_environment(self):
         self.runtime_environment.update({"JAVA_HOME": str(self.java_home), "SPRING_PROFILES_ACTIVE": "foundation-test",
@@ -252,7 +260,8 @@ class FoundationRunner(RoleChecks, AdapterChecks, ObservabilityChecks, Persisten
             "LISOPS_S3_SECRET_KEY": self.environment["MINIO_ROOT_PASSWORD"], "LISOPS_VM_ENDPOINT": "http://127.0.0.1:28428",
             "LISOPS_DIAGNOSTIC_TOKEN": secrets.token_hex(24), "LISOPS_AI_TARGET": "http://127.0.0.1:50051",
             "LISOPS_AI_DEADLINE": "500ms", "LISOPS_AI_PROFILE": "test", "LISOPS_AI_HOST": "127.0.0.1",
-            "LISOPS_AI_PORT": "50051", "LISOPS_AI_RUNTIME_PORT": "50052", "PYTHONUTF8": "1"})
+            "LISOPS_AI_PORT": "50051", "LISOPS_AI_RUNTIME_PORT": "50052", "PYTHONUTF8": "1",
+            **self.security_environment()})
         self.environment.update(self.runtime_environment)
 
     def maven(self, goals, timeout=1200, expected=0):

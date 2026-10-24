@@ -15,6 +15,18 @@
 
     <dependencies>
         <dependency>
+            <groupId>cn.dev33</groupId>
+            <artifactId>sa-token-spring-boot3-starter</artifactId>
+            <version>1.46.0</version>
+        </dependency>
+
+        <dependency>
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcprov-jdk18on</artifactId>
+            <version>1.83</version>
+        </dependency>
+
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
         </dependency>
@@ -127,6 +139,7 @@
                 <targetPath>openapi</targetPath>
                 <includes>
                     <include>foundation-v1.openapi.json</include>
+                    <include>identity-hosts-v1.openapi.json</include>
                 </includes>
             </resource>
 

@@ -1,13 +1,26 @@
 # lisops-web
 
-Vue 3 与 TypeScript 管理界面。目前提供可构建的静态页面壳；主机监控、登录、任务调度与 AI 诊断尚未接入。
+Vue 3 与 TypeScript 管理界面，提供 Cookie 登录与会话恢复、主机资产 CRUD、分组及批量成员调整、用户/角色/主机授权、审计查询和注册凭证管理。主机资产登记不会连接设备，也不表示探针在线；监控、远程任务与 AI 诊断界面尚未提供。
 
 使用 Node.js 24.15.0、npm 11.12.1：
 
 ```sh
 npm ci
 npm run build
+npm test
 npm run dev
 ```
 
-`npm run typecheck` 检查 TypeScript 源文件；Vue 单文件组件由 Vite 的 Vue 编译器处理。生成的 API 类型位于 `src/generated/`，由仓库根目录的 `python scripts/generate-openapi.py` 更新，不能手工修改。
+页面从同源 `/api/v1` 请求真实服务，不提供模拟账户或资产。生产部署应由 Web 服务器将此目录的构建产物作为静态资源提供，并将 `/api/v1` 转发到 API gateway。开发时可通过进程环境变量 `LISOPS_API_PROXY_TARGET` 指定 gateway 的 origin 后启动 Vite；该地址由使用者在运行时提供，不写入仓库。代理保留浏览器 Origin，后端 `LISOPS_BROWSER_ORIGINS` 必须精确登记实际页面 origin（无路径或结尾斜杠）。
+
+生产登录使用 HTTPS、Secure/HttpOnly Cookie。仅在显式回环 HTTP 开发环境中，后端可启用 `LISOPS_BROWSER_LOCAL_LOOPBACK_HTTP=true`，使用独立的本地 Cookie。前端不将会话、密码、CSRF 或注册秘密放入浏览器持久存储、URL 或日志；CSRF 仅保存在内存，刷新通过受保护的 session 接口恢复。注册秘密只在签发响应后显示一次，关闭或切换后台后清除，后续只能查询元数据。
+
+按钮按动作权限显示，具体资源访问始终由服务端验证。401 返回登录页；403 提示权限问题；409 保留编辑输入并提示核对最新版本。请求设置 15 秒超时，失败会明确提示，不以空资产列表替代错误。
+
+`npm run typecheck` 使用 `vue-tsc` 检查 TypeScript 和 Vue 单文件组件，`npm test` 检查 HTTP 认证传输与响应边界。`src/generated/` 下的类型与运行时响应结构均从协议生成，不应手动修改。在仓库根目录执行：
+
+```sh
+python scripts/generate-openapi.py
+python scripts/generate-identity-hosts-openapi.py
+python scripts/generate-identity-hosts-openapi.py --check
+```

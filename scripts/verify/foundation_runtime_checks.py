@@ -54,6 +54,7 @@ class RuntimeChecks:
                 process.kill()
                 process.wait(timeout=5)
         stream.close()
+        self.remove_bootstrap_fixture(name)
         text = self.sanitize(log_path.read_text(encoding="utf-8", errors="replace"))
         for credential in getattr(self, "additional_secrets", set()): text = text.replace(credential, "[REDACTED]")
         (self.report_dir / log_path.name).write_text(text, encoding="utf-8")
@@ -72,7 +73,8 @@ class RuntimeChecks:
         require(artifact.is_file(), "ROLE_ARTIFACT_MISSING")
         artifact_copy = self.workspace / (instance + ".jar")
         shutil.copy2(artifact, artifact_copy)
-        settings = {"LISOPS_HTTP_PORT": str(port), "LISOPS_INSTANCE_ID": self.fixture_environment + "-" + instance,
+        settings = {**self.security_role_environment(role, instance),
+                    "LISOPS_HTTP_PORT": str(port), "LISOPS_INSTANCE_ID": self.fixture_environment + "-" + instance,
                     **(overrides or {})}
         return self.start_process(instance, [self.java, "-Xmx192m", "-XX:MaxDirectMemorySize=64m", "-jar", artifact_copy], settings)
 
@@ -89,7 +91,6 @@ class RuntimeChecks:
         self.wait_for(lambda: self.http("http://127.0.0.1:50052/readyz")[0] == 200, 30)
         self.start_role("control-plane", 18082)
         self.wait_for(lambda: self.ready(18082), 120)
-        self.grant_application_privileges()
         for role, port in (("api-gateway", 18081), ("agent-gateway", 18083), ("task-worker", 18084), ("control-plane", 18085)):
             name = "control-plane-b" if port == 18085 else role
             self.start_role(role, port, name)
@@ -97,21 +98,14 @@ class RuntimeChecks:
         self.wait_for(lambda: self.discovery_count() == 2, 60)
         return {"javaProcesses": 5, "roles": 4, "controlPlaneInstances": 2, "aiCapability": "SYNTHETIC_ONLY"}
 
-    def grant_application_privileges(self):
-        from psycopg import sql
-        with self.database(self.database_name) as administration:
-            for table in ("foundation_records", "foundation_events"):
-                administration.execute(sql.SQL("GRANT SELECT,INSERT,UPDATE,DELETE ON TABLE {}.{} TO {}")
-                    .format(sql.Identifier("lisops"), sql.Identifier(table), sql.Identifier(self.runtime_name)))
-            administration.execute(sql.SQL("GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA lisops TO {}")
-                                   .format(sql.Identifier(self.runtime_name)))
-
     def integration_junit(self):
         self.environment.update({"LISOPS_TEST_AI_TARGET": self.runtime_environment["LISOPS_AI_TARGET"],
             "LISOPS_TEST_AI_RUNTIME": "http://127.0.0.1:50052",
             "LISOPS_TEST_DB_URL": f"jdbc:postgresql://127.0.0.1:15432/{self.database_name}",
             "LISOPS_TEST_DB_USERNAME": self.runtime_name,
             "LISOPS_TEST_DB_PASSWORD": self.runtime_environment["LISOPS_DB_PASSWORD"],
+            "LISOPS_TEST_REDIS_HOST": "127.0.0.1", "LISOPS_TEST_REDIS_PORT": "16379",
+            "LISOPS_TEST_REDIS_PASSWORD": self.runtime_environment["LISOPS_REDIS_PASSWORD"],
             "LISOPS_TEST_DB_MIGRATION_USERNAME": self.migrator_name,
             "LISOPS_TEST_DB_MIGRATION_PASSWORD": self.runtime_environment["LISOPS_DB_MIGRATION_PASSWORD"]})
         self.integration_started_epoch = time.time()

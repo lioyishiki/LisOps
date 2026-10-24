@@ -1,0 +1,70 @@
+<script setup lang="ts">
+import { ref } from 'vue';
+import { ApiError } from '../api/client';
+import OperationFeedback from '../components/OperationFeedback.vue';
+import { useOperation } from '../composables/operation';
+import { useSession } from '../composables/session';
+
+const username = ref('');
+const password = ref('');
+const { login } = useSession();
+const { pending, failure, execute } = useOperation();
+
+function submitLogin(): void {
+  void execute(async () => {
+    try {
+      await login({ username: username.value, password: password.value });
+    } finally {
+      password.value = '';
+    }
+  });
+}
+</script>
+
+<template>
+  <main class="login-layout">
+    <section class="login-introduction">
+      <a class="wordmark" href="#" @click.prevent>Lis<span>Ops</span></a>
+      <p class="eyebrow">OPERATIONS WORKSPACE</p>
+      <h1>让每一台主机，<br />都有清晰的归属。</h1>
+      <p>统一管理资产、用户权限与注册凭证，让运维从可靠的基础开始。</p>
+    </section>
+    <section class="login-card" aria-labelledby="login-heading">
+      <span class="environment-badge">欢迎回来</span>
+      <h2 id="login-heading">登录工作台</h2>
+      <p class="muted">请使用管理员分配的账户登录。</p>
+      <form class="form-stack" @submit.prevent="submitLogin">
+        <label
+          >用户名<input
+            v-model="username"
+            name="username"
+            autocomplete="username"
+            required
+            maxlength="128"
+            autofocus
+        /></label>
+        <label
+          >密码<input
+            v-model="password"
+            name="password"
+            type="password"
+            autocomplete="current-password"
+            required
+            maxlength="256"
+        /></label>
+        <p
+          v-if="failure instanceof ApiError && failure.status === 401"
+          class="notice danger"
+          role="alert"
+        >
+          登录失败，请检查登录信息或稍后重试。
+        </p>
+        <OperationFeedback v-else :failure="failure" />
+        <button class="primary" type="submit" :disabled="pending">
+          {{ pending ? '正在登录…' : '登录' }}
+        </button>
+      </form>
+      <p class="fine-print">登录凭据通过受保护的 Cookie 维护。</p>
+    </section>
+  </main>
+</template>
