@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref, shallowRef } from 'vue';
 import { queryString, request } from '../api/client';
+import { downloadAuditPage } from '../api/audit-export';
 import OperationFeedback from '../components/OperationFeedback.vue';
 import PageControls from '../components/PageControls.vue';
 import { useOperation } from '../composables/operation';
+import { useSession } from '../composables/session';
 import type { AuditPage } from '../generated/identity-hosts-api';
 
-const { pending, failure, execute } = useOperation();
+const { pending, failure, success, execute } = useOperation();
+const { can } = useSession();
 const events = shallowRef<AuditPage>({ items: [], total: 0, page: 1, size: 20 });
 const page = ref(1);
 const filters = reactive({ traceId: '', action: '', outcome: '', actorId: '' });
@@ -28,6 +31,13 @@ function applyFilters(): void {
 function changePage(nextPage: number): void {
   page.value = nextPage;
   void execute(loadEvents);
+}
+
+function exportPage(): void {
+  void execute(async () => {
+    await downloadAuditPage({ ...filters, page: page.value, size: 20 });
+    success.value = '当前页审计记录已导出为 JSON 文件。';
+  });
 }
 </script>
 
@@ -68,8 +78,12 @@ function changePage(nextPage: number): void {
             pattern="[0-9a-fA-F-]{36}" /></label
         ><button type="submit" :disabled="pending">查询</button
         ><button type="button" :disabled="pending" @click="execute(loadEvents)">刷新</button>
+        <button v-if="can('audit:read')" type="button" :disabled="pending" @click="exportPage">
+          导出当前页
+        </button>
       </form>
-      <OperationFeedback :failure="failure" />
+      <p class="fine-print">导出使用当前筛选条件和页码，每页最多 20 条；文件包含总数及分页信息。</p>
+      <OperationFeedback :failure="failure" :success="success" />
       <div class="table-scroll" :aria-busy="pending">
         <table>
           <thead>

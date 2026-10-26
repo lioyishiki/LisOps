@@ -8,6 +8,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnExpression("'${lisops.role}' == 'control-plane' or '${lisops.role}' == 'api-gateway'")
@@ -22,6 +23,7 @@ public class SecurityConfiguration {
     }
 
     @Bean
+    @Primary
     public SaTokenConfig saTokenConfig(BrowserSecurityProperties properties) {
         return new SaTokenConfig().setTokenName(properties.sessionCookie()).setTimeout(28800)
                 .setActiveTimeout(-1).setIsShare(false).setIsReadBody(false).setIsReadHeader(false)

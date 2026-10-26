@@ -45,7 +45,7 @@ public class BusinessApiProxy {
             byte[] response = upstream.body().byteStream().readNBytes(1048577);
             if (response.length > 1048576) throw unavailable();
             outgoing.setStatus(upstream.code());
-            for (String name : Set.of("Set-Cookie", "Content-Type", "Cache-Control")) {
+            for (String name : Set.of("Set-Cookie", "Content-Type", "Cache-Control", "Content-Disposition", "X-Content-Type-Options")) {
                 for (String header : upstream.headers(name)) outgoing.addHeader(name, header);
             }
             outgoing.getOutputStream().write(response);

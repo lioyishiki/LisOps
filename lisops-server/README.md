@@ -38,4 +38,6 @@ API gateway 与 agent gateway 不建立数据库连接；control-plane 执行 Fl
 
 公开基础入口为 `/api/v1/identity`、`/livez`、`/readyz` 与 `/openapi.json`；身份和资产合同从 `/openapi/identity-hosts.json` 导出。业务入口 `/api/v1/auth`、`/users`、`/roles`、`/hosts`、`/host-groups` 和 `/audit-events` 使用独立的浏览器身份与服务端授权。HTTP 返回统一包含 `code`、`message`、`data`、`requestId`、`traceId`。W3C `traceparent` 优先，服务生成新的 span 并向 RPC 传播。明文 AI 连接仅允许显式 `local` 或 `foundation-test` profile 下的 loopback 目标；其他环境使用 TLS。
 
+拥有 `audit:read` 权限的用户可通过 `GET /api/v1/audit-events/export` 下载当前页审计 JSON。导出与查询共用 `traceId`、`action`、`outcome`、`actorId` 过滤条件及 `page`、`size` 分页；`page` 为 1–100000，`size` 为 1–100，默认分别为 1、20。响应 `data` 包含 `items`、`total`、`page`、`size`，明确标明当前页范围；如需其他页，应分别请求，连续请求不保证跨页快照一致。每条记录仅含 `id`、`occurredAt`、`actorId`、`action`、`target`、`outcome`、`traceId`、`requestId`，下载响应禁止缓存。
+
 `foundation-test` profile只用于隔离验证，会额外装载合成RPC、基础实体与受控异常路由。它们不代表已实现诊断、任务或探针业务。
