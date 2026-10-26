@@ -69,7 +69,11 @@ class IdentityPersistenceIntegrationTest {
     private TrustedRecovery recovery;
     private AnnotationConfigApplicationContext context;
 
-    /** 创建并迁移独立数据库 schema，配置真实 Redis 与事务服务上下文。 */
+    /**
+     * 创建并迁移独立数据库 schema，配置真实 Redis 与事务服务上下文。
+     *
+     * @throws Exception 隔离数据库、Redis、受限文件或认证用例准备与执行失败
+     */
     @BeforeEach void configureIsolatedDatabaseAndRealRedis() throws Exception {
         schema = "identity_" + UUID.randomUUID().toString().replace("-", "");
         try (var connection = migrationConnection(); var statement = connection.createStatement()) {
@@ -118,7 +122,11 @@ class IdentityPersistenceIntegrationTest {
         assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM audit_events WHERE action='identity:bootstrap'", Long.class));
     }
 
-    /** 注入一次性密码文件删除失败，验证管理员、角色关系与审计一并回滚。 */
+    /**
+     * 注入一次性密码文件删除失败，验证管理员、角色关系与审计一并回滚。
+     *
+     * @throws Exception 隔离数据库、Redis、受限文件或认证用例准备与执行失败
+     */
     @Test void bootstrapFileDeletionFailureRollsBackAdministratorAndAudit() throws Exception {
         Path file = java.nio.file.Files.createTempFile("bootstrap-", ".fixture");
         try {
@@ -144,7 +152,12 @@ class IdentityPersistenceIntegrationTest {
         }
     }
 
-    /** 将密码测试文件权限收紧到所有者，满足实际初始化边界。 */
+    /**
+     * 将密码测试文件权限收紧到所有者，满足实际初始化边界。
+     *
+     * @param file 保存一次性管理员密码或测试夹具的受限普通文件路径
+     * @throws Exception 隔离数据库、Redis、受限文件或认证用例准备与执行失败
+     */
     private static void restrictFixture(Path file) throws Exception {
         if (java.nio.file.Files.getFileStore(file).supportsFileAttributeView("posix")) {
             java.nio.file.Files.setPosixFilePermissions(file, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
@@ -237,7 +250,11 @@ class IdentityPersistenceIntegrationTest {
         assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM iam_sessions", Long.class));
     }
 
-    /** 验证审计回滚且 Redis 清理失败时，残留令牌仍因缺少数据库权威而拒绝。 */
+    /**
+     * 验证审计回滚且 Redis 清理失败时，残留令牌仍因缺少数据库权威而拒绝。
+     *
+     * @throws Exception 隔离数据库、Redis、受限文件或认证用例准备与执行失败
+     */
     @Test void auditRollbackAndFailedRedisCleanupCannotMakeAnUncommittedSessionAuthoritative() throws Exception {
         bootstrap();
         try (var connection = migrationConnection(); var statement = connection.createStatement()) {
@@ -271,10 +288,20 @@ class IdentityPersistenceIntegrationTest {
                 SecurityAccess.class, IdentityManagementRepository.class, IdentityManagementService.class);
         context.refresh();
     }
-    /** 使用真实 Redis DAO 构造会话组件，并跟踪本测试签发令牌用于清理。 */
+    /**
+     * 使用真实 Redis DAO 构造会话组件，并跟踪本测试签发令牌用于清理。
+     *
+     * @return 供测试使用的会话组件
+     */
     private BrowserSessions trackedSessions() {
         SaTokenDao dao = new SaTokenRedisDao(redis, new ObjectMapper());
-        StpLogic logic = new StpLogic("lisops") { /** 将测试登录逻辑固定到当前独立 Redis DAO，避免共享全局会话存储。 */ @Override public SaTokenDao getSaTokenDao() { return dao; } };
+        StpLogic logic = new StpLogic("lisops") {
+        /**
+         * 将测试登录逻辑固定到当前独立 Redis DAO，避免共享全局会话存储。
+         *
+         * @return 当前测试独立 Redis 命名空间中的真实会话 DAO
+         */
+        @Override public SaTokenDao getSaTokenDao() { return dao; } };
         logic.setConfig(new SaTokenConfig().setTimeout(28800).setActiveTimeout(-1).setIsPrint(false).setIsLog(false));
         sessions = spy(new BrowserSessions(redis, logic, new BrowserSecurityProperties(List.of("http://localhost:5173"), true,
                 "x".repeat(32), Path.of("."), "key", "key-id"), context.getBeanProvider(Clock.class)));
@@ -285,7 +312,11 @@ class IdentityPersistenceIntegrationTest {
         }).when(sessions).issue(any(), anyString(), anyLong());
         return sessions;
     }
-    /** 为本次唯一测试环境建立真实 Redis 连接和命名空间。 */
+    /**
+     * 为本次唯一测试环境建立真实 Redis 连接和命名空间。
+     *
+     * @return 限定本次唯一测试环境命名空间的真实 Redis 访问组件
+     */
     private SecurityRedis realRedis() {
         var settings = new DependencyProperties.Redis(required("LISOPS_TEST_REDIS_HOST"),
                 Integer.parseInt(required("LISOPS_TEST_REDIS_PORT")), required("LISOPS_TEST_REDIS_PASSWORD"), Duration.ofMillis(500));
@@ -294,22 +325,47 @@ class IdentityPersistenceIntegrationTest {
     }
     /** 通过实际初始化服务建立当前测试管理员。 */
     private void bootstrap() { assertTrue(context.getBean(BootstrapAdminService.class).initialize("admin", PASSWORD)); }
-    /** 使用固定合成密码和指定用户名执行真实认证服务。 */
+    /**
+     * 使用固定合成密码和指定用户名执行真实认证服务。
+     *
+     * @param username 符合平台账户编码约束的用户名
+     * @return 真实认证服务签发的会话及当前认证主体
+     */
     private AuthenticationService.LoginResult login(String username) { return context.getBean(AuthenticationService.class).login(request(username, PASSWORD, username)); }
-    /** 构造指定用户名、密码与来源的登录服务请求。 */
+    /**
+     * 构造指定用户名、密码与来源的登录服务请求。
+     *
+     * @param username 符合平台账户编码约束的用户名
+     * @param password 待按密码策略校验或验证的密码明文，禁止记录日志
+     * @param source 登录请求来源，用于独立的来源维度限流
+     * @return 用例指定用户名、密码和来源的登录服务请求
+     */
     private static AuthenticationService.LoginIdentity request(String username, String password, String source) { return new AuthenticationService.LoginIdentity(username, password, source); }
-    /** 将测试会话令牌放入 Cookie 并绑定到当前请求线程。 */
+    /**
+     * 将测试会话令牌放入 Cookie 并绑定到当前请求线程。
+     *
+     * @param token 测试请求携带的会话令牌；null 表示匿名请求
+     */
     private static void attach(String token) {
         var request = new MockHttpServletRequest();
         request.setCookies(new Cookie("lisops_local_session", token));
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
     }
-    /** 只删除当前账户与来源的限流键，便于单独验证数据库锁定时限。 */
+    /**
+     * 只删除当前账户与来源的限流键，便于单独验证数据库锁定时限。
+     *
+     * @param username 符合平台账户编码约束的用户名
+     * @param source 登录请求来源，用于独立的来源维度限流
+     */
     private void clearLoginWindow(String username, String source) {
         redis.delete("login-limit:account:" + SecuritySecrets.sha256(username));
         redis.delete("login-limit:source:" + SecuritySecrets.sha256(source));
     }
-    /** 建立限定本测试 schema 的运行身份连接池。 */
+    /**
+     * 建立限定本测试 schema 的运行身份连接池。
+     *
+     * @return 限定本测试随机 schema 的运行身份连接池
+     */
     private HikariDataSource runtimePool() {
         HikariConfig configuration = new HikariConfig();
         configuration.setJdbcUrl(required("LISOPS_TEST_DB_URL")); configuration.setUsername(runtimeUsername());
@@ -317,17 +373,33 @@ class IdentityPersistenceIntegrationTest {
         configuration.setMaximumPoolSize(6); configuration.setMinimumIdle(0);
         return new HikariDataSource(configuration);
     }
-    /** 使用显式测试迁移身份建立数据库管理连接。 */
+    /**
+     * 使用显式测试迁移身份建立数据库管理连接。
+     *
+     * @return 使用测试迁移身份的数据库连接，调用方负责关闭
+     * @throws Exception 隔离数据库、Redis、受限文件或认证用例准备与执行失败
+     */
     private static Connection migrationConnection() throws Exception {
         return DriverManager.getConnection(required("LISOPS_TEST_DB_URL"), required("LISOPS_TEST_DB_MIGRATION_USERNAME"), required("LISOPS_TEST_DB_MIGRATION_PASSWORD"));
     }
-    /** 验证运行用户名为受限标识符，防止测试授权 SQL 注入。 */
+    /**
+     * 验证运行用户名为受限标识符，防止测试授权 SQL 注入。
+     *
+     * @return 通过合法标识符校验的测试运行数据库用户名
+     * @throws IllegalArgumentException 测试运行数据库用户名不符合 SQL 标识符约束
+     */
     private static String runtimeUsername() {
         String username = required("LISOPS_TEST_DB_USERNAME");
         if (!username.matches("[a-z_][a-z0-9_]{0,62}")) throw new IllegalArgumentException("runtime test database username invalid");
         return username;
     }
-    /** 要求明确提供数据库或 Redis 测试配置。 */
+    /**
+     * 要求明确提供数据库或 Redis 测试配置。
+     *
+     * @param key 必须存在且非空白的环境变量名称
+     * @return 指定必需测试环境变量的原始非空白值
+     * @throws IllegalStateException 用例所需的环境变量未配置或为空白
+     */
     private static String required(String key) {
         String configured = System.getenv(key);
         if (configured == null || configured.isBlank()) throw new IllegalStateException("Missing test configuration: " + key);
@@ -336,24 +408,55 @@ class IdentityPersistenceIntegrationTest {
     /** 为隔离数据库测试提供真实事务管理器。 */
     @Configuration(proxyBeanMethods = false) @EnableTransactionManagement
     static class TransactionConfiguration {
-        /** 为测试业务代理提供真实 JDBC 事务管理器。 */
+        /**
+         * 为测试业务代理提供真实 JDBC 事务管理器。
+         *
+         * @param jdbc 参与当前业务事务的 JDBC 数据库访问入口
+         * @return 基于测试数据源的真实 JDBC 事务管理器
+         */
         @Bean PlatformTransactionManager transactionManager(JdbcTemplate jdbc) { return new DataSourceTransactionManager(jdbc.getDataSource()); }
     }
     /** 在多个时区视图间共享可推进时间，验证精确的账户锁定边界。 */
     private static final class AdjustableClock extends Clock {
         private final AtomicReference<Instant> instant;
         private final ZoneId zone;
-        /** 以初始时刻或共享时刻引用构造测试时钟视图。 */
+        /**
+         * 以初始时刻或共享时刻引用构造测试时钟视图。
+         *
+         * @param instant 测试时钟的初始时刻
+         */
         AdjustableClock(Instant instant) { this(new AtomicReference<>(instant), ZoneOffset.UTC); }
-        /** 以初始时刻或共享时刻引用构造测试时钟视图。 */
+        /**
+         * 以初始时刻或共享时刻引用构造测试时钟视图。
+         *
+         * @param instant 多个时区视图共享的可推进时刻引用
+         * @param zone 需要表示的时区视图，不改变共享测试时刻
+         */
         private AdjustableClock(AtomicReference<Instant> instant, ZoneId zone) { this.instant = instant; this.zone = zone; }
-        /** 推进多个时区视图共同持有的测试时间。 */
+        /**
+         * 推进多个时区视图共同持有的测试时间。
+         *
+         * @param duration 测试时钟需要向前推进的时长
+         */
         void advance(Duration duration) { instant.updateAndGet(previous -> previous.plus(duration)); }
-        /** 返回该测试时钟视图的时区。 */
+        /**
+         * 返回该测试时钟视图的时区。
+         *
+         * @return 当前测试时钟视图使用的时区
+         */
         @Override public ZoneId getZone() { return zone; }
-        /** 创建共享同一可变时刻的新时区视图。 */
+        /**
+         * 创建共享同一可变时刻的新时区视图。
+         *
+         * @param zone 需要表示的时区视图，不改变共享测试时刻
+         * @return 共享同一可变时刻、使用指定时区的新测试时钟视图
+         */
         @Override public Clock withZone(ZoneId zone) { return new AdjustableClock(instant, zone); }
-        /** 读取测试当前共享时刻。 */
+        /**
+         * 读取测试当前共享时刻。
+         *
+         * @return 当前所有时区视图共享的测试时刻
+         */
         @Override public Instant instant() { return instant.get(); }
     }
 }

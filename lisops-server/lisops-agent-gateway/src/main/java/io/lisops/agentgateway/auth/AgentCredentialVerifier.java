@@ -13,12 +13,24 @@ import org.springframework.stereotype.Component;
 public final class AgentCredentialVerifier {
     private final AgentControlClient control;
     private final RuntimeProperties runtime;
-    /** 绑定控制面客户端和本实例标识，用于生成连接归属。 */
+    /**
+     * 绑定控制面客户端和本实例标识，用于生成连接归属。
+     *
+     * @param control 调用控制面探针内部身份及连接接口的客户端
+     * @param runtime 当前服务角色、实例和运行边界配置
+     */
     public AgentCredentialVerifier(AgentControlClient control, RuntimeProperties runtime) {
         this.control = control; this.runtime = runtime;
     }
 
-    /** 严格检查认证头格式、控制面身份及分配结果，生成已认证连接上下文。 */
+    /**
+     * 严格检查认证头格式、控制面身份及分配结果，生成已认证连接上下文。
+     *
+     * @param agentId 当前探针的协议标识
+     * @param authorization 唯一 Authorization 头，内容应为 Bearer 探针凭据
+     * @return 经过身份验证且已获得全局代次的连接上下文，不为 null
+     * @throws ApiException 凭据头格式、控制面身份或分配代次不符合当前身份契约
+     */
     public AuthenticatedConnection authenticate(String agentId, String authorization) {
         if (agentId == null || !agentId.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}") || authorization == null
                 || !authorization.matches("Bearer lisagent1\\.[A-Za-z0-9_-]{43}\\.[a-f0-9-]{36}\\.[A-Za-z0-9_-]{43}")) throw rejected();
@@ -38,11 +50,24 @@ public final class AgentCredentialVerifier {
         return new AuthenticatedConnection(route, credential);
     }
 
-    /** 握手成功后的连接身份及内存凭据；字符串表示必须隐藏凭据。 */
+    /**
+     * 握手成功后的连接身份及内存凭据；字符串表示必须隐藏凭据。
+     *
+     * @param route 需要验证或维护的完整连接租约
+     * @param credential 仅供服务端身份复核的探针长期凭据，禁止记录或公开
+     */
     public record AuthenticatedConnection(AgentRoute route, String credential) {
-        /** 仅输出探针标识，固定遮蔽长期凭据以防诊断日志泄露。 */
+        /**
+         * 仅输出探针标识，固定遮蔽长期凭据以防诊断日志泄露。
+         *
+         * @return 只包含探针标识并遮蔽凭据的诊断文本
+         */
         @Override public String toString() { return "AuthenticatedConnection[agentId=" + route.agentId() + ",credential=REDACTED]"; }
     }
-    /** 创建统一身份拒绝响应，避免泄露凭据验证的内部原因。 */
+    /**
+     * 创建统一身份拒绝响应，避免泄露凭据验证的内部原因。
+     *
+     * @return 固定 AGENT_AUTH_REJECTED 未认证异常，尚未抛出
+     */
     private static ApiException rejected() { return new ApiException("AGENT_AUTH_REJECTED", "探针身份验证失败", HttpStatus.UNAUTHORIZED); }
 }

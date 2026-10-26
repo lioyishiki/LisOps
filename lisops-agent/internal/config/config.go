@@ -1,3 +1,4 @@
+// Package config 校验探针启动配置，并构造强制校验证书的网络客户端。
 package config
 
 import (
@@ -28,6 +29,9 @@ type Config struct {
 }
 
 // Load 限长读取严格 JSON 配置，解析相对文件路径后执行边界校验。
+//
+// path 指向配置文件；身份、引导令牌和 CA 的相对路径均以该文件目录为基准。
+// 配置超过 65536 字节、字段不符合模型或端点无效时返回错误，调用方不得使用失败结果。
 func Load(path string) (Config, error) {
 	var configuration Config
 	file, err := os.Open(path)
@@ -47,6 +51,8 @@ func Load(path string) (Config, error) {
 }
 
 // Validate 校验注册与连接端点、主机标识及身份文件，禁止降级到明文传输。
+//
+// 校验通过返回 nil；失败返回固定配置错误码。本方法不读取秘密文件或发起网络请求。
 func (configuration Config) Validate() error {
 	if !ValidEndpoint(configuration.RegistrationURL, "https", "/agent/v1/register") || !ValidEndpoint(configuration.GatewayURL, "wss", "/agent/v1/connect") {
 		return errors.New("CONFIG_TLS_ENDPOINT_REQUIRED")
@@ -61,6 +67,8 @@ func (configuration Config) Validate() error {
 }
 
 // ValidEndpoint 只接受指定协议和路径的端点，拒绝 URL 凭据、查询参数及片段。
+//
+// scheme 和 path 分别指定期望的协议与精确路径；只有全部限制均满足时返回 true。
 func ValidEndpoint(endpoint, scheme, path string) bool {
 	parsed, err := url.Parse(endpoint)
 	return err == nil && parsed.Scheme == scheme && parsed.Hostname() != "" && parsed.Path == path && parsed.RawPath == "" && parsed.User == nil && parsed.RawQuery == "" && !parsed.ForceQuery && parsed.Fragment == ""
@@ -76,6 +84,9 @@ func (configuration *Config) resolveFiles(directory string) {
 }
 
 // HTTPClient 创建执行证书与主机名校验的 TLS 客户端，并限制握手、响应与空闲连接时间。
+//
+// 配置 CA 文件时将其加入系统信任根；读取或解析失败返回 nil 和固定错误码。
+// 客户端不接受重定向；调用方负责释放其空闲连接。
 func (configuration Config) HTTPClient() (*http.Client, error) {
 	// 保留默认的证书链和主机名校验，不提供跳过验证的配置入口。
 	tlsConfiguration := &tls.Config{MinVersion: tls.VersionTLS12}

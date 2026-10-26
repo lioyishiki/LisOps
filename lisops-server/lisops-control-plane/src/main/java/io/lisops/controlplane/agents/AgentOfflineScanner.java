@@ -7,7 +7,11 @@ import org.springframework.stereotype.Component;
 @Component
 public class AgentOfflineScanner {
     private final AgentPresenceService presence;
-    /** 注入在线归并服务，供定时任务调用。 */
+    /**
+     * 注入在线归并服务，供定时任务调用。
+     *
+     * @param presence 基于服务端心跳与路由权威维护在线状态的服务
+     */
     public AgentOfflineScanner(AgentPresenceService presence) { this.presence=presence; }
     /** 按配置周期触发在线归并，清理超时心跳或失效连接路由。 */
     @Scheduled(fixedDelay=10000)

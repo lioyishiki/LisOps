@@ -34,7 +34,13 @@ class BrowserSecurityPropertiesTest {
             assertDoesNotThrow(() -> new SecurityConfiguration(properties("http://localhost:5173", true), runtime));
         }
     }
-    /** 构造指定来源及回环开关的安全配置夹具。 */
+    /**
+     * 构造指定来源及回环开关的安全配置夹具。
+     *
+     * @param origin 必须精确匹配允许列表的浏览器来源
+     * @param loopback 是否为安全属性夹具启用本地回环明文例外
+     * @return 使用指定来源和回环开关、测试恢复目录的浏览器安全配置
+     */
     private static BrowserSecurityProperties properties(String origin, boolean loopback) {
         return new BrowserSecurityProperties(List.of(origin), loopback, "x".repeat(32),
                 Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath(), "key", "key-id");

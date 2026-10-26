@@ -68,7 +68,14 @@ class SecurityAccessTest {
         when(sessions.subject("token")).thenThrow(new ApiException("AUTH_UNAVAILABLE", "身份服务暂时不可用", org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE));
         assertEquals(503, assertThrows(ApiException.class, access::current).status().value());
     }
-    /** 构造指定启用状态、恢复代际和认证版本的账户快照。 */
+    /**
+     * 构造指定启用状态、恢复代际和认证版本的账户快照。
+     *
+     * @param enabled 账户是否启用
+     * @param generation 目标身份或证明绑定的恢复代际
+     * @param authenticationVersion 账户当前认证版本，推进后旧会话失效
+     * @return 包含用例指定启用、版本或锁定状态的账户快照
+     */
     private IdentityRepository.Account account(boolean enabled, String generation, long authenticationVersion) {
         return new IdentityRepository.Account(userId, "reader", "unused", enabled, 0, authenticationVersion, generation, 0, null);
     }

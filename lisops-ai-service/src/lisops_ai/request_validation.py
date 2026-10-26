@@ -1,4 +1,4 @@
-# 不可信 RPC 输入的工作负载身份、追踪、期限与预算校验。
+"""不可信 RPC 输入的工作负载身份、追踪、期限与预算校验。"""
 import re
 
 import grpc
@@ -9,8 +9,19 @@ OPAQUE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
 TRACEPARENT = re.compile(r"00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})\Z")
 
 
-# 校验生产工作负载证书身份及唯一追踪元数据，再创建本地 RPC 子 span。
 async def validated_trace(context, allowed_client: str | None) -> RpcTrace:
+    """校验生产工作负载证书身份及唯一追踪元数据，再创建本地 RPC 子 span。
+
+    Args:
+        context: 当前 RPC 的 ServicerContext，提供认证、元数据、期限与终止操作。
+        allowed_client: 生产模式允许的客户端证书公共名称；为 None 时不检查工作负载名称。
+
+    Returns:
+        沿用已验证 trace_id 和 request_id、并带新子 span 的 RpcTrace。
+
+    Raises:
+        grpc.aio.AbortError: 工作负载证书名称不允许，追踪头不唯一、缺失或格式无效。
+    """
     if allowed_client is not None:
         names = context.auth_context().get("x509_common_name", [])
         if allowed_client.encode() not in names:
@@ -28,15 +39,32 @@ async def validated_trace(context, allowed_client: str | None) -> RpcTrace:
     return RpcTrace.child(trace_match[1], request_ids[0])
 
 
-# 要求调用方提供不超过上限的截止时间，避免诊断请求无限占用服务。
 async def validate_deadline(context, maximum_seconds: float) -> None:
+    """要求调用方提供不超过上限的截止时间，避免诊断请求无限占用服务。
+
+    Args:
+        context: 当前 RPC 的 ServicerContext，提供认证、元数据、期限与终止操作。
+        maximum_seconds: 调用方截止时间允许的最大剩余秒数。
+
+    Raises:
+        grpc.aio.AbortError: 调用未设置截止时间，或剩余时间超过允许上限。
+    """
     remaining = context.time_remaining()
     if remaining is None or remaining > maximum_seconds:
         await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "BOUNDED_DEADLINE_REQUIRED")
 
 
-# 在 RPC 边界校验业务标识、时间窗口、诊断类型、执行预算与消息大小。
 async def validate_diagnosis(request, context, trace: RpcTrace) -> None:
+    """在 RPC 边界校验业务标识、时间窗口、诊断类型、执行预算与消息大小。
+
+    Args:
+        request: 待校验的 DiagnoseRequest，尚不可用于开始图执行。
+        context: 当前 RPC 的 ServicerContext，提供认证、元数据、期限与终止操作。
+        trace: 已校验的 RpcTrace，包含当前调用链、请求和子 span 标识。
+
+    Raises:
+        grpc.aio.AbortError: 标识、追踪、类型或窗口无效，或工具、图步数及序列化大小超出预算。
+    """
     fields = (request.diagnosis_id, request.run_id, request.host_id,
               request.evidence_snapshot_id, request.policy_version)
     if not all(OPAQUE_ID.fullmatch(identifier) for identifier in fields):

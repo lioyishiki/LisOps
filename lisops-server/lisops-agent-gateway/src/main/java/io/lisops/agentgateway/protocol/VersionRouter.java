@@ -22,7 +22,13 @@ public final class VersionRouter {
     private final ObjectMapper json = new ObjectMapper(JsonFactory.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build());
 
-    /** 解析入站九字段信封并验证消息类型、关联关系、标识、序号及 UTC 时间。 */
+    /**
+     * 解析入站九字段信封并验证消息类型、关联关系、标识、序号及 UTC 时间。
+     *
+     * @param serialized 需要严格解析或计算消息摘要的 JSON 原文
+     * @return 全部信封及载荷约束均通过的入站消息，不为 null
+     * @throws ProtocolFailure JSON、版本、类型、字段、载荷、标识、序号或时间不符合协议
+     */
     public AgentEnvelope incoming(String serialized) {
         JsonNode envelope = document(serialized);
         fields(envelope, ENVELOPE);
@@ -39,7 +45,13 @@ public final class VersionRouter {
                 correlation, type, timestamp(envelope, "sentAt"), envelope.get("payload"));
     }
 
-    /** 解析单个 JSON 文档，拒绝重复键、空文档和尾随内容。 */
+    /**
+     * 解析单个 JSON 文档，拒绝重复键、空文档和尾随内容。
+     *
+     * @param serialized 需要严格解析或计算消息摘要的 JSON 原文
+     * @return 单个严格 JSON 文档；空文档或尾随内容以异常拒绝
+     * @throws ProtocolFailure JSON 不合法、重复字段、空文档或单文档后仍有尾随内容
+     */
     private JsonNode document(String serialized) {
         try (var parser = json.createParser(serialized)) {
             JsonNode decoded = json.readTree(parser);
@@ -48,7 +60,13 @@ public final class VersionRouter {
         } catch (IOException malformed) { throw new ProtocolFailure("INVALID_JSON"); }
     }
 
-    /** 按消息类型选择载荷契约；仅接受心跳与探测响应。 */
+    /**
+     * 按消息类型选择载荷契约；仅接受心跳与探测响应。
+     *
+     * @param type 严格协议类型，当前入站仅支持心跳和探测响应
+     * @param payload 已经由当前契约规定结构的 JSON 内容
+     * @throws ProtocolFailure 消息类型不是允许入站的心跳或探测响应，或类型载荷不符合契约
+     */
     private static void validatePayload(String type, JsonNode payload) {
         switch (type) {
             case "HEARTBEAT" -> { fields(payload, BASIC); basicInformation(payload); offeredCapabilities(payload); }
@@ -57,14 +75,24 @@ public final class VersionRouter {
         }
     }
 
-    /** 校验平台枚举及主机名、版本字符串的边界。 */
+    /**
+     * 校验平台枚举及主机名、版本字符串的边界。
+     *
+     * @param payload 已经由当前契约规定结构的 JSON 内容
+     * @throws ProtocolFailure 平台不受支持，或主机名及版本文本非法
+     */
     private static void basicInformation(JsonNode payload) {
         if (!Set.of("linux-amd64", "windows-amd64").contains(text(payload, "platform", 64)))
             throw new ProtocolFailure("INVALID_PAYLOAD");
         text(payload, "hostname", 253); text(payload, "agentVersion", 64);
     }
 
-    /** 限制探测结果仅返回平台已启用的两种能力，并拒绝重复项。 */
+    /**
+     * 限制探测结果仅返回平台已启用的两种能力，并拒绝重复项。
+     *
+     * @param payload 已经由当前契约规定结构的 JSON 内容
+     * @throws ProtocolFailure 能力不是数组、超过两项、重复或不是当前已启用能力
+     */
     private static void effectiveCapabilities(JsonNode payload) {
         JsonNode capabilities = payload.get("capabilities");
         if (!capabilities.isArray() || capabilities.size() > 2) throw new ProtocolFailure("INVALID_PAYLOAD");
@@ -75,7 +103,12 @@ public final class VersionRouter {
         }
     }
 
-    /** 校验探针声明的能力名称及数量；未知名称允许声明但不会在此启用。 */
+    /**
+     * 校验探针声明的能力名称及数量；未知名称允许声明但不会在此启用。
+     *
+     * @param payload 已经由当前契约规定结构的 JSON 内容
+     * @throws ProtocolFailure 能力不是数组、超过 64 项、重复或名称不符合固定字符规则
+     */
     private static void offeredCapabilities(JsonNode payload) {
         JsonNode capabilities = payload.get("capabilities");
         if (!capabilities.isArray() || capabilities.size() > 64) throw new ProtocolFailure("INVALID_PAYLOAD");
@@ -86,13 +119,27 @@ public final class VersionRouter {
         }
     }
 
-    /** 要求对象字段集合与契约完全一致，拒绝缺失和额外字段。 */
+    /**
+     * 要求对象字段集合与契约完全一致，拒绝缺失和额外字段。
+     *
+     * @param document 待检查字段集合的 JSON 对象
+     * @param expected 该层对象必须恰好具有的完整字段集合
+     * @throws ProtocolFailure 输入不是对象，或字段数量及名称与预期集合不一致
+     */
     private static void fields(JsonNode document, Set<String> expected) {
         if (document == null || !document.isObject() || document.size() != expected.size()) throw new ProtocolFailure("INVALID_FIELDS");
         for (String key : expected) if (!document.has(key)) throw new ProtocolFailure("INVALID_FIELDS");
     }
 
-    /** 读取非空文本，按 Unicode 码点限制长度并拒绝控制字符。 */
+    /**
+     * 读取非空文本，按 Unicode 码点限制长度并拒绝控制字符。
+     *
+     * @param document 保存受限文本字段的 JSON 对象
+     * @param key 需要读取并校验的文本字段名
+     * @param maximum 允许的 Unicode 码点数上限
+     * @return 通过非空、Unicode 码点长度和控制字符校验的字段文本
+     * @throws ProtocolFailure 字段缺失、非文本、空白、超出码点限制或含控制字符
+     */
     private static String text(JsonNode document, String key, int maximum) {
         JsonNode field = document.get(key);
         if (field == null || !field.isTextual() || field.textValue().isBlank()
@@ -101,24 +148,48 @@ public final class VersionRouter {
         return field.textValue();
     }
 
-    /** 在文本约束之上限制标识字符，避免歧义和不可安全传递的标识。 */
+    /**
+     * 在文本约束之上限制标识字符，避免歧义和不可安全传递的标识。
+     *
+     * @param document 已经由当前契约规定结构的 JSON 内容
+     * @param key 当前 JSON 对象中待校验字段的名称
+     * @return 通过安全字符和长度校验的协议标识
+     * @throws ProtocolFailure 文本标识不满足允许字符和长度约束
+     */
     private static String identifier(JsonNode document, String key) {
         String identifier = text(document, key, 128);
         if (!identifier.matches("[A-Za-z0-9][A-Za-z0-9._:-]*")) throw new ProtocolFailure("INVALID_IDENTIFIER");
         return identifier;
     }
 
-    /** 校验探测随机挑战的长度和允许字符。 */
+    /**
+     * 校验探测随机挑战的长度和允许字符。
+     *
+     * @param payload 已经由当前契约规定结构的 JSON 内容
+     * @throws ProtocolFailure 随机挑战不是符合长度及字符规则的非空文本
+     */
     private static void nonce(JsonNode payload) {
         if (!text(payload, "nonce", 128).matches("[A-Za-z0-9._:-]{1,128}")) throw new ProtocolFailure("INVALID_PAYLOAD");
     }
 
-    /** 读取可空关联标识，非空值必须符合标识契约。 */
+    /**
+     * 读取可空关联标识，非空值必须符合标识契约。
+     *
+     * @param envelope 已验证字段集合的九字段信封 JSON
+     * @return 合法关联标识；信封明确使用 JSON null 时返回 null
+     */
     private static String correlation(JsonNode envelope) {
         return envelope.get("correlationId").isNull() ? null : identifier(envelope, "correlationId");
     }
 
-    /** 仅接受 1 到跨语言安全整数上限之间的整数，拒绝浮点舍入。 */
+    /**
+     * 仅接受 1 到跨语言安全整数上限之间的整数，拒绝浮点舍入。
+     *
+     * @param envelope 已经由当前契约规定结构的 JSON 内容
+     * @param key 当前 JSON 对象中待校验字段的名称
+     * @return 范围为 1 到 2^53-1 且未经过浮点舍入的整数
+     * @throws ProtocolFailure 值不是可表示的整数，或超出 1 到 2^53-1 范围
+     */
     private static long positiveInteger(JsonNode envelope, String key) {
         JsonNode integer = envelope.get(key);
         if (!integer.isIntegralNumber() || !integer.canConvertToLong() || integer.longValue() < 1
@@ -126,7 +197,14 @@ public final class VersionRouter {
         return integer.longValue();
     }
 
-    /** 要求可解析且采用 Z 结尾的 UTC 时间，保持各语言协议表示一致。 */
+    /**
+     * 要求可解析且采用 Z 结尾的 UTC 时间，保持各语言协议表示一致。
+     *
+     * @param envelope 已经由当前契约规定结构的 JSON 内容
+     * @param key 当前 JSON 对象中待校验字段的名称
+     * @return 以 Z 结尾且可解析为 Instant 的原始 UTC 时间文本
+     * @throws ProtocolFailure 时间不可解析，或没有使用以 Z 结尾的规范 UTC 文本
+     */
     private static String timestamp(JsonNode envelope, String key) {
         String timestamp = text(envelope, key, 64);
         try { Instant.parse(timestamp); }

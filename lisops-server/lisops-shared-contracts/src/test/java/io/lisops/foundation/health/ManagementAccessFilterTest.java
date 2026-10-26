@@ -21,7 +21,11 @@ class ManagementAccessFilterTest {
     private final ManagementAccessFilter filter = new ManagementAccessFilter(
             new DependencyProperties(null, null, null, null, null, token), new ObjectMapper());
 
-    /** 验证探针服务令牌不能替代内部诊断令牌访问管理入口。 */
+    /**
+     * 验证探针服务令牌不能替代内部诊断令牌访问管理入口。
+     *
+     * @throws Exception 追踪与管理过滤链执行失败
+     */
     @Test void internalDiagnosticsStillRequireTheirOwnCredential() throws Exception {
         for (String path : List.of("/internal/diagnostics", "/internal/actuator/health", "/internal/unknown")) {
             var request = new MockHttpServletRequest("GET", path);
@@ -32,7 +36,11 @@ class ManagementAccessFilterTest {
         }
     }
 
-    /** 验证有效诊断令牌能放行一次管理请求。 */
+    /**
+     * 验证有效诊断令牌能放行一次管理请求。
+     *
+     * @throws Exception 追踪与管理过滤链执行失败
+     */
     @Test void validDiagnosticCredentialCanReachManagement() throws Exception {
         var request = new MockHttpServletRequest("GET", "/internal/diagnostics");
         request.addHeader("X-Lisops-Diagnostic-Token", token);
@@ -41,7 +49,11 @@ class ManagementAccessFilterTest {
         assertEquals(1, calls.get());
     }
 
-    /** 验证探针内部路径交由其专用机器过滤器处理，不被诊断过滤器抢占。 */
+    /**
+     * 验证探针内部路径交由其专用机器过滤器处理，不被诊断过滤器抢占。
+     *
+     * @throws Exception 追踪与管理过滤链执行失败
+     */
     @Test void agentInternalPathsUseTheirDedicatedServiceBoundary() throws Exception {
         for (String path : List.of("/internal/agent/v1/register", "/internal/agent/v1/probe/local")) {
             var request = new MockHttpServletRequest("POST", path);
@@ -51,7 +63,14 @@ class ManagementAccessFilterTest {
         }
     }
 
-    /** 按实际顺序组合追踪及管理过滤器，确保错误响应有请求上下文。 */
+    /**
+     * 按实际顺序组合追踪及管理过滤器，确保错误响应有请求上下文。
+     *
+     * @param request 用于重现路径、头或请求体边界的模拟请求
+     * @param response 用于观察过滤器状态及安全头的模拟响应
+     * @param chain 完成本层校验后应继续执行的 Servlet 过滤链
+     * @throws Exception 追踪与管理过滤链执行失败
+     */
     private void filtered(MockHttpServletRequest request, MockHttpServletResponse response, FilterChain chain) throws Exception {
         var runtime = new RuntimeProperties("agent-gateway", "test-instance", "test", null, null, null);
         var metrics = new SimpleMeterRegistry();

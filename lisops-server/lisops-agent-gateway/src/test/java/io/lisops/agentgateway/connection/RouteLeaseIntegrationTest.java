@@ -16,7 +16,11 @@ import org.junit.jupiter.api.Test;
 
 /** 使用真实 Redis 验证双网关路由竞争、整数精度及依赖故障下的拒绝行为。 */
 class RouteLeaseIntegrationTest {
-    /** 并发竞争一百轮，验证旧续租和旧关闭均不能改变较新路由。 */
+    /**
+     * 并发竞争一百轮，验证旧续租和旧关闭均不能改变较新路由。
+     *
+     * @throws Exception 并发路由任务等待或临时测试端口准备失败
+     */
     @Test void twoGatewayCompetitionAndOldHeartbeatCloseCannotChangeNewEpoch() throws Exception {
         String environment = "agent-route-" + UUID.randomUUID().toString().replace("-", "");
         String agentId = UUID.randomUUID().toString();
@@ -56,7 +60,11 @@ class RouteLeaseIntegrationTest {
         } finally { assertAll(() -> cleanup.delete("agent-route:" + agentId), routes::close, cleanup::close); }
     }
 
-    /** 验证 Redis 无法连接时明确拒绝，不使用本地路由绕过共享状态。 */
+    /**
+     * 验证 Redis 无法连接时明确拒绝，不使用本地路由绕过共享状态。
+     *
+     * @throws Exception 并发路由任务等待或临时测试端口准备失败
+     */
     @Test void redisOutageFailsClosedWithoutLocalRouteFallback() throws Exception {
         String environment = "agent-route-" + UUID.randomUUID().toString().replace("-", "");
         int unused;
@@ -68,25 +76,58 @@ class RouteLeaseIntegrationTest {
         } finally { disconnected.close(); }
     }
 
-    /** 创建指定探针、网关和代次的三十秒租约夹具。 */
+    /**
+     * 创建指定探针、网关和代次的三十秒租约夹具。
+     *
+     * @param agentId 当前探针的协议标识
+     * @param gatewayId 持有连接的网关实例标识
+     * @param epoch 本轮竞争需要写入的正整数连接代次
+     * @return 使用指定代次、随机连接标识及三十秒到期时间的租约夹具
+     */
     private static AgentRoute route(String agentId, String gatewayId, long epoch) {
         return new AgentRoute(agentId, gatewayId, UUID.randomUUID().toString(), Long.toString(epoch),
                 Instant.now().plusSeconds(30).toString(), "A".repeat(43));
     }
-    /** 按独立测试环境创建真实 Redis 路由仓库。 */
+    /**
+     * 按独立测试环境创建真实 Redis 路由仓库。
+     *
+     * @param environment 项目运行环境标识，用于隔离服务注册和 Redis 键空间
+     * @param port 目标 TCP 端口，应在 1 到 65535 之间
+     * @return 连接真实 Redis 且只访问指定独立环境的路由仓库
+     */
     private static RouteLeaseRepository repository(String environment, int port) {
         return new RouteLeaseRepository(runtime(environment), dependencies(port), new ObjectMapper());
     }
-    /** 创建仅用于清理本测试环境路由键的认证 Redis 客户端。 */
+    /**
+     * 创建仅用于清理本测试环境路由键的认证 Redis 客户端。
+     *
+     * @param environment 项目运行环境标识，用于隔离服务注册和 Redis 键空间
+     * @return 仅用于删除本例环境路由键的认证 Redis 客户端
+     */
     private static SecurityRedis cleanup(String environment) { return new SecurityRedis(runtime(environment), dependencies(port())); }
-    /** 构造测试网关身份及独立环境配置。 */
+    /**
+     * 构造测试网关身份及独立环境配置。
+     *
+     * @param environment 项目运行环境标识，用于隔离服务注册和 Redis 键空间
+     * @return 当前测试网关角色及独立环境的运行配置
+     */
     private static RuntimeProperties runtime(String environment) { return new RuntimeProperties("agent-gateway", "test", environment, null, null, null); }
-    /** 从必须提供的环境变量构造真实 Redis 测试连接配置。 */
+    /**
+     * 从必须提供的环境变量构造真实 Redis 测试连接配置。
+     *
+     * @param port 目标 TCP 端口，应在 1 到 65535 之间
+     * @return 从必需外部变量读取的真实 Redis 测试配置
+     * @throws IllegalStateException 真实 Redis 集成所需主机或密码未通过环境注入
+     */
     private static DependencyProperties dependencies(int port) {
         String hostname = System.getenv("LISOPS_TEST_REDIS_HOST"), password = System.getenv("LISOPS_TEST_REDIS_PASSWORD");
         if (hostname == null || password == null) throw new IllegalStateException("Real Redis test configuration required");
         return new DependencyProperties(null, new DependencyProperties.Redis(hostname, port, password, Duration.ofMillis(300)), null, null, null, null);
     }
-    /** 读取外部注入的真实 Redis 测试端口。 */
+    /**
+     * 读取外部注入的真实 Redis 测试端口。
+     *
+     * @return 外部提供的真实 Redis 测试 TCP 端口
+     */
     private static int port() { return Integer.parseInt(System.getenv("LISOPS_TEST_REDIS_PORT")); }
 }

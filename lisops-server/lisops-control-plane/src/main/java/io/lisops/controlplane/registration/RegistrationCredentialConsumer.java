@@ -14,14 +14,27 @@ public class RegistrationCredentialConsumer {
     private final TrustedRecovery recovery;
     private final AuditWriter audit;
 
-    /** 注入凭证存储、恢复权威和审计，统一单次消费事务。 */
+    /**
+     * 注入凭证存储、恢复权威和审计，统一单次消费事务。
+     *
+     * @param credentials 保存一次性凭证摘要与主机绑定的仓储
+     * @param recovery 提供已验证签名清单与当前代际的恢复权威
+     * @param audit 写入固定标识符事件的事务审计服务
+     */
     public RegistrationCredentialConsumer(RegistrationCredentialRepository credentials, TrustedRecovery recovery, AuditWriter audit) {
         this.credentials = credentials;
         this.recovery = recovery;
         this.audit = audit;
     }
 
-    /** 锁定有效主机后原子消费凭证、建立唯一绑定并写入审计，失败可整体回滚。 */
+    /**
+     * 锁定有效主机后原子消费凭证、建立唯一绑定并写入审计，失败可整体回滚。
+     *
+     * @param hostId 目标主机资产的唯一标识
+     * @param submittedCredential 需要消费的完整一次性注册凭证明文
+     * @return 本次消费建立的注册绑定、主机标识与恢复代际
+     * @throws io.lisops.foundation.http.ApiException 凭证不是当前代际、摘要不匹配、已失效或本次原子消费未成功
+     */
     @Transactional
     public Binding consume(UUID hostId, String submittedCredential) {
         String generation = recovery.current().generation();
@@ -37,6 +50,12 @@ public class RegistrationCredentialConsumer {
         return new Binding(bindingId, hostId, generation);
     }
 
-    /** 记录一次性注册凭证消费后建立的主机与恢复代际绑定。 */
+    /**
+     * 记录一次性注册凭证消费后建立的主机与恢复代际绑定。
+     *
+     * @param id 目标一次性注册凭证标识
+     * @param hostId 目标主机资产的唯一标识
+     * @param recoveryGeneration 该身份或连接绑定的恢复代际
+     */
     public record Binding(UUID id, UUID hostId, String recoveryGeneration) {}
 }

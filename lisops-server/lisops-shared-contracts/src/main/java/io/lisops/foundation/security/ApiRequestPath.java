@@ -12,7 +12,13 @@ public final class ApiRequestPath {
     /** 禁止实例化纯路径校验工具。 */
     private ApiRequestPath() {}
 
-    /** 拒绝编码、矩阵参数、重复斜杠和点段等别名，再移除已知 Servlet 上下文前缀。 */
+    /**
+     * 拒绝编码、矩阵参数、重复斜杠和点段等别名，再移除已知 Servlet 上下文前缀。
+     *
+     * @param request 需要由当前边界验证的原始 Servlet 请求
+     * @return 通过别名拒绝校验且移除 Servlet 上下文前缀的路径
+     * @throws ApiException 路径不是规范绝对路径或包含可被不同路由层解释为别名的形式
+     */
     public static String canonical(HttpServletRequest request) {
         String path = request.getRequestURI();
         // Servlet 会先解码并规整路径，必须在安全前缀判断前拒绝别名，避免两层路由解释不同。
@@ -23,6 +29,11 @@ public final class ApiRequestPath {
         return path.substring(request.getContextPath().length());
     }
 
-    /** 精确判断业务 API 根路径或其子路径，避免版本前缀相似路径误匹配。 */
+    /**
+     * 精确判断业务 API 根路径或其子路径，避免版本前缀相似路径误匹配。
+     *
+     * @param path 已经完成规范路径检查并移除上下文的路径
+     * @return 路径精确为 /api/v1 或以 /api/v1/ 开头时为 true
+     */
     public static boolean isApi(String path) { return path.equals("/api/v1") || path.startsWith("/api/v1/"); }
 }

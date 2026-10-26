@@ -1,3 +1,4 @@
+// Package agent 组合探针配置、持久化身份和连接生命周期。
 package agent
 
 import (
@@ -15,9 +16,13 @@ import (
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/registration"
 )
 
+// Version 标识当前探针实现版本，供注册声明和部署核对使用。
 const Version = "0.4.0"
 
 // Run 加载或注册探针身份并维持正式连接，退出时释放 HTTP 空闲连接。
+//
+// ctx 控制身份注册和连接生命周期；取消连接循环时正常返回 nil。
+// 配置、基础信息采集或身份准备失败时返回对应错误，不进入重连循环。
 func Run(ctx context.Context, configuration config.Config, logger *slog.Logger) error {
 	client, err := NewClient(ctx, configuration, logger)
 	if err != nil {
@@ -28,6 +33,10 @@ func Run(ctx context.Context, configuration config.Config, logger *slog.Logger) 
 }
 
 // NewClient 组合已校验配置、主机基础信息、TLS 客户端和持久化身份。
+//
+// ctx 约束首次注册请求，logger 供随后启动的连接循环记录脱敏事件。
+// 成功返回已准备身份但尚未连接的客户端；调用方负责在使用后释放 HTTP 空闲连接。
+// 准备失败返回 nil 和错误，并释放已创建的 HTTP 空闲连接。
 func NewClient(ctx context.Context, configuration config.Config, logger *slog.Logger) (*connection.Client, error) {
 	if err := configuration.Validate(); err != nil {
 		return nil, err
@@ -72,6 +81,8 @@ func identityFailure(err error) error {
 }
 
 // Basic 采集受支持平台的主机名和版本，仅声明当前实现的基础信息与心跳能力。
+//
+// 仅支持 Linux 和 Windows 的 amd64 架构；平台不受支持或主机名不可用时返回错误。
 func Basic() (protocol.BasicInfo, error) {
 	if runtime.GOARCH != "amd64" || runtime.GOOS != "linux" && runtime.GOOS != "windows" {
 		return protocol.BasicInfo{}, errors.New("PLATFORM_UNSUPPORTED")

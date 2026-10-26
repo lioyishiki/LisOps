@@ -1,3 +1,4 @@
+// lisops-agent 通过受保护的本机配置启动探针，注册身份并维持加密连接。
 package main
 
 import (

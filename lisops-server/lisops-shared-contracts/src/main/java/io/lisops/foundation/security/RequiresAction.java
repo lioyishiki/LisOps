@@ -9,6 +9,10 @@ import java.lang.annotation.Target;
 @Target({ElementType.TYPE, ElementType.METHOD})
 @Retention(RetentionPolicy.RUNTIME)
 public @interface RequiresAction {
-    /** 返回权限动作编码，必须与平台已定义动作一致。 */
+    /**
+     * 返回权限动作编码，必须与平台已定义动作一致。
+     *
+     * @return 授权拦截器应检查且由平台预定义的动作权限编码
+     */
     String value();
 }

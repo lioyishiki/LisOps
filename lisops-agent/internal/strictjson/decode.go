@@ -1,3 +1,4 @@
+// Package strictjson 在协议边界拒绝重复键、未知字段及不符合模型的 JSON 内容。
 package strictjson
 
 import (
@@ -11,6 +12,9 @@ import (
 )
 
 // Decode 先拒绝重复键和大小写歧义，再按类型模型解码并拒绝未知字段。
+//
+// target 必须是指向结构体的非空指针；顶层属性名逐字匹配 JSON 标签。
+// 成功时将内容写入 target 并返回 nil；失败时 target 可能已部分填充，调用方不得使用。
 func Decode(encoded []byte, target any) error {
 	if err := Validate(encoded); err != nil {
 		return err
@@ -58,6 +62,9 @@ func collectPropertyNames(model reflect.Type, names map[string]bool) {
 }
 
 // Validate 校验 UTF-8、重复键、嵌套深度及尾随内容，确保输入只有一个合法 JSON 值。
+//
+// encoded 是完整 JSON 字节；校验通过返回 nil，编码、语法或深度等约束失败返回错误。
+// 本方法不检查业务模型和字段白名单，结构体解码应使用 Decode。
 func Validate(encoded []byte) error {
 	if !utf8.Valid(encoded) {
 		return errors.New("invalid JSON encoding")

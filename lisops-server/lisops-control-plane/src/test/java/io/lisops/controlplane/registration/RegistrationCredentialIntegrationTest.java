@@ -49,7 +49,11 @@ class RegistrationCredentialIntegrationTest {
     private AnnotationConfigApplicationContext context;
     private SecurityAccess access;
 
-    /** 创建随机隔离 schema、迁移结构并植入拥有签发授权的测试资产。 */
+    /**
+     * 创建随机隔离 schema、迁移结构并植入拥有签发授权的测试资产。
+     *
+     * @throws Exception 隔离数据库或并发凭证消费、撤销测试任务执行失败
+     */
     @BeforeEach void createIsolatedSchema() throws Exception {
         schema = "p03_" + UUID.randomUUID().toString().replace("-", "");
         try (Connection migration = migrationConnection(); var statement = migration.createStatement()) {
@@ -66,7 +70,11 @@ class RegistrationCredentialIntegrationTest {
         configureTransactions();
     }
 
-    /** 关闭事务上下文和连接池，仅删除本次测试 schema。 */
+    /**
+     * 关闭事务上下文和连接池，仅删除本次测试 schema。
+     *
+     * @throws Exception 隔离数据库或并发凭证消费、撤销测试任务执行失败
+     */
     @AfterEach void removeIsolatedSchema() throws Exception {
         if (context != null) context.close();
         if (runtime != null) runtime.close();
@@ -95,7 +103,11 @@ class RegistrationCredentialIntegrationTest {
         context.refresh();
     }
 
-    /** 验证十个并发消费者只有一次成功，绑定和审计各一条且不擅自登记探针状态。 */
+    /**
+     * 验证十个并发消费者只有一次成功，绑定和审计各一条且不擅自登记探针状态。
+     *
+     * @throws Exception 隔离数据库或并发凭证消费、撤销测试任务执行失败
+     */
     @Test void tenConsumersProduceExactlyOneBindingAndOneAudit() throws Exception {
         String credential = issuedCredential(now.plusSeconds(600));
         var consumer = context.getBean(RegistrationCredentialConsumer.class);
@@ -119,7 +131,11 @@ class RegistrationCredentialIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT registration_status FROM hosts WHERE id=?", String.class, hostId)).isEqualTo("UNREGISTERED");
     }
 
-    /** 注入绑定失败，验证凭证消费与审计回滚后仍能成功重试。 */
+    /**
+     * 注入绑定失败，验证凭证消费与审计回滚后仍能成功重试。
+     *
+     * @throws Exception 隔离数据库或并发凭证消费、撤销测试任务执行失败
+     */
     @Test void bindingFailureRollsBackCredentialConsumptionAndAllowsRetry() throws Exception {
         String credential = issuedCredential(now.plusSeconds(600));
         try (Connection migration = migrationConnection(); var statement = migration.createStatement()) {
@@ -153,7 +169,11 @@ class RegistrationCredentialIntegrationTest {
         assertThat(count("audit_events")).isZero();
     }
 
-    /** 验证并发撤销幂等且只审计一次，已撤销状态不能被消费或改回已签发。 */
+    /**
+     * 验证并发撤销幂等且只审计一次，已撤销状态不能被消费或改回已签发。
+     *
+     * @throws Exception 隔离数据库或并发凭证消费、撤销测试任务执行失败
+     */
     @Test void revokedCredentialsStayTerminalAndConcurrentRevokeIsAuditedOnce() throws Exception {
         String submitted = issuedCredential(now.plusSeconds(600));
         UUID id = RegistrationCredentialParser.parse(submitted).id();
@@ -170,7 +190,11 @@ class RegistrationCredentialIntegrationTest {
                 .isInstanceOf(DataAccessException.class);
     }
 
-    /** 验证运行身份无法改删审计，新增审计失败会回滚对应凭证消费。 */
+    /**
+     * 验证运行身份无法改删审计，新增审计失败会回滚对应凭证消费。
+     *
+     * @throws Exception 隔离数据库或并发凭证消费、撤销测试任务执行失败
+     */
     @Test void applicationCannotUpdateDeleteOrTruncateAuditAndAuditFailureRollsBack() throws Exception {
         context.getBean(RegistrationCredentialConsumer.class).consume(hostId, issuedCredential(now.plusSeconds(600)));
         for (String mutation : List.of("UPDATE audit_events SET outcome='FAILURE'", "DELETE FROM audit_events", "TRUNCATE audit_events")) {
@@ -187,7 +211,12 @@ class RegistrationCredentialIntegrationTest {
         assertThat(count("registration_bindings")).isEqualTo(1);
     }
 
-    /** 植入指定到期时间且只存摘要的测试凭证，返回规范明文供消费。 */
+    /**
+     * 植入指定到期时间且只存摘要的测试凭证，返回规范明文供消费。
+     *
+     * @param expiry 测试凭证的指定到期时刻
+     * @return 具备指定到期边界且数据库只存摘要的完整一次性测试凭证
+     */
     private String issuedCredential(Instant expiry) {
         UUID id = UUID.randomUUID();
         String secret = SecuritySecrets.randomToken();
@@ -209,7 +238,11 @@ class RegistrationCredentialIntegrationTest {
                 UUID.randomUUID(),hostId,userId,generation,userId);
     }
 
-    /** 创建限定隔离 schema 的运行身份连接池，以真实数据库权限执行测试。 */
+    /**
+     * 创建限定隔离 schema 的运行身份连接池，以真实数据库权限执行测试。
+     *
+     * @return 限定本测试随机 schema 的运行身份连接池
+     */
     private HikariDataSource runtimePool() {
         var configuration = new HikariConfig();
         configuration.setJdbcUrl(required("LISOPS_TEST_DB_URL"));
@@ -220,25 +253,46 @@ class RegistrationCredentialIntegrationTest {
         return new HikariDataSource(configuration);
     }
 
-    /** 统计指定隔离测试表的当前记录数。 */
+    /**
+     * 统计指定隔离测试表的当前记录数。
+     *
+     * @param table 由测试代码指定且位于当前隔离 schema 中的表名
+     * @return 当前隔离 schema 中指定测试表的记录数量
+     */
     private long count(String table) {
         return jdbc.queryForObject("SELECT count(*) FROM " + table, Long.class);
     }
 
-    /** 以显式测试迁移身份建立 schema 管理连接。 */
+    /**
+     * 以显式测试迁移身份建立 schema 管理连接。
+     *
+     * @return 使用测试迁移身份的数据库连接，调用方负责关闭
+     * @throws Exception 隔离数据库或并发凭证消费、撤销测试任务执行失败
+     */
     private Connection migrationConnection() throws Exception {
         return DriverManager.getConnection(required("LISOPS_TEST_DB_URL"), required("LISOPS_TEST_DB_MIGRATION_USERNAME"),
                 required("LISOPS_TEST_DB_MIGRATION_PASSWORD"));
     }
 
-    /** 校验运行用户名是受限数据库标识符后用于权限授予。 */
+    /**
+     * 校验运行用户名是受限数据库标识符后用于权限授予。
+     *
+     * @return 通过合法标识符校验的测试运行数据库用户名
+     * @throws IllegalArgumentException 测试运行数据库用户名不符合 SQL 标识符约束
+     */
     private String runtimeUsername() {
         String username = required("LISOPS_TEST_DB_USERNAME");
         if (!username.matches("[a-z][a-z0-9_]{0,62}")) throw new IllegalArgumentException("Test role must be an identifier");
         return username;
     }
 
-    /** 要求测试配置存在且非空白，禁止静默连接默认基础设施。 */
+    /**
+     * 要求测试配置存在且非空白，禁止静默连接默认基础设施。
+     *
+     * @param variable 必须存在且非空白的环境变量名称
+     * @return 指定必需测试环境变量的原始非空白值
+     * @throws IllegalStateException 用例所需的环境变量未配置或为空白
+     */
     private static String required(String variable) {
         String configured = System.getenv(variable);
         if (configured == null || configured.isBlank()) throw new IllegalStateException("Missing test environment: " + variable);
@@ -249,7 +303,12 @@ class RegistrationCredentialIntegrationTest {
     @Configuration(proxyBeanMethods = false)
     @EnableTransactionManagement
     static class TransactionConfiguration {
-        /** 构造真实 JDBC 事务管理器，使业务与审计可统一回滚。 */
+        /**
+         * 构造真实 JDBC 事务管理器，使业务与审计可统一回滚。
+         *
+         * @param jdbc 参与当前业务事务的 JDBC 数据库访问入口
+         * @return 基于测试数据源的真实 JDBC 事务管理器
+         */
         @Bean PlatformTransactionManager transactions(JdbcTemplate jdbc) {
             return new DataSourceTransactionManager(jdbc.getDataSource());
         }

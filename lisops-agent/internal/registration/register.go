@@ -1,3 +1,4 @@
+// Package registration 使用受保护的一次性引导令牌换取正式探针身份。
 package registration
 
 import (
@@ -25,6 +26,10 @@ type Request struct {
 }
 
 // Register 读取一次性引导令牌，通过有界 HTTPS 请求换取正式探针身份。
+//
+// configuration 指定主机归属和注册端点，basic 提供实际基础信息及能力声明。
+// ctx 约束网络请求，网络交换超时不超过 15 秒；client 应执行 TLS 校验并拒绝重定向。
+// 成功返回已校验但尚未写入本地文件的身份；文件、传输或响应校验失败时返回错误。
 func Register(ctx context.Context, configuration config.Config, client *http.Client, basic protocol.BasicInfo) (identity.Identity, error) {
 	var enrolled identity.Identity
 	token, err := identity.BootstrapToken(configuration.BootstrapTokenFile)

@@ -7,6 +7,8 @@ import (
 )
 
 // Backoff 保存单个连接重试序列的指数退避和随机抖动状态。
+//
+// 每个连接循环应持有独立实例，不支持多个协程同时调用 Reset 或 Next。
 type Backoff struct {
 	base   time.Duration
 	random func() float64
@@ -19,6 +21,8 @@ func NewBackoff() *Backoff { return &Backoff{random: rand.Float64} }
 func (backoff *Backoff) Reset() { backoff.base = 0 }
 
 // Next 按指数增长计算重试间隔并加入抖动，最终限制在一至六十秒。
+//
+// 每次调用都会推进退避状态；返回值包含抖动，调用方不应将其视为精确倍增序列。
 func (backoff *Backoff) Next() time.Duration {
 	if backoff.base == 0 {
 		backoff.base = time.Second

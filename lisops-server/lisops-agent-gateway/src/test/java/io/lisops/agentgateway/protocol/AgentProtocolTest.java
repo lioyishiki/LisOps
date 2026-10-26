@@ -16,14 +16,22 @@ class AgentProtocolTest {
     private final ObjectMapper json = new ObjectMapper();
     private final VersionRouter router = new VersionRouter();
 
-    /** 验证仓库中的心跳与探测响应样例能被运行时解析器正确识别。 */
+    /**
+     * 验证仓库中的心跳与探测响应样例能被运行时解析器正确识别。
+     *
+     * @throws Exception 协议夹具文件读取、JSON 解析或等待关联结果失败
+     */
     @Test void checkedInAgentFixturesMatchRuntimeParser() throws Exception {
         Path fixtures = Path.of("..", "..", "contracts", "agent", "fixtures");
         assertEquals("HEARTBEAT", router.incoming(Files.readString(fixtures.resolve("heartbeat.json"))).type());
         assertEquals("PROBE_RESPONSE", router.incoming(Files.readString(fixtures.resolve("probe_response.json"))).type());
     }
 
-    /** 逐字段删除并添加额外字段，验证信封必须恰好满足九字段契约。 */
+    /**
+     * 逐字段删除并添加额外字段，验证信封必须恰好满足九字段契约。
+     *
+     * @throws Exception 协议夹具文件读取、JSON 解析或等待关联结果失败
+     */
     @Test void strictEnvelopeRequiresAllNineFieldsAndTypedPayloads() throws Exception {
         ObjectNode heartbeat = heartbeat();
         assertEquals("HEARTBEAT", router.incoming(heartbeat.toString()).type());
@@ -36,7 +44,11 @@ class AgentProtocolTest {
         assertThrows(ProtocolFailure.class, () -> router.incoming(heartbeat.toString()));
     }
 
-    /** 验证重复键、未知版本、尾随内容、越界整数及非 UTC 表示均被拒绝。 */
+    /**
+     * 验证重复键、未知版本、尾随内容、越界整数及非 UTC 表示均被拒绝。
+     *
+     * @throws Exception 协议夹具文件读取、JSON 解析或等待关联结果失败
+     */
     @Test void malformedDuplicateUnknownVersionAndIntegerRoundingNeverDispatch() throws Exception {
         String normal = heartbeat().toString();
         assertThrows(ProtocolFailure.class, () -> router.incoming(normal.replace("\"protocolVersion\":1", "\"protocolVersion\":1,\"protocolVersion\":1")));
@@ -50,7 +62,11 @@ class AgentProtocolTest {
         assertEquals(9007199254740991L, router.incoming(normal.replace("\"connectionEpoch\":1", "\"connectionEpoch\":9007199254740991")).connectionEpoch());
     }
 
-    /** 验证心跳可声明未知能力，而探测仅能报告当前已启用能力。 */
+    /**
+     * 验证心跳可声明未知能力，而探测仅能报告当前已启用能力。
+     *
+     * @throws Exception 协议夹具文件读取、JSON 解析或等待关联结果失败
+     */
     @Test void heartbeatCanDeclareUnknownCapabilitiesButProbeOnlyReportsEffectiveCapabilities() throws Exception {
         ObjectNode heartbeat = heartbeat();
         ((ObjectNode) heartbeat.get("payload")).putArray("capabilities").add("PTY").add("HEARTBEAT");
@@ -91,7 +107,11 @@ class AgentProtocolTest {
         messages.accept("message-1", "window expired");
     }
 
-    /** 验证乱序响应正确关联，未知关联拒绝，关闭后全部等待项失败并释放。 */
+    /**
+     * 验证乱序响应正确关联，未知关联拒绝，关闭后全部等待项失败并释放。
+     *
+     * @throws Exception 协议夹具文件读取、JSON 解析或等待关联结果失败
+     */
     @Test void responseCorrelationSupportsReversedOrderAndCloseCleansPendingFutures() throws Exception {
         var registry = new CorrelationRegistry();
         var first = registry.request("first"); var second = registry.request("second");
@@ -101,7 +121,11 @@ class AgentProtocolTest {
         registry.close(); assertTrue(first.isCompletedExceptionally()); assertEquals(0, registry.size());
     }
 
-    /** 验证待响应容量上限和真实超时均能回收登记项。 */
+    /**
+     * 验证待响应容量上限和真实超时均能回收登记项。
+     *
+     * @throws Exception 协议夹具文件读取、JSON 解析或等待关联结果失败
+     */
     @Test void correlationTimeoutAndCapacityAlwaysReleaseWaitingEntries() throws Exception {
         var bounded = new CorrelationRegistry();
         for (int index = 0; index < 128; index++) bounded.request("pending-" + index);
@@ -116,13 +140,24 @@ class AgentProtocolTest {
         assertEquals(0, timeout.size());
     }
 
-    /** 在合法心跳夹具上构造指定关联标识的合法探测响应。 */
+    /**
+     * 在合法心跳夹具上构造指定关联标识的合法探测响应。
+     *
+     * @param correlation 应写入探测响应的原请求标识
+     * @return 通过真实运行时解析器验证且具有指定关联标识的探测响应
+     * @throws Exception 协议夹具文件读取、JSON 解析或等待关联结果失败
+     */
     private AgentEnvelope response(String correlation) throws Exception {
         ObjectNode response = heartbeat(); response.put("type", "PROBE_RESPONSE"); response.put("correlationId", correlation);
         ((ObjectNode) response.get("payload")).put("nonce", "probe");
         return router.incoming(response.toString());
     }
-    /** 提供符合九字段契约及当前能力集合的基础心跳 JSON。 */
+    /**
+     * 提供符合九字段契约及当前能力集合的基础心跳 JSON。
+     *
+     * @return 符合九字段协议的基础心跳 JSON 对象
+     * @throws Exception 协议夹具文件读取、JSON 解析或等待关联结果失败
+     */
     private ObjectNode heartbeat() throws Exception {
         return (ObjectNode) json.readTree("""
                 {"protocolVersion":1,"messageId":"message-1","agentId":"agent-1","connectionEpoch":1,"sequence":1,

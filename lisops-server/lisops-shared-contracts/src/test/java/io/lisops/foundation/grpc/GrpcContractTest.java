@@ -14,7 +14,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 验证 protobuf 前向兼容、稳定错误映射及明文传输的显式回环边界。 */
 class GrpcContractTest {
-    /** 验证新增可选字段可保留并兼容解析，协议描述和生成指纹保持正确。 */
+    /**
+     * 验证新增可选字段可保留并兼容解析，协议描述和生成指纹保持正确。
+     *
+     * @throws Exception protobuf 测试字节流编码失败
+     */
     @Test
     void optionalUnknownFieldRemainsWireCompatible() throws Exception {
         var bytes = new ByteArrayOutputStream();

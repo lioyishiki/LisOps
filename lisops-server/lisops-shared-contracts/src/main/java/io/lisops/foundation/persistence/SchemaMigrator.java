@@ -13,10 +13,20 @@ import org.flywaydb.core.Flyway;
 public final class SchemaMigrator {
     private final RuntimeProperties.Database database;
 
-    /** 绑定已校验的数据库 schema 和迁移锁预算。 */
+    /**
+     * 绑定已校验的数据库 schema 和迁移锁预算。
+     *
+     * @param database 数据库 schema、隔离账号和连接及迁移等待预算
+     */
     public SchemaMigrator(RuntimeProperties.Database database) { this.database = database; }
 
-    /** 持有专用连接锁执行迁移，成功或异常都释放咨询锁。 */
+    /**
+     * 持有专用连接锁执行迁移，成功或异常都释放咨询锁。
+     *
+     * @param migrationDataSource 使用独立迁移账号的短期数据源
+     * @return 本轮实际执行的迁移数量，数据库已是目标状态时为零
+     * @throws SQLException 数据库连接、迁移或咨询锁操作失败
+     */
     public int migrate(DataSource migrationDataSource) throws SQLException {
         try (Connection lockConnection = migrationDataSource.getConnection()) {
             acquireLock(lockConnection);
@@ -28,7 +38,12 @@ public final class SchemaMigrator {
         }
     }
 
-    /** 创建禁止 clean、自动基线且要求校验一致的 Flyway 实例。 */
+    /**
+     * 创建禁止 clean、自动基线且要求校验一致的 Flyway 实例。
+     *
+     * @param migrationDataSource 使用独立迁移账号的短期数据源
+     * @return 禁止清理和自动基线且启用迁移校验的 Flyway 实例
+     */
     public Flyway flyway(DataSource migrationDataSource) {
         return Flyway.configure().dataSource(migrationDataSource).schemas(database.schema())
                 .defaultSchema(database.schema()).locations("classpath:db/migration")
@@ -36,7 +51,12 @@ public final class SchemaMigrator {
                 .lockRetryCount(0).load();
     }
 
-    /** 轮询尝试获取 schema 对应咨询锁，超过预算明确报锁等待失败。 */
+    /**
+     * 轮询尝试获取 schema 对应咨询锁，超过预算明确报锁等待失败。
+     *
+     * @param connection 获取或释放咨询锁的同一数据库连接
+     * @throws SQLException 咨询锁查询失败、等待超过配置预算或等待被中断
+     */
     private void acquireLock(Connection connection) throws SQLException {
         long deadline = System.nanoTime() + database.migrationLockTimeout().toNanos();
         try (PreparedStatement statement = connection.prepareStatement("SELECT pg_try_advisory_lock(?)")) {
@@ -52,7 +72,12 @@ public final class SchemaMigrator {
         throw new SQLException("Migration lock wait exceeded configured timeout", "55P03");
     }
 
-    /** 在获取锁的同一连接上释放咨询锁。 */
+    /**
+     * 在获取锁的同一连接上释放咨询锁。
+     *
+     * @param connection 获取或释放咨询锁的同一数据库连接
+     * @throws SQLException 数据库连接、迁移或咨询锁操作失败
+     */
     private void releaseLock(Connection connection) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("SELECT pg_advisory_unlock(?)")) {
             statement.setLong(1, lockKey());
@@ -60,10 +85,18 @@ public final class SchemaMigrator {
         }
     }
 
-    /** 以项目固定前缀与 schema 哈希生成迁移互斥键。 */
+    /**
+     * 以项目固定前缀与 schema 哈希生成迁移互斥键。
+     *
+     * @return 由项目固定前缀和目标 schema 哈希组合的咨询锁键
+     */
     public long lockKey() { return 0x4c49534f00000000L | Integer.toUnsignedLong(database.schema().hashCode()); }
 
-    /** 短暂让出执行线程控制轮询频率，中断时恢复标志并转换为 SQL 中断错误。 */
+    /**
+     * 短暂让出执行线程控制轮询频率，中断时恢复标志并转换为 SQL 中断错误。
+     *
+     * @throws SQLException 轮询休眠被中断；方法会恢复当前线程的中断标志
+     */
     private static void pause() throws SQLException {
         try {
             Thread.sleep(Duration.ofMillis(50));

@@ -13,7 +13,20 @@ from common import Context, digest, json_body, request
 
 def confirmed_publish(ctx: Context, exchange: str, routing_key: str,
                       event_id: str) -> dict:
-    """在同一异步信道采集 Basic.Return 和 Basic.Ack，并核对本次发布身份。"""
+    """在同一异步信道采集 Basic.Return 和 Basic.Ack，并核对本次发布身份。
+
+    Args:
+        ctx: 包含本次隔离项目、运行模式、私有配置和断言记录的 Context。
+        exchange: 本次发布实际使用的隔离交换器名称。
+        routing_key: 用于检查绑定存在或缺失场景的路由键。
+        event_id: 本次合成事件的稳定业务标识，用于核对发布关联和落库幂等。
+
+    Returns:
+        记录本次协议事件、是否退回、发布尝试标识及事件标识的字典。
+
+    Raises:
+        CheckFailure: 未取得本次发布的 Ack，或 Return 的尝试标识、事件标识及摘要不匹配。
+    """
     import pika
 
     attempt = str(uuid.uuid4())
@@ -31,8 +44,12 @@ def confirmed_publish(ctx: Context, exchange: str, routing_key: str,
         connection_attempts=1, socket_timeout=8, stack_timeout=12,
         blocked_connection_timeout=10, heartbeat=20)
 
-    # 幂等结束异步发布，记录安全错误码并关闭连接或事件循环。
     def stop(error=None):
+        """幂等结束异步发布，记录安全错误码并关闭连接或事件循环。
+
+        Args:
+            error: 可选固定故障码；提供时追加到本次发布失败列表。
+        """
         nonlocal completed
         if completed:
             return
@@ -44,44 +61,72 @@ def confirmed_publish(ctx: Context, exchange: str, routing_key: str,
         elif connection:
             connection.ioloop.stop()
 
-    # 记录退回事件顺序、发布尝试标识和负载摘要。
     def returned(_channel, method, properties, body):
+        """记录退回事件顺序、发布尝试标识和负载摘要。
+
+        Args:
+            _channel: pika 回调传入的发布信道，本回调不读取其值。
+            method: Basic.Return 方法对象，提供服务端 reply_code。
+            properties: 退回消息的属性，含发布尝试标识和 message_id。
+            body: 退回消息的原始负载，用于计算完整性摘要。
+        """
         returned_attempt = (properties.headers or {}).get("publishAttemptId")
         events.append({"order": len(events) + 1, "method": "Basic.Return",
                        "publish_attempt_id": returned_attempt,
                        "event_id": properties.message_id,
                        "reply_code": method.reply_code, "payload_sha256": digest(body)})
 
-    # 记录服务端确认及信道代次后结束本次发布。
     def confirmation(frame):
+        """记录服务端确认及信道代次后结束本次发布。
+
+        Args:
+            frame: 携带 Basic.Ack 或 Basic.Nack 方法及交付序号的确认帧。
+        """
         method = frame.method
         events.append({"order": len(events) + 1, "method": method.NAME,
                        "channel_generation": generation, "delivery_tag": method.delivery_tag,
                        "multiple": bool(method.multiple), "publish_sequence": 1})
         stop()
 
-    # 确认模式就绪后，以 mandatory 和持久化属性发布合成消息。
     def ready(_frame):
+        """确认模式就绪后，以 mandatory 和持久化属性发布合成消息。
+
+        Args:
+            _frame: 确认模式就绪回调帧，本回调不读取其值。
+        """
         channel.basic_publish(
             exchange=exchange, routing_key=routing_key, body=ctx.payload, mandatory=True,
             properties=pika.BasicProperties(delivery_mode=2, content_type="application/octet-stream",
                                             message_id=event_id,
                                             headers={"publishAttemptId": attempt}))
 
-    # 保存信道并注册退回、关闭及发布确认回调。
     def opened_channel(result):
+        """保存信道并注册退回、关闭及发布确认回调。
+
+        Args:
+            result: pika 打开的异步 Channel，供后续注册确认和退回回调。
+        """
         nonlocal channel
         channel = result
         channel.add_on_return_callback(returned)
         channel.add_on_close_callback(lambda _channel, _reason: stop("channel_closed"))
         channel.confirm_delivery(confirmation, callback=ready)
 
-    # 连接打开后请求本次发布使用的信道。
     def opened(result):
+        """连接打开后请求本次发布使用的信道。
+
+        Args:
+            result: 已经打开的 pika SelectConnection。
+        """
         result.channel(on_open_callback=opened_channel)
 
-    # 区分正常完成与提前断开，并停止事件循环。
     def closed(result, _reason):
+        """区分正常完成与提前断开，并停止事件循环。
+
+        Args:
+            result: 已经关闭的 pika SelectConnection，仍用于停止其事件循环。
+            _reason: pika 传入的连接关闭原因，避免把底层文本写入报告而不读取。
+        """
         if not completed:
             failure.append("connection_closed_before_confirm")
         result.ioloop.stop()
@@ -110,8 +155,12 @@ def confirmed_publish(ctx: Context, exchange: str, routing_key: str,
             "event_id": event_id}
 
 
-# 检查 RabbitMQ 认证、版本、拓扑、发布路由和消息重启持久性。
 def rabbitmq(ctx: Context) -> None:
+    """检查 RabbitMQ 认证、版本、拓扑、发布路由和消息重启持久性。
+
+    Args:
+        ctx: 包含本次隔离项目、运行模式、私有配置和断言记录的 Context。
+    """
     import pika
 
     service = "rabbitmq"
@@ -124,8 +173,16 @@ def rabbitmq(ctx: Context) -> None:
     headers = {"Authorization": "Basic " + credential}
     encoded_vhost = urllib.parse.quote(vhost, safe="")
 
-    # 向管理接口发送正常或故意错误的认证请求。
     def management(path, wrong=False):
+        """向管理接口发送正常或故意错误的认证请求。
+
+        Args:
+            path: RabbitMQ 管理接口的相对请求路径。
+            wrong: 为 True 时改用本次构造的错误密码，以验证认证拒绝。
+
+        Returns:
+            管理接口的 HTTP 状态码和响应字节二元组。
+        """
         used_headers = headers
         if wrong:
             invalid = base64.b64encode((ctx.secret("RABBITMQ_DEFAULT_USER") +
@@ -224,8 +281,12 @@ def rabbitmq(ctx: Context) -> None:
             for binding in bindings), exchange=exchange, queue=queue, routing_key=routing_key,
             binding_arguments={})
 
-        # 查询本轮队列中的就绪消息数量，供最终可见性轮询使用。
         def queue_count() -> int:
+            """查询本轮队列中的就绪消息数量，供最终可见性轮询使用。
+
+            Returns:
+                本次隔离队列当前可读取的就绪消息数。
+            """
             return channel.queue_declare(queue=queue, passive=True).method.message_count
 
         if ctx.mode == "prepare":

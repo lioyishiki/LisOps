@@ -12,8 +12,16 @@ TARGET = ROOT / "lisops-web/src/generated/identity-hosts-api.ts"
 GENERATOR_VERSION = "1.0.0"
 
 
-# 递归验证所有模型引用均能解析到本地 Schema。
 def check_references(definition, schemas: dict) -> None:
+    """递归验证所有模型引用均能解析到本地 Schema。
+
+    Args:
+        definition: 需要递归查找 $ref 的字典、列表或叶节点。
+        schemas: 按名称索引的本地组件 Schema 集合。
+
+    Raises:
+        ValueError: 引用不是本地 Schema 引用，或目标 Schema 不存在。
+    """
     if isinstance(definition, dict):
         if "$ref" in definition:
             reference = definition["$ref"]
@@ -26,8 +34,15 @@ def check_references(definition, schemas: dict) -> None:
             check_references(child, schemas)
 
 
-# 检查版本、操作唯一性、错误响应和写操作的 CSRF 合同。
 def check_document(document: dict) -> None:
+    """检查版本、操作唯一性、错误响应和写操作的 CSRF 合同。
+
+    Args:
+        document: 待生成前端模型的身份、资产和探针 OpenAPI 合同。
+
+    Raises:
+        ValueError: OpenAPI 版本、操作唯一性、错误响应、CSRF 头或 Schema 引用违反约束。
+    """
     if document.get("openapi") != "3.1.0":
         raise ValueError("OpenAPI 3.1.0 is required")
     operation_ids = set()
@@ -45,8 +60,18 @@ def check_document(document: dict) -> None:
     check_references(document, document["components"]["schemas"])
 
 
-# 递归将引用、联合类型、枚举、对象和数组转换为 TypeScript 表达式。
 def type_expression(schema: dict) -> str:
+    """递归将引用、联合类型、枚举、对象和数组转换为 TypeScript 表达式。
+
+    Args:
+        schema: 受支持 JSON Schema 子集中的单个类型定义。
+
+    Returns:
+        可以嵌入生成声明的 TypeScript 类型表达式。
+
+    Raises:
+        KeyError: 类型或必要字段不在当前生成器支持的 Schema 子集中。
+    """
     if "$ref" in schema:
         return schema["$ref"].rsplit("/", 1)[1]
     if "anyOf" in schema:
@@ -62,8 +87,12 @@ def type_expression(schema: dict) -> str:
     return {"string": "string", "integer": "number", "number": "number", "boolean": "boolean", "null": "null"}[schema["type"]]
 
 
-# 校验身份资产合同，稳定生成类型映射、运行时 Schema 和来源摘要。
 def generated_source() -> str:
+    """校验身份资产合同，稳定生成类型映射、运行时 Schema 和来源摘要。
+
+    Returns:
+        带来源摘要、稳定排序模型和路由或 Schema 映射的完整 TypeScript 源码。
+    """
     source = SPEC.read_text(encoding="utf-8")
     document = json.loads(source)
     check_document(document)
@@ -83,8 +112,12 @@ def generated_source() -> str:
     ])
 
 
-# 写入生成模型或只读检查模型是否因合同变化而过期。
 def main() -> None:
+    """写入生成模型或只读检查模型是否因合同变化而过期。
+
+    Raises:
+        SystemExit: 只读检查发现生成模型缺失，或模型与当前合同不一致。
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     arguments = parser.parse_args()

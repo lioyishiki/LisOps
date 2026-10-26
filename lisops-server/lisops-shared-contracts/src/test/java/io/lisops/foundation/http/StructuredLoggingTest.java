@@ -40,7 +40,11 @@ class StructuredLoggingTest {
     private static final ObjectMapper JSON = new ObjectMapper(new JsonFactory()
             .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION));
 
-    /** 验证启动事件使用框架级别、UTC 业务时间及明确为空的关联字段。 */
+    /**
+     * 验证启动事件使用框架级别、UTC 业务时间及明确为空的关联字段。
+     *
+     * @throws Exception 真实日志编码捕获或严格 JSON 读取失败
+     */
     @Test void startupLogUsesFrameworkLevelAndRetainsUtcBusinessTimestamp() throws Exception {
         MDC.clear();
         try (var captured = new LogstashCapture(RuntimeIdentityLog.class)) {
@@ -56,7 +60,11 @@ class StructuredLoggingTest {
         }
     }
 
-    /** 验证请求关联字段只编码一次且请求后清理 MDC 和业务上下文。 */
+    /**
+     * 验证请求关联字段只编码一次且请求后清理 MDC 和业务上下文。
+     *
+     * @throws Exception 真实日志编码捕获或严格 JSON 读取失败
+     */
     @Test void requestLogEncodesMdcCorrelationExactlyOnce() throws Exception {
         var metrics = new SimpleMeterRegistry();
         try (var captured = new LogstashCapture(TraceFilter.class)) {
@@ -74,7 +82,11 @@ class StructuredLoggingTest {
         } finally { metrics.close(); }
     }
 
-    /** 验证抛异常时仍记录安全失败事件，并清空所有线程关联状态。 */
+    /**
+     * 验证抛异常时仍记录安全失败事件，并清空所有线程关联状态。
+     *
+     * @throws Exception 真实日志编码捕获或严格 JSON 读取失败
+     */
     @Test void failedRequestStillProducesLogstashRecordAndClearsContext() throws Exception {
         var metrics = new SimpleMeterRegistry();
         try (var captured = new LogstashCapture(TraceFilter.class)) {
@@ -104,7 +116,11 @@ class StructuredLoggingTest {
         }
     }
 
-    /** 创建带固定追踪标识和框架路由模板的日志请求夹具。 */
+    /**
+     * 创建带固定追踪标识和框架路由模板的日志请求夹具。
+     *
+     * @return 具有固定 W3C 链路、请求标识及路由模板的模拟请求
+     */
     private static MockHttpServletRequest request() {
         var request = new MockHttpServletRequest("GET", "/api/v1/identity");
         request.setServletPath("/api/v1/identity");
@@ -114,7 +130,12 @@ class StructuredLoggingTest {
         return request;
     }
 
-    /** 核对所有日志事件共享的框架级别、UTC 时间、身份及耗时字段。 */
+    /**
+     * 核对所有日志事件共享的框架级别、UTC 时间、身份及耗时字段。
+     *
+     * @param record 通过严格 JSON 解码的结构化日志事件
+     * @param event 本例预期的固定日志事件名称
+     */
     private static void assertCommonFields(JsonNode record, String event) {
         assertThat(record.path("level").asText()).isEqualTo("INFO");
         assertThat(record.path("@timestamp").asText()).isNotEmpty();
@@ -137,7 +158,11 @@ class StructuredLoggingTest {
         private final OutputStreamAppender<ILoggingEvent> appender = new OutputStreamAppender<>();
         private final ByteArrayOutputStream output = new ByteArrayOutputStream();
 
-        /** 创建独立 Logstash 编码器和输出流，临时接管指定日志器并保存原设置。 */
+        /**
+         * 创建独立 Logstash 编码器和输出流，临时接管指定日志器并保存原设置。
+         *
+         * @param source 需要临时捕获结构化日志的来源类型
+         */
         private LogstashCapture(Class<?> source) {
             context.putObject(Environment.class.getName(), new MockEnvironment());
             encoder.setContext(context);
@@ -155,7 +180,12 @@ class StructuredLoggingTest {
             logger.addAppender(appender);
         }
 
-        /** 断言编码器无内部错误且只输出一条记录，再按重复键严格规则解码。 */
+        /**
+         * 断言编码器无内部错误且只输出一条记录，再按重复键严格规则解码。
+         *
+         * @return 严格重复键规则解析出的唯一日志事件 JSON
+         * @throws IOException 网络、请求正文或受控资源读取失败
+         */
         private JsonNode singleRecord() throws IOException {
             assertThat(context.getStatusManager().getCopyOfStatusList()).noneMatch(status -> status.getLevel() == Status.ERROR);
             List<String> lines = output.toString(StandardCharsets.UTF_8).lines().toList();

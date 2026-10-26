@@ -23,8 +23,13 @@ CHECKS = {"postgres": postgres, "redis": redis, "rabbitmq": rabbitmq,
           "nacos": nacos, "victoriametrics": victoriametrics, "minio": minio}
 
 
-# 先写同目录临时文件再替换目标，减少报告或夹具状态半写入的风险。
 def write_json(path: Path, document: dict) -> None:
+    """先写同目录临时文件再替换目标，减少报告或夹具状态半写入的风险。
+
+    Args:
+        path: 需要更新的报告或夹具状态文件路径。
+        document: 准备序列化为 JSON 的报告或状态字典。
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(json.dumps(document, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -33,8 +38,12 @@ def write_json(path: Path, document: dict) -> None:
     temporary.replace(path)
 
 
-# 校验运行身份与配置，按模式调度服务检查并汇总安全证据。
 def main() -> int:
+    """校验运行身份与配置，按模式调度服务检查并汇总安全证据。
+
+    Returns:
+        本次调用通过时为零，检查失败时为一，发现报告属于其他运行时为二。
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--env-file", type=Path, required=True)
     parser.add_argument("--project", required=True)

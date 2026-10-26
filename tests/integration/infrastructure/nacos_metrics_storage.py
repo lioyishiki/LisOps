@@ -11,16 +11,24 @@ import urllib.parse
 from common import Context, digest, form, json_body, request
 
 
-# 检查 Nacos 认证和接口兼容性，并按模式准备、核对或清理隔离配置。
 def nacos(ctx: Context) -> None:
+    """检查 Nacos 认证和接口兼容性，并按模式准备、核对或清理隔离配置。
+
+    Args:
+        ctx: 包含本次隔离项目、运行模式、私有配置和断言记录的 Context。
+    """
     service = "nacos"
     username = ctx.secret("NACOS_ADMIN_USERNAME")
     password = ctx.secret("NACOS_ADMIN_PASSWORD")
     headers = {"Content-Type": "application/x-www-form-urlencoded"}
     login_paths = ("/nacos/v1/auth/login", "/nacos/v3/auth/user/login")
 
-    # 提交登录请求，读取用于后续认证检查的响应。
     def login() -> str | None:
+        """提交登录请求，读取用于后续认证检查的响应。
+
+        Returns:
+            成功登录取得的访问令牌；所有兼容接口缺失或认证失败时为 None。
+        """
         for path in login_paths:
             status, body = request(ctx.url(service, path), method="POST", headers=headers,
                                    data=form({"username": username, "password": password}))
@@ -93,16 +101,32 @@ def nacos(ctx: Context) -> None:
         # v3 管理接口调整了 v1 的分组和租户参数名称，调用时需按接口版本映射。
         arguments = {"dataId": data_id, "groupName": group, "namespaceId": "public"}
 
-    # 按探测出的接口版本转换参数并发送配置请求。
     def config_call(method: str = "GET", values=None, credentials=auth):
+        """按探测出的接口版本转换参数并发送配置请求。
+
+        Args:
+            method: 当前 HTTP 请求使用的方法名称。
+            values: 需要叠加到本次配置请求的字段；未指定时只使用夹具身份。
+            credentials: 当前请求使用的认证字段；传入空字典用于匿名拒绝检查。
+
+        Returns:
+            选定 Nacos 配置接口的 HTTP 状态码与响应字节二元组。
+        """
         values = arguments | (values or {}) | credentials
         target = ctx.url(service, config_path)
         if method in ("GET", "DELETE"):
             return request(target + "?" + urllib.parse.urlencode(values), method=method)
         return request(target, method=method, headers=headers, data=form(values))
 
-    # 从不同版本接口响应中提取配置值。
     def configuration_value(body: bytes) -> bytes:
+        """从不同版本接口响应中提取配置值。
+
+        Args:
+            body: 当前 Nacos 版本配置读取接口返回的字节。
+
+        Returns:
+            归一化后的配置内容字节；v1 原样返回正文，v3 从 data 提取内容。
+        """
         if config_path.endswith("/configs"):
             return body
         data = json_body(body).get("data")
@@ -146,8 +170,12 @@ def nacos(ctx: Context) -> None:
               status == 200 and actual == ctx.payload, http_status=status, sha256=digest(actual))
 
 
-# 检查 VictoriaMetrics 版本和保留策略，验证历史合成样本可查询及持久化。
 def victoriametrics(ctx: Context) -> None:
+    """检查 VictoriaMetrics 版本和保留策略，验证历史合成样本可查询及持久化。
+
+    Args:
+        ctx: 包含本次隔离项目、运行模式、私有配置和断言记录的 Context。
+    """
     service = "victoriametrics"
     status, _ = request(ctx.url(service, "/health"))
     ctx.check(service, "health", status == 200, http_status=status)
@@ -190,8 +218,12 @@ def victoriametrics(ctx: Context) -> None:
         ctx.require_prepared(service)
     result = []
 
-    # 查询本轮时序并比较返回样本的时间戳和值。
     def found() -> bool:
+        """查询本轮时序并比较返回样本的时间戳和值。
+
+        Returns:
+            本次时间序列恰有一个样本且值为 42 时为 True。
+        """
         nonlocal result
         status, body = request(ctx.url(service, "/api/v1/query") + "?" +
                               urllib.parse.urlencode({"query": selector,
@@ -206,8 +238,15 @@ def victoriametrics(ctx: Context) -> None:
               ctx.wait_until(found, timeout=15), series=len(result), value_sha256=digest("42"))
 
 
-# 用签名 S3 协议检查 MinIO 认证、版本和隔离对象的持久性。
 def minio(ctx: Context) -> None:
+    """用签名 S3 协议检查 MinIO 认证、版本和隔离对象的持久性。
+
+    Args:
+        ctx: 包含本次隔离项目、运行模式、私有配置和断言记录的 Context。
+
+    Raises:
+        ClientError: 除预期不存在或签名拒绝之外的 S3 操作失败。
+    """
     import boto3
     from botocore.config import Config
     from botocore.exceptions import ClientError

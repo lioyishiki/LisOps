@@ -33,7 +33,11 @@ class DatabaseFoundationIntegrationTest {
     private String schema;
     @TempDir Path migrationDirectory;
 
-    /** 为每例创建唯一 schema 并仅授予运行账号必要表和序列权限。 */
+    /**
+     * 为每例创建唯一 schema 并仅授予运行账号必要表和序列权限。
+     *
+     * @throws SQLException 数据库连接、迁移或咨询锁操作失败
+     */
     @BeforeEach void prepareSchema() throws SQLException {
         schema = "test_" + UUID.randomUUID().toString().replace("-", "");
         database = new RuntimeProperties.Database(true, true, required("LISOPS_TEST_DB_URL"),
@@ -50,7 +54,11 @@ class DatabaseFoundationIntegrationTest {
         }
     }
 
-    /** 仅删除本例唯一 schema，释放真实数据库夹具。 */
+    /**
+     * 仅删除本例唯一 schema，释放真实数据库夹具。
+     *
+     * @throws SQLException 数据库连接、迁移或咨询锁操作失败
+     */
     @AfterEach void removeSchema() throws SQLException {
         if (database == null) return;
         try (Connection connection = migrationConnection(); var statement = connection.createStatement()) {
@@ -58,7 +66,11 @@ class DatabaseFoundationIntegrationTest {
         }
     }
 
-    /** 验证首次迁移、重复无操作及运行账号禁止建表改表。 */
+    /**
+     * 验证首次迁移、重复无操作及运行账号禁止建表改表。
+     *
+     * @throws SQLException 数据库连接、迁移或咨询锁操作失败
+     */
     @Test void emptyMigrationIsRepeatableAndRuntimeCannotPerformDdl() throws SQLException {
         try (HikariDataSource migrations = migrations()) {
             SchemaMigrator migrator = new SchemaMigrator(database);
@@ -77,7 +89,11 @@ class DatabaseFoundationIntegrationTest {
         }
     }
 
-    /** 验证并发启动只执行每条迁移一次，历史记录无重复。 */
+    /**
+     * 验证并发启动只执行每条迁移一次，历史记录无重复。
+     *
+     * @throws Exception 临时迁移文件读写或并发迁移等待失败
+     */
     @Test void concurrentMigrationsCreateOnlyOneHistoryRow() throws Exception {
         try (HikariDataSource migrations = migrations(); var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             var first = executor.submit(() -> new SchemaMigrator(database).migrate(migrations));
@@ -88,7 +104,11 @@ class DatabaseFoundationIntegrationTest {
         }
     }
 
-    /** 修改独立迁移副本以验证校验漂移被拒绝且已有数据保留。 */
+    /**
+     * 修改独立迁移副本以验证校验漂移被拒绝且已有数据保留。
+     *
+     * @throws Exception 临时迁移文件读写或并发迁移等待失败
+     */
     @Test void checksumDriftIsRejectedWithoutDeletingExistingRows() throws Exception {
         Path migration = migrationDirectory.resolve("V1__foundation_schema.sql");
         Files.write(migration, new ClassPathResource("db/migration/V1__foundation_schema.sql").getContentAsByteArray());
@@ -104,7 +124,11 @@ class DatabaseFoundationIntegrationTest {
         }
     }
 
-    /** 持有迁移咨询锁，验证竞争者在配置预算内明确失败。 */
+    /**
+     * 持有迁移咨询锁，验证竞争者在配置预算内明确失败。
+     *
+     * @throws SQLException 数据库连接、迁移或咨询锁操作失败
+     */
     @Test void heldAdvisoryLockFailsWithinConfiguredBudget() throws SQLException {
         try (HikariDataSource migrations = migrations(); Connection held = migrations.getConnection();
              var statement = held.prepareStatement("SELECT pg_advisory_lock(?)")) {
@@ -148,7 +172,11 @@ class DatabaseFoundationIntegrationTest {
                 });
     }
 
-    /** 创建仅用于本例迁移账号的短期连接池。 */
+    /**
+     * 创建仅用于本例迁移账号的短期连接池。
+     *
+     * @return 使用当前独立测试 schema 迁移账号的短期 Hikari 连接池
+     */
     private HikariDataSource migrations() {
         HikariConfig pool = new HikariConfig();
         pool.setJdbcUrl(database.url()); pool.setUsername(database.migrationUsername());
@@ -157,20 +185,41 @@ class DatabaseFoundationIntegrationTest {
         return new HikariDataSource(pool);
     }
 
-    /** 以独立迁移身份建立数据库连接，供 schema 准备与清理。 */
+    /**
+     * 以独立迁移身份建立数据库连接，供 schema 准备与清理。
+     *
+     * @return 以独立迁移账号建立的 JDBC 连接，调用方负责关闭
+     * @throws SQLException 数据库连接、迁移或咨询锁操作失败
+     */
     private Connection migrationConnection() throws SQLException {
         return DriverManager.getConnection(database.url(), database.migrationUsername(), database.migrationPassword());
     }
 
-    /** 以受限运行身份建立数据库连接，验证实际权限边界。 */
+    /**
+     * 以受限运行身份建立数据库连接，验证实际权限边界。
+     *
+     * @return 以受限运行账号建立的 JDBC 连接，调用方负责关闭
+     * @throws SQLException 数据库连接、迁移或咨询锁操作失败
+     */
     private Connection runtimeConnection() throws SQLException {
         return DriverManager.getConnection(database.url(), database.username(), database.password());
     }
 
-    /** 按 SQL 标识符规则双引号转义测试账号，避免拼接歧义。 */
+    /**
+     * 按 SQL 标识符规则双引号转义测试账号，避免拼接歧义。
+     *
+     * @param identifier 需要按 SQL 标识符规则转义的测试账号名
+     * @return 采用双引号转义并包裹的 SQL 标识符文本
+     */
     private static String identifier(String identifier) { return "\"" + identifier.replace("\"", "\"\"") + "\""; }
 
-    /** 读取必需数据库集成配置，缺失时失败且不输出秘密。 */
+    /**
+     * 读取必需数据库集成配置，缺失时失败且不输出秘密。
+     *
+     * @param name 需要读取且必须存在的外部集成测试环境变量名称
+     * @return 指定集成环境变量的非空值，不会回显该值到错误消息
+     * @throws IllegalStateException 真实数据库集成所需环境变量缺失或为空白
+     */
     private static String required(String name) {
         String configured = System.getenv(name);
         if (configured == null || configured.isBlank()) throw new IllegalStateException("Required integration environment: " + name);

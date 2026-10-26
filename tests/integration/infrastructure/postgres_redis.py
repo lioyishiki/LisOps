@@ -7,8 +7,12 @@ import time
 from common import Context, digest
 
 
-# 检查 PostgreSQL 连接、错误认证和版本，并管理本轮持久化验证数据。
 def postgres(ctx: Context) -> None:
+    """检查 PostgreSQL 连接、错误认证和版本，并管理本轮持久化验证数据。
+
+    Args:
+        ctx: 包含本次隔离项目、运行模式、私有配置和断言记录的 Context。
+    """
     import psycopg
     from psycopg import sql
 
@@ -65,8 +69,12 @@ def postgres(ctx: Context) -> None:
                       rows=len(rows), sha256=digest(actual))
 
 
-# 检查 Redis 认证、版本及持久化配置，并按模式验证本轮键值。
 def redis(ctx: Context) -> None:
+    """检查 Redis 认证、版本及持久化配置，并按模式验证本轮键值。
+
+    Args:
+        ctx: 包含本次隔离项目、运行模式、私有配置和断言记录的 Context。
+    """
     import redis as library
 
     service = "redis"

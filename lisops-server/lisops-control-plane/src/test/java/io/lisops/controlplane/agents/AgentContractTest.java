@@ -24,7 +24,11 @@ class AgentContractTest {
         assertThatThrownBy(()->AgentText.requireBounded("😀".repeat(254),253)).isInstanceOf(ApiException.class);
         assertThatThrownBy(()->AgentText.requireBounded(" ",253)).isInstanceOf(ApiException.class);
     }
-    /** 验证平台协议值精确匹配，执行等未开放能力不会进入有效能力集合。 */
+    /**
+     * 验证平台协议值精确匹配，执行等未开放能力不会进入有效能力集合。
+     *
+     * @throws Exception JSON 消息或路由样本的编解码操作失败
+     */
     @Test void wirePlatformsAndEffectiveCapabilitiesAreExplicit() throws Exception {
         var json=new ObjectMapper();
         assertThat(json.writeValueAsString(AgentTypes.Platform.LINUX)).isEqualTo("\"linux-amd64\"");
@@ -40,7 +44,11 @@ class AgentContractTest {
         assertThatThrownBy(()->new AgentRepository.Filter(1,20,null,"name;DROP TABLE agents","asc")).isInstanceOf(ApiException.class);
         new AgentRepository.Filter(Integer.MAX_VALUE,100,null,"lastValidHeartbeatAt","desc");
     }
-    /** 验证最高安全整数代际仍可精确匹配，缺失、过期、损坏或错代际租约均失效。 */
+    /**
+     * 验证最高安全整数代际仍可精确匹配，缺失、过期、损坏或错代际租约均失效。
+     *
+     * @throws Exception JSON 消息或路由样本的编解码操作失败
+     */
     @Test void routeMissingExpiredCorruptAndMismatchedEpochAreRejected() throws Exception {
         Instant now=Instant.parse("2026-10-26T00:00:00Z");UUID id=UUID.randomUUID();
         var connection=new AgentTypes.Connection(id,"gateway-a","connection-a",9007199254740991L,"g".repeat(43));

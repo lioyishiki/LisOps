@@ -8,16 +8,29 @@ import time
 from verify_infrastructure import VerificationFailure, write_json
 
 
-# 断言验收条件成立，否则抛出可公开记录的固定失败原因。
 def require(assertion, reason):
+    """断言验收条件成立，否则抛出可公开记录的固定失败原因。
+
+    Args:
+        assertion: 本次验收断言是否成立。
+        reason: 断言失败时写入公开报告的固定错误码，不应包含秘密或原始响应。
+
+    Raises:
+        VerificationFailure: 断言不成立，以传入的固定原因码终止当前检查。
+    """
     if not assertion:
         raise VerificationFailure(reason)
 
 
-# 验证真实基础设施适配器的序列化、超时、幂等和故障恢复。
 class AdapterChecks:
-    # 汇总 Redis、对象存储、消息和数据库权限检查，并保存适配器报告。
+    """验证真实基础设施适配器的序列化、超时、幂等和故障恢复。"""
+
     def client_checks(self):
+        """汇总 Redis、对象存储、消息和数据库权限检查，并保存适配器报告。
+
+        Returns:
+            Redis、对象存储、指标、消息和数据库权限检查的汇总证据。
+        """
         redis = self.redis_adapter_checks()
         storage = self.storage_adapter_checks()
         broker = self.broker_adapter_checks()
@@ -27,8 +40,12 @@ class AdapterChecks:
         write_json(self.report_dir / "client-adapters-report.json", report)
         return report
 
-    # 验证两种 Redis 结构、TTL 和环境隔离，并通过本次代理检查断连失败上限与恢复。
     def redis_adapter_checks(self):
+        """验证两种 Redis 结构、TTL 和环境隔离，并通过本次代理检查断连失败上限与恢复。
+
+        Returns:
+            结构还原、TTL、环境隔离、损坏文档拒绝和超时恢复证据。
+        """
         import redis
         cache = redis.Redis(host="127.0.0.1", port=16379, password=self.environment["REDIS_PASSWORD"], socket_timeout=2)
         try:
@@ -62,8 +79,15 @@ class AdapterChecks:
         finally:
             cache.close()
 
-    # 在专属测试键写入畸形文档，验证 Java 解码边界拒绝未知格式和字段。
     def redis_bad_documents(self, cache):
+        """在专属测试键写入畸形文档，验证 Java 解码边界拒绝未知格式和字段。
+
+        Args:
+            cache: 当前隔离环境的 Redis 客户端，用于写入故意损坏的缓存文档。
+
+        Returns:
+            被 Java 缓存边界拒绝的损坏文档数量。
+        """
         key = "lisops:" + self.fixture_environment + ":malformed"
         documents = ["invalid-json", json.dumps({"format": "unknown", "document": {"text": "safe", "revision": 1}}),
                      json.dumps({"format": "lisops.document.v1", "document": {"@class": "java.lang.ProcessBuilder", "text": "safe", "revision": 1}}),
@@ -75,8 +99,12 @@ class AdapterChecks:
         cache.delete(key)
         return len(documents)
 
-    # 验证对象签名往返、危险路径拒绝和指标写入回查。
     def storage_adapter_checks(self):
+        """验证对象签名往返、危险路径拒绝和指标写入回查。
+
+        Returns:
+            S3 内容摘要、危险路径拒绝数及合成指标回读值。
+        """
         bucket = "lisops-" + self.fixture_environment
         payload = {"bucket": bucket, "path": "synthetic/fixture.bin", "text": "synthetic-object"}
         status, stored = self.json_request("/internal/foundation/object", payload)
@@ -92,15 +120,23 @@ class AdapterChecks:
         return {"s3Sha256": digest, "unsafePathsRejected": len(paths), "syntheticMetricReadback": 42,
                 "objectResourcesRemovedByFinally": True}
 
-    # 重复发布同一事件，等待数据库中只保留一条业务记录。
     def publish_and_expect_one(self, event_id):
+        """重复发布同一事件，等待数据库中只保留一条业务记录。
+
+        Args:
+            event_id: 本次双重发布共同使用的事件标识，用于断言数据库幂等。
+        """
         for _ in range(2):
             status, _ = self.json_request("/internal/foundation/event", {"eventId": event_id, "payload": "synthetic"})
             require(status == 200, "MQ_CONFIRMED_PUBLISH_FAILED")
         self.wait_for(lambda: self.event_count(event_id) == 1, 15)
 
-    # 验证重复消息、死信、消费者恢复及连接恢复后的幂等处理。
     def broker_adapter_checks(self):
+        """验证重复消息、死信、消费者恢复及连接恢复后的幂等处理。
+
+        Returns:
+            重复消息、消费者重订阅、连接恢复及死信的证据。
+        """
         self.publish_and_expect_one("event-" + self.run_id)
         status, _ = self.json_request("/internal/foundation/invalid-event", {"eventId": "bad-" + self.run_id, "payload": "synthetic"})
         require(status == 200, "MQ_BAD_FIXTURE_PUBLISH_FAILED")
@@ -124,8 +160,12 @@ class AdapterChecks:
         return {"sameIdRows": 1, "cancelledConsumerResubscribed": True, "resubscribedSameIdRows": 1,
                 "connectionRecoverySameIdRows": 1, "recoverySeconds": round(elapsed, 3), "deadLetterMessages": 1}
 
-    # 以运行账户执行禁止的建表、改表和迁移历史修改，验证权限边界。
     def runtime_database_permissions(self):
+        """以运行账户执行禁止的建表、改表和迁移历史修改，验证权限边界。
+
+        Returns:
+            建表、改表和篡改迁移历史均被运行账户拒绝的证据。
+        """
         import psycopg
         statements = ("CREATE TABLE lisops.forbidden(id integer)",
                       "ALTER TABLE lisops.foundation_records ADD COLUMN forbidden integer",

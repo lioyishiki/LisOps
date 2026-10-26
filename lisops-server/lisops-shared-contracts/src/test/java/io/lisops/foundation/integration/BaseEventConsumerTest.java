@@ -10,7 +10,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 /** 验证消息消费者失败、恢复和后续通道失效时不会残留成功状态。 */
 class BaseEventConsumerTest {
-    /** 模拟消息不可用、恢复和登记失效，断言状态始终反映真实消费能力。 */
+    /**
+     * 模拟消息不可用、恢复和登记失效，断言状态始终反映真实消费能力。
+     *
+     * @throws Exception 模拟消费者通道操作失败
+     */
     @Test void failureRecoveryAndLaterShutdownDoNotLeaveAnUpStatus() throws Exception {
         EventBroker broker = mock(EventBroker.class);
         JdbcTemplate database = mock(JdbcTemplate.class);

@@ -49,19 +49,32 @@ class RuntimeEnvironmentValidatorTest {
         assertThat(environment.getProperty("lisops.ai.target")).isEqualTo("https://ai.runtime.invalid:443");
     }
 
-    /** 在指定属性环境上调用真实配置后处理器。 */
+    /**
+     * 在指定属性环境上调用真实配置后处理器。
+     *
+     * @param configuration 需要交给配置后处理器检查的完整或故意非法属性集合
+     */
     private void validate(Map<String, Object> configuration) {
         validator.postProcessEnvironment(environment(configuration), new SpringApplication());
     }
 
-    /** 构造装入测试文件来源属性的标准环境。 */
+    /**
+     * 构造装入测试文件来源属性的标准环境。
+     *
+     * @param configuration 模拟配置文件来源的独立属性集合
+     * @return 以指定属性集为独立文件来源的标准 Spring 测试环境
+     */
     private static StandardEnvironment environment(Map<String, Object> configuration) {
         StandardEnvironment environment = new StandardEnvironment();
         environment.getPropertySources().addFirst(new MapPropertySource("file", configuration));
         return environment;
     }
 
-    /** 生成使用保留测试域名及随机认证材料的完整合法配置。 */
+    /**
+     * 生成使用保留测试域名及随机认证材料的完整合法配置。
+     *
+     * @return 采用保留测试域名及随机凭据的完整合法边界配置映射
+     */
     private static Map<String, Object> configuration() {
         Map<String, Object> configuration = new HashMap<>();
         configuration.put("lisops.role", "control-plane");

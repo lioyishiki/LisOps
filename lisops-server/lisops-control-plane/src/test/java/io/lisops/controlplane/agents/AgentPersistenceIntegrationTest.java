@@ -54,7 +54,11 @@ class AgentPersistenceIntegrationTest {
     private TrustedRecovery recovery;
     private AgentRouteVerifier routes;
 
-    /** 创建独立随机 schema 并迁移，通过运行身份连接后初始化测试资产和事务上下文。 */
+    /**
+     * 创建独立随机 schema 并迁移，通过运行身份连接后初始化测试资产和事务上下文。
+     *
+     * @throws Exception 隔离数据库、注册凭证夹具或并发测试任务执行失败
+     */
     @BeforeEach void prepare() throws Exception {
         schema="p04_"+UUID.randomUUID().toString().replace("-","");
         try (var connection=migration();var sql=connection.createStatement()) {
@@ -87,13 +91,21 @@ class AgentPersistenceIntegrationTest {
         context.refresh();
     }
 
-    /** 关闭本测试上下文和连接池，仅删除本次创建的随机 schema。 */
+    /**
+     * 关闭本测试上下文和连接池，仅删除本次创建的随机 schema。
+     *
+     * @throws Exception 隔离数据库、注册凭证夹具或并发测试任务执行失败
+     */
     @AfterEach void cleanup() throws Exception {
         if (context!=null) context.close(); if (pool!=null) pool.close();
         if (schema!=null) try (var connection=migration();var sql=connection.createStatement()) { sql.execute("DROP SCHEMA IF EXISTS "+schema+" CASCADE"); }
     }
 
-    /** 验证二十个并发注册只有一次成功，凭据仅存摘要且有效能力受限。 */
+    /**
+     * 验证二十个并发注册只有一次成功，凭据仅存摘要且有效能力受限。
+     *
+     * @throws Exception 隔离数据库、注册凭证夹具或并发测试任务执行失败
+     */
     @Test void twentyRegistrationsConsumeOnceAndKeepOnlyDigests() throws Exception {
         String bootstrap=bootstrap();var service=context.getBean(AgentCredentialService.class);
         var start=new CountDownLatch(1);var success=new AtomicInteger();var rejected=new AtomicInteger();
@@ -138,7 +150,11 @@ class AgentPersistenceIntegrationTest {
         assertThatThrownBy(()->allocator.allocate(firstRequest)).isInstanceOf(ApiException.class);
     }
 
-    /** 验证同一分配请求的十二次并发重试只持久化一个代际。 */
+    /**
+     * 验证同一分配请求的十二次并发重试只持久化一个代际。
+     *
+     * @throws Exception 隔离数据库、注册凭证夹具或并发测试任务执行失败
+     */
     @Test void concurrentAllocationRetriesReturnOneDurableEpoch() throws Exception {
         var identity=register();var request=allocation(identity,"gateway-a");var allocator=context.getBean(AgentEpochAllocator.class);
         var start=new CountDownLatch(1);
@@ -190,7 +206,11 @@ class AgentPersistenceIntegrationTest {
         assertThat(count("agent_epoch_allocations")).isZero();
     }
 
-    /** 注入状态事件写入失败，验证心跳、上线状态与审计一起回滚。 */
+    /**
+     * 注入状态事件写入失败，验证心跳、上线状态与审计一起回滚。
+     *
+     * @throws Exception 隔离数据库、注册凭证夹具或并发测试任务执行失败
+     */
     @Test void presenceEventFailureRollsBackHeartbeatStateAndAudit() throws Exception {
         var identity=register();var request=allocation(identity,"gateway-a");long epoch=context.getBean(AgentEpochAllocator.class).allocate(request).connectionEpoch();
         long before=count("audit_events");
@@ -203,19 +223,49 @@ class AgentPersistenceIntegrationTest {
         assertThat(count("agent_presence_outbox")).isZero();assertThat(count("audit_events")).isEqualTo(before);
     }
 
-    /** 使用当前测试主机和新引导凭证注册一个探针身份。 */
+    /**
+     * 使用当前测试主机和新引导凭证注册一个探针身份。
+     *
+     * @return 包含本次新凭据明文的身份响应，调用方应安全保存且不得记录日志
+     */
     private AgentTypes.Identity register() { return context.getBean(AgentCredentialService.class).register(registration(bootstrap())); }
-    /** 读取指定测试身份对应的当前持久化公开状态。 */
+    /**
+     * 读取指定测试身份对应的当前持久化公开状态。
+     *
+     * @param identity 本测试刚注册或轮换得到的探针身份
+     * @return 不含凭据秘密的当前探针资料及平台在线状态
+     */
     private AgentTypes.Agent agent(AgentTypes.Identity identity) { return context.getBean(AgentRepository.class).find(identity.agentId()); }
-    /** 构造同时声明允许与未开放能力的注册请求。 */
+    /**
+     * 构造同时声明允许与未开放能力的注册请求。
+     *
+     * @param token 用于当前测试探针注册的一次性主机引导凭证
+     * @return 声明基础能力及未开放执行能力的测试注册请求
+     */
     private AgentTypes.Registration registration(String token) { return new AgentTypes.Registration(host,token,"test-agent",AgentTypes.Platform.LINUX,List.of("HEARTBEAT","BASIC_INFO","EXEC")); }
-    /** 为指定身份和网关生成独立的连接分配请求。 */
+    /**
+     * 为指定身份和网关生成独立的连接分配请求。
+     *
+     * @param identity 本测试刚注册或轮换得到的探针身份
+     * @param gateway 测试连接使用的网关实例标识
+     * @return 带独立请求标识与连接标识的测试分配请求
+     */
     private AgentTypes.Allocation allocation(AgentTypes.Identity identity,String gateway) { return new AgentTypes.Allocation(UUID.randomUUID(),identity.agentId(),identity.credential(),gateway,UUID.randomUUID().toString(),generation); }
-    /** 按指定连接代际构造合法基础信息心跳。 */
+    /**
+     * 按指定连接代际构造合法基础信息心跳。
+     *
+     * @param request 带请求标识的连接分配请求，用于幂等重试
+     * @param epoch 需要核对或写入的连接代际序号
+     * @return 与指定分配请求及代际对应的合法测试心跳
+     */
     private AgentTypes.HeartbeatRequest heartbeat(AgentTypes.Allocation request,long epoch) {
         return new AgentTypes.HeartbeatRequest(request.agentId(),request.gatewayId(),request.connectionId(),epoch,generation,AgentTypes.Platform.LINUX,"host.invalid","0.1.0",List.of("HEARTBEAT","BASIC_INFO"));
     }
-    /** 直接植入只保存摘要的有效引导凭证，并返回供注册使用的明文。 */
+    /**
+     * 直接植入只保存摘要的有效引导凭证，并返回供注册使用的明文。
+     *
+     * @return 供当前测试主机消费的完整一次性引导凭证
+     */
     private String bootstrap() {
         UUID id=UUID.randomUUID();String secret=SecuritySecrets.randomToken();
         jdbc.update("INSERT INTO registration_credentials(id,host_id,secret_digest,recovery_generation,issued_by,issued_at,expires_at) VALUES (?,?,?,?,?,?,?)",
@@ -229,26 +279,73 @@ class AgentPersistenceIntegrationTest {
         jdbc.update("INSERT INTO hosts(id,identifier,name,address,platform) VALUES (?,'agent-host','agent host','host.invalid','LINUX')",host);
         jdbc.update("INSERT INTO host_grants(id,host_id,user_id,recovery_generation,created_by) VALUES (?,?,?,?,?)",UUID.randomUUID(),host,user,generation,user);
     }
-    /** 统计当前隔离 schema 中指定测试表的记录数。 */
+    /**
+     * 统计当前隔离 schema 中指定测试表的记录数。
+     *
+     * @param table 由测试代码指定且位于当前隔离 schema 中的表名
+     * @return 当前隔离 schema 中指定测试表的记录数量
+     */
     private long count(String table) { return jdbc.queryForObject("SELECT count(*) FROM "+table,Long.class); }
-    /** 使用测试迁移身份创建管理连接。 */
+    /**
+     * 使用测试迁移身份创建管理连接。
+     *
+     * @return 使用显式迁移身份连接的真实 PostgreSQL 连接，调用方负责关闭
+     * @throws Exception 隔离数据库、注册凭证夹具或并发测试任务执行失败
+     */
     private Connection migration() throws Exception { return DriverManager.getConnection(required("LISOPS_TEST_DB_URL"),required("LISOPS_TEST_DB_MIGRATION_USERNAME"),required("LISOPS_TEST_DB_MIGRATION_PASSWORD")); }
-    /** 校验运行身份为受限数据库标识符，防止测试 schema 授权拼接任意文本。 */
+    /**
+     * 校验运行身份为受限数据库标识符，防止测试 schema 授权拼接任意文本。
+     *
+     * @return 通过合法标识符校验的测试运行数据库角色名
+     * @throws IllegalArgumentException 测试运行数据库角色名不符合 SQL 标识符约束
+     */
     private static String runtimeRole() { String role=required("LISOPS_TEST_DB_USERNAME");if (!role.matches("[a-z][a-z0-9_]{0,62}")) throw new IllegalArgumentException("Invalid test role");return role; }
-    /** 要求明确提供真实集成测试所需环境输入，不使用隐式默认基础设施。 */
+    /**
+     * 要求明确提供真实集成测试所需环境输入，不使用隐式默认基础设施。
+     *
+     * @param name 必须存在且非空白的环境变量名称
+     * @return 指定必需测试环境变量的原始非空白值
+     * @throws IllegalStateException 用例所需的环境变量未配置或为空白
+     */
     private static String required(String name) { String configured=System.getenv(name);if (configured==null || configured.isBlank()) throw new IllegalStateException("Missing test environment: "+name);return configured; }
     /** 提供可直接推进的 UTC 测试时钟，以精确验证心跳边界。 */
     static final class MutableClock extends Clock {
-        volatile Instant now;/** 设置可由测试直接推进的初始时刻。 */ MutableClock(Instant now) { this.now=now; }
-        /** 为心跳边界测试固定返回 UTC 时区。 */
+        volatile Instant now;
+        /**
+         * 设置可由测试直接推进的初始时刻。
+         *
+         * @param now 平台用于时限判断与持久化的当前时刻
+         */
+        MutableClock(Instant now) { this.now=now; }
+        /**
+         * 为心跳边界测试固定返回 UTC 时区。
+         *
+         * @return 固定的 UTC 测试时区
+         */
         @Override public ZoneId getZone() { return ZoneOffset.UTC; }
-        /** 保留同一可变时钟实例，使测试时间推进不被时区视图分离。 */
+        /**
+         * 保留同一可变时钟实例，使测试时间推进不被时区视图分离。
+         *
+         * @param zone 需要表示的时区视图，不改变共享测试时刻
+         * @return 当前可变时钟自身；此测试时钟始终使用 UTC
+         */
         @Override public Clock withZone(ZoneId zone) { return this; }
-        /** 返回由测试直接控制的当前时刻。 */
+        /**
+         * 返回由测试直接控制的当前时刻。
+         *
+         * @return 测试可直接推进的当前时刻
+         */
         @Override public Instant instant() { return now; }
     }
     /** 为隔离集成测试启用真实数据库事务代理。 */
     @Configuration(proxyBeanMethods=false)
     @EnableTransactionManagement
-    static class Transactions { /** 将测试 JDBC 数据源交给真实事务管理器，启用跨仓储回滚。 */ @Bean PlatformTransactionManager transactions(JdbcTemplate jdbc) { return new DataSourceTransactionManager(jdbc.getDataSource()); } }
+    static class Transactions {
+        /**
+         * 将测试 JDBC 数据源交给真实事务管理器，启用跨仓储回滚。
+         *
+         * @param jdbc 参与当前业务事务的 JDBC 数据库访问入口
+         * @return 基于测试数据源的真实 JDBC 事务管理器
+         */
+        @Bean PlatformTransactionManager transactions(JdbcTemplate jdbc) { return new DataSourceTransactionManager(jdbc.getDataSource()); } }
 }

@@ -11,16 +11,29 @@ import zipfile
 from verify_infrastructure import ROOT, VerificationFailure, write_json
 
 
-# 断言验收条件成立，否则抛出可公开记录的固定失败原因。
 def require(assertion, reason):
+    """断言验收条件成立，否则抛出可公开记录的固定失败原因。
+
+    Args:
+        assertion: 本次验收断言是否成立。
+        reason: 断言失败时写入公开报告的固定错误码，不应包含秘密或原始响应。
+
+    Raises:
+        VerificationFailure: 断言不成立，以传入的固定原因码终止当前检查。
+    """
     if not assertion:
         raise VerificationFailure(reason)
 
 
-# 验证空库迁移一致性、并发启动、校验和漂移拒绝及连接池等待上限。
 class PersistenceChecks:
-    # 创建并登记本次专属空数据库，再准备迁移与运行账户的 schema 权限。
+    """验证空库迁移一致性、并发启动、校验和漂移拒绝及连接池等待上限。"""
+
     def create_empty_database(self, name):
+        """创建并登记本次专属空数据库，再准备迁移与运行账户的 schema 权限。
+
+        Args:
+            name: 本次新建并登记到待清理集合的隔离数据库名称。
+        """
         from psycopg import sql
         with self.database() as administration:
             administration.execute(sql.SQL("CREATE DATABASE {} OWNER {}")
@@ -28,8 +41,15 @@ class PersistenceChecks:
             self.created_databases.add(name)
         self.prepare_application_schema(name)
 
-    # 读取列、约束和迁移历史，核对版本资源后生成可比较的数据库结构摘要。
     def schema_structure(self, name):
+        """读取列、约束和迁移历史，核对版本资源后生成可比较的数据库结构摘要。
+
+        Args:
+            name: 需要读取迁移结构与历史的隔离数据库名称。
+
+        Returns:
+            数据库结构摘要、列与约束以及迁移历史行数的证据。
+        """
         with self.database(name) as connection:
             columns = connection.execute("""SELECT table_name,column_name,ordinal_position,column_default,
                 is_nullable,data_type,character_maximum_length,is_identity,identity_generation
@@ -49,8 +69,12 @@ class PersistenceChecks:
                 "tables": len(set(column[0] for column in columns)), "successfulVersionRows": len(expected_versions),
                 "catalogStructure": structure}
 
-    # 在独立空库并发启动两个控制面，比较迁移结构并汇总重启和连接池检查。
     def persistence_runtime(self):
+        """在独立空库并发启动两个控制面，比较迁移结构并汇总重启和连接池检查。
+
+        Returns:
+            并发迁移、重复启动、漂移拒绝和连接池超时的综合证据。
+        """
         database_name = self.database_name + "_parallel"
         self.create_empty_database(database_name)
         overrides = {"LISOPS_DB_URL": f"jdbc:postgresql://127.0.0.1:25432/{database_name}"}
@@ -77,8 +101,12 @@ class PersistenceChecks:
         write_json(self.report_dir / "migration-report.json", report)
         return report
 
-    # 重复启动控制面，验证已执行迁移不会再次增加成功历史行。
     def assert_repeat_startup_history(self):
+        """重复启动控制面，验证已执行迁移不会再次增加成功历史行。
+
+        Returns:
+            重复启动后迁移历史和结构均保持稳定的证据。
+        """
         history = []
         for name in ("repeat-a", "repeat-b"):
             self.start_role("control-plane", 18086, name)
@@ -90,8 +118,12 @@ class PersistenceChecks:
             self.wait_for(lambda: self.discovery_count() == 2, 60)
         return {"successfulVersionRowsAfterEachRestart": history}
 
-    # 只在工作目录复制并篡改 JAR 内迁移字节，构造校验和漂移负例。
     def tampered_migration_jar(self):
+        """只在工作目录复制并篡改 JAR 内迁移字节，构造校验和漂移负例。
+
+        Returns:
+            仅在本次工作区内修改迁移内容的 JAR 副本路径。
+        """
         from verify_infrastructure import ROOT
         source = ROOT / "lisops-server/lisops-control-plane/target/lisops-control-plane-0.1.0-SNAPSHOT.jar"
         destination = self.workspace / "tampered-migration.jar"
@@ -113,8 +145,12 @@ class PersistenceChecks:
         require(modified == 1, "MIGRATION_BYTE_DRIFT_FIXTURE_NOT_CREATED")
         return destination
 
-    # 验证漂移 JAR 在监听前失败，且原有业务行与迁移历史保持不变。
     def assert_tampered_startup_rejected(self):
+        """验证漂移 JAR 在监听前失败，且原有业务行与迁移历史保持不变。
+
+        Returns:
+            迁移漂移被启动流程拒绝且正式历史没有变化的证据。
+        """
         history_rows = self.schema_structure(self.database_name)["successfulVersionRows"]
         marker = "checksum-" + self.run_id
         with self.database(self.database_name) as connection:
@@ -140,8 +176,12 @@ class PersistenceChecks:
                 "historyRows": history_rows, "elapsedSeconds": round(time.monotonic() - started, 3),
                 "tamperedArtifactSha256": hashlib.sha256(artifact.read_bytes()).hexdigest()}
 
-    # 仅断开测试客户端代理，验证数据库不可用时连接池按预算失败并能恢复。
     def assert_pool_deadline(self):
+        """仅断开测试客户端代理，验证数据库不可用时连接池按预算失败并能恢复。
+
+        Returns:
+            连接池耗尽时在预算内超时并恢复的证据。
+        """
         self.proxies["database"].disconnect()
         # 等待 Hikari 的近期连接免校验窗口失效，再测量真实连接池等待时间。
         time.sleep(.6)

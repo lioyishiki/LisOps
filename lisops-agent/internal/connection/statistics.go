@@ -21,6 +21,8 @@ type Snapshot struct {
 }
 
 // Snapshot 逐项读取原子计数，供模拟器观测连接、心跳和错误数量。
+//
+// 各字段分别保证原子读取，但整份快照不保证对应同一个时刻。
 func (statistics *Statistics) Snapshot() Snapshot {
 	return Snapshot{ActiveConnections: statistics.active.Load(), DialAttempts: statistics.dials.Load(), HeartbeatsSent: statistics.sent.Load(), HeartbeatsAcknowledged: statistics.acknowledged.Load(), ConnectionErrors: statistics.failures.Load()}
 }

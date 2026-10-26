@@ -12,8 +12,18 @@ TARGET = ROOT / "lisops-web/src/generated/foundation-api.ts"
 GENERATOR_VERSION = "1.0.0"
 
 
-# 将受支持的 JSON Schema 结构递归转换为 TypeScript 类型。
 def type_expression(schema: dict) -> str:
+    """将受支持的 JSON Schema 结构递归转换为 TypeScript 类型。
+
+    Args:
+        schema: 受支持 JSON Schema 子集中的单个类型定义。
+
+    Returns:
+        可以嵌入生成声明的 TypeScript 类型表达式。
+
+    Raises:
+        KeyError: 类型或必要字段不在当前生成器支持的 Schema 子集中。
+    """
     if "$ref" in schema:
         return schema["$ref"].rsplit("/", 1)[1]
     if "const" in schema:
@@ -30,8 +40,12 @@ def type_expression(schema: dict) -> str:
     return {"string": "string", "integer": "number", "number": "number", "boolean": "boolean", "null": "null"}[schema_type]
 
 
-# 校验基础合同并稳定生成包含来源摘要的类型与路由代码。
 def generated_source() -> str:
+    """校验基础合同并稳定生成包含来源摘要的类型与路由代码。
+
+    Returns:
+        带来源摘要、稳定排序模型和路由或 Schema 映射的完整 TypeScript 源码。
+    """
     source_bytes = SPEC.read_text(encoding="utf-8").encode("utf-8")
     document = json.loads(source_bytes)
     check_document(document)
@@ -44,8 +58,12 @@ def generated_source() -> str:
     ])
 
 
-# 生成基础 API 类型，或以只读模式检查现有产物是否一致。
 def main() -> None:
+    """生成基础 API 类型，或以只读模式检查现有产物是否一致。
+
+    Raises:
+        SystemExit: 只读检查发现生成模型缺失，或模型与当前合同不一致。
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     arguments = parser.parse_args()

@@ -13,7 +13,11 @@ import org.springframework.mock.web.MockHttpServletResponse;
 class AgentBoundaryFilterTest {
     private static final String SERVICE_TOKEN = "A".repeat(43);
 
-    /** 验证外部入口拒绝明文与查询串，仅放行满足 TLS 的机器请求。 */
+    /**
+     * 验证外部入口拒绝明文与查询串，仅放行满足 TLS 的机器请求。
+     *
+     * @throws Exception 过滤链调用或测试正文读取失败
+     */
     @Test void machineEdgeNeverAcceptsHttpOrUrlCredentials() throws Exception {
         var filter = filter();
         var plain = request("/agent/v1/connect", false);
@@ -26,7 +30,11 @@ class AgentBoundaryFilterTest {
         assertTrue(accepted.get());
     }
 
-    /** 验证路径别名和浏览器来源均不能进入探针机器通道。 */
+    /**
+     * 验证路径别名和浏览器来源均不能进入探针机器通道。
+     *
+     * @throws Exception 过滤链调用或测试正文读取失败
+     */
     @Test void nonCanonicalPathsAndBrowserOriginsAreRejected() throws Exception {
         for (String path : new String[]{"/agent/v1;/connect", "/agent/v1//connect", "/agent/v1/%63onnect", "/agent/v1/../connect"})
             assertRejected(filter(), request(path, true));
@@ -34,7 +42,11 @@ class AgentBoundaryFilterTest {
         assertRejected(filter(), browser);
     }
 
-    /** 验证内部回环例外仍需唯一服务身份，并拒绝超限正文。 */
+    /**
+     * 验证内部回环例外仍需唯一服务身份，并拒绝超限正文。
+     *
+     * @throws Exception 过滤链调用或测试正文读取失败
+     */
     @Test void internalLoopbackRequiresExactlyOneServiceIdentityAndBoundsBody() throws Exception {
         var absent = request("/internal/agent/v1/probe", false); assertRejected(filter(), absent);
         var duplicate = request("/internal/agent/v1/probe", false);
@@ -49,7 +61,11 @@ class AgentBoundaryFilterTest {
                 (incoming, outgoing) -> incoming.getInputStream().readAllBytes()));
     }
 
-    /** 验证 Servlet 上下文前缀不能绕过内部身份或外部 TLS 检查。 */
+    /**
+     * 验证 Servlet 上下文前缀不能绕过内部身份或外部 TLS 检查。
+     *
+     * @throws Exception 过滤链调用或测试正文读取失败
+     */
     @Test void contextPathCannotBypassMachineIdentityOrTls() throws Exception {
         var absent = request("/lisops/internal/agent/v1/probe/local", true);
         absent.setContextPath("/lisops");
@@ -65,19 +81,35 @@ class AgentBoundaryFilterTest {
         assertRejected(filter(), plainEdge);
     }
 
-    /** 断言过滤器拒绝请求且未调用后续业务链。 */
+    /**
+     * 断言过滤器拒绝请求且未调用后续业务链。
+     *
+     * @param filter 待验证的机器身份过滤器
+     * @param request 用于重现路径、头或请求体边界的模拟请求
+     * @throws Exception 过滤链调用或测试正文读取失败
+     */
     private static void assertRejected(AgentBoundaryFilter filter, MockHttpServletRequest request) throws Exception {
         var response = new MockHttpServletResponse(); var accepted = new AtomicBoolean();
         filter.doFilter(request, response, (incoming, outgoing) -> accepted.set(true));
         assertFalse(accepted.get()); assertEquals(403, response.getStatus());
     }
-    /** 创建仅启用回环例外的过滤器夹具，并把业务异常映射到响应状态。 */
+    /**
+     * 创建仅启用回环例外的过滤器夹具，并把业务异常映射到响应状态。
+     *
+     * @return 允许显式回环 HTTP 且使用独立服务令牌的机器过滤器夹具
+     */
     private static AgentBoundaryFilter filter() {
         return new AgentBoundaryFilter(new AgentServiceProperties(SERVICE_TOKEN, true), (request, response, handler, failure) -> {
             response.setStatus(((ApiException) failure).status().value()); return null;
         });
     }
-    /** 构造指定路径及安全状态的回环机器请求夹具。 */
+    /**
+     * 构造指定路径及安全状态的回环机器请求夹具。
+     *
+     * @param path 待验证的机器接口路径，可包含故意构造的别名
+     * @param secure 夹具请求是否由 Servlet 标记为实际安全连接
+     * @return 按指定路径和安全状态构造的回环 POST 请求夹具
+     */
     private static MockHttpServletRequest request(String path, boolean secure) {
         var request = new MockHttpServletRequest("POST", path); request.setSecure(secure); request.setRemoteAddr("127.0.0.1");
         return request;

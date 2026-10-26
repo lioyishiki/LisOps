@@ -67,17 +67,33 @@ class AuthenticationServiceTest {
             verify(sessions).revoke("token");
         } finally { TransactionSynchronizationManager.clearSynchronization(); }
     }
-    /** 构造固定时钟与当前代际的认证服务，并提供可控限流依赖。 */
+    /**
+     * 构造固定时钟与当前代际的认证服务，并提供可控限流依赖。
+     *
+     * @return 已装配可控恢复、时钟及认证依赖的登录服务
+     */
     private AuthenticationService service() {
         when(recovery.current()).thenReturn(new TrustedRecovery.Current("current", 1));
         when(limiter.reserve(anyString(), anyString())).thenReturn(List.of("account-limit", "source-limit"));
         when(identities.permissions(userId)).thenReturn(Set.of("host:read"));
         return new AuthenticationService(identities, hasher, limiter, new LoginDependencies(recovery, sessions, audit, Clock.fixed(now, ZoneOffset.UTC)));
     }
-    /** 构造带真实密码摘要及指定启用、失败与锁定状态的账户。 */
+    /**
+     * 构造带真实密码摘要及指定启用、失败与锁定状态的账户。
+     *
+     * @param enabled 账户是否启用
+     * @param failures 账户已累计的失败登录次数
+     * @param lockedUntil 账户锁定截止时刻；未锁定时为 null
+     * @return 包含用例指定启用、版本或锁定状态的账户快照
+     */
     private IdentityRepository.Account account(boolean enabled, int failures, Instant lockedUntil) {
         return new IdentityRepository.Account(userId, "reader", hasher.hash(PASSWORD), enabled, 0, 0, "current", failures, lockedUntil);
     }
-    /** 构造固定测试账户和来源的密码认证请求。 */
+    /**
+     * 构造固定测试账户和来源的密码认证请求。
+     *
+     * @param password 待按密码策略校验或验证的密码明文，禁止记录日志
+     * @return 用例指定用户名、密码和来源的登录服务请求
+     */
     private AuthenticationService.LoginIdentity request(String password) { return new AuthenticationService.LoginIdentity("reader", password, "source"); }
 }

@@ -1,3 +1,4 @@
+// Package protocol 校验共享信封和消息负载，并维护单连接的有限防重放窗口。
 package protocol
 
 import (
@@ -14,7 +15,10 @@ import (
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/strictjson"
 )
 
+// MaxFrameBytes 限制重组后单条 WebSocket 消息的字节数。
 const MaxFrameBytes = 262144
+
+// MaxSafeInteger 是跨 Java、Go 与 JSON 客户端可精确表示的最大安全整数。
 const MaxSafeInteger uint64 = 9007199254740991
 
 var identifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
@@ -61,6 +65,9 @@ type HeartbeatAck struct {
 }
 
 // Decode 在消息边界校验大小、严格字段和九字段信封，再验证协议语义。
+//
+// encoded 是一条完整消息的原始 JSON 字节；任一结构或语义约束失败都会返回错误。
+// 错误返回时信封可能已经部分解码，调用方必须先检查错误再使用结果。
 func Decode(encoded []byte) (Envelope, error) {
 	var envelope Envelope
 	if len(encoded) > MaxFrameBytes {
@@ -82,6 +89,8 @@ func Decode(encoded []byte) (Envelope, error) {
 }
 
 // Validate 验证协议版本、标识、UTC 时间和安全整数，随后按消息类型校验负载。
+//
+// 所有约束满足时返回 nil；本方法不验证连接归属、当前身份或消息是否重放。
 func Validate(envelope Envelope) error {
 	if envelope.ProtocolVersion != Version || !ValidID(envelope.MessageID) || !ValidID(envelope.AgentID) {
 		return errors.New("INVALID_ENVELOPE")
@@ -105,6 +114,8 @@ func ValidUTC(candidate string) bool {
 }
 
 // NewMessageID 用密码学随机源生成消息标识，避免不同连接间发生可预测的重复。
+//
+// 成功返回 16 字节熵的十六进制文本；随机源不可用时返回空字符串及底层错误。
 func NewMessageID() (string, error) {
 	var entropy [16]byte
 	if _, err := rand.Read(entropy[:]); err != nil {

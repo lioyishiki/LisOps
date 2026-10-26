@@ -1,3 +1,4 @@
+// Package connection 管理已鉴权的 WSS 会话、心跳确认、防重放与可取消重连。
 package connection
 
 import (
@@ -14,6 +15,8 @@ import (
 )
 
 // Client 持有单个探针的身份与连接状态，并在重连间保留最近已接受的连接代次。
+//
+// 同一客户端的连接循环必须串行运行；Statistics 支持运行期间的并发观测。
 type Client struct {
 	Endpoint   string
 	HTTPClient *http.Client
@@ -25,11 +28,16 @@ type Client struct {
 }
 
 // Run 以正式十秒心跳周期运行探针，直至调用方取消。
+//
+// ctx 取消时返回 nil；端点或身份不合法时返回错误。
+// 会话故障在内部记录脱敏错误并退避重连，不作为单次连接错误直接返回。
 func (client *Client) Run(ctx context.Context) error {
 	return client.run(ctx, 10*time.Second)
 }
 
 // RunStress 仅供独立模拟器的显式压测模式使用，以一秒心跳验证连接负载。
+//
+// 取消与错误返回约定和 Run 相同；生产探针入口应使用 Run 的正式心跳周期。
 func (client *Client) RunStress(ctx context.Context) error {
 	return client.run(ctx, time.Second)
 }

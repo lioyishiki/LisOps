@@ -45,7 +45,11 @@ class RecoveryManifestTest {
         assertThatThrownBy(() -> RecoveryManifest.validate(floating, null, CLOCK)).isInstanceOf(IllegalArgumentException.class);
     }
 
-    /** 验证水位与 schema 只接受范围内整数，字符串、浮点和溢出值不能被转换后放行。 */
+    /**
+     * 验证水位与 schema 只接受范围内整数，字符串、浮点和溢出值不能被转换后放行。
+     *
+     * @throws Exception 恢复测试材料的 JSON 编解码、签名或临时文件操作失败
+     */
     @Test void epochAndSchemaVersionsRejectCoercibleOrOverflowingNumbers() throws Exception {
         ObjectNode valid = manifest();
         for (String encoded : List.of("\"0\"", "0.5", "-1", "9007199254740991", "9223372036854775807", "9223372036854775808", "null")) {
@@ -95,7 +99,11 @@ class RecoveryManifestTest {
         }
     }
 
-    /** 构造真实签名历史，验证旧清单标识和旧代际不能重放。 */
+    /**
+     * 构造真实签名历史，验证旧清单标识和旧代际不能重放。
+     *
+     * @throws Exception 恢复测试材料的 JSON 编解码、签名或临时文件操作失败
+     */
     @Test void replayedNonceOrGenerationIsRejectedByRetainedHistory() throws Exception {
         var pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
         var properties = properties(pair.getPublic().getEncoded());
@@ -123,7 +131,11 @@ class RecoveryManifestTest {
         assertThat(RecoveryHistory.advance(properties, snapshot, fresh).manifestIds()).hasSize(3);
     }
 
-    /** 验证错配密钥被拒绝，并核对原子替换完整保留超过单次缓冲区的字节。 */
+    /**
+     * 验证错配密钥被拒绝，并核对原子替换完整保留超过单次缓冲区的字节。
+     *
+     * @throws Exception 恢复测试材料的 JSON 编解码、签名或临时文件操作失败
+     */
     @Test void wrongSigningKeyIsRejectedAndAtomicReplacementPreservesExactBytes() throws Exception {
         var first = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
         var second = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
@@ -138,13 +150,22 @@ class RecoveryManifestTest {
         assertThat(Files.readAllBytes(destination)).isEqualTo(payload);
     }
 
-    /** 构造绑定临时目录与指定公钥的恢复安全配置。 */
+    /**
+     * 构造绑定临时目录与指定公钥的恢复安全配置。
+     *
+     * @param publicKey 用于构造可信恢复配置的 Ed25519 公钥编码字节
+     * @return 绑定指定恢复目录和可信公钥的安全配置
+     */
     private BrowserSecurityProperties properties(byte[] publicKey) {
         return new BrowserSecurityProperties(List.of("https://test.invalid"), false, SecuritySecrets.randomToken(), directory,
                 Base64.getEncoder().encodeToString(publicKey), "test-key");
     }
 
-    /** 构造五分钟有效、双人复核且证明范围为空的基准清单。 */
+    /**
+     * 构造五分钟有效、双人复核且证明范围为空的基准清单。
+     *
+     * @return 五分钟有效、双人复核且证明范围为空的基准恢复清单
+     */
     private ObjectNode manifest() {
         ObjectNode manifest = RecoverySigning.JSON.createObjectNode();
         manifest.put("schemaVersion", 1).put("manifestId", UUID.randomUUID().toString())

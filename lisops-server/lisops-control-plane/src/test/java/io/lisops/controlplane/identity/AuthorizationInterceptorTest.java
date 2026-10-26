@@ -13,7 +13,11 @@ import org.springframework.web.servlet.HandlerMapping;
 
 /** 验证独立授权拦截器同样拒绝路径别名与路由不一致请求。 */
 class AuthorizationInterceptorTest {
-    /** 验证即使缺少浏览器过滤器，授权拦截器仍拒绝编码或矩阵路径别名。 */
+    /**
+     * 验证即使缺少浏览器过滤器，授权拦截器仍拒绝编码或矩阵路径别名。
+     *
+     * @throws Exception 模拟 MVC 请求或拦截器调用失败
+     */
     @Test void mappedApiStillRejectsAliasesIfTheBrowserFilterIsAbsent() throws Exception {
         var access = mock(SecurityAccess.class);
         var sessions = mock(BrowserSessions.class);
@@ -28,7 +32,11 @@ class AuthorizationInterceptorTest {
         verifyNoInteractions(access, sessions);
     }
 
-    /** 验证原始非 API 路径不能转发伪装成已匹配的业务 API。 */
+    /**
+     * 验证原始非 API 路径不能转发伪装成已匹配的业务 API。
+     *
+     * @throws Exception 模拟 MVC 请求或拦截器调用失败
+     */
     @Test void mappedApiCannotHideBehindANonApiOriginalRequestPath() throws Exception {
         var access = mock(SecurityAccess.class);
         var sessions = mock(BrowserSessions.class);

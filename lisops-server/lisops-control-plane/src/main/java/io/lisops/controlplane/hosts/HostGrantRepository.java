@@ -14,17 +14,32 @@ import org.springframework.stereotype.Repository;
 class HostGrantRepository {
     private final NamedParameterJdbcTemplate jdbc;
 
-    /** 将 JDBC 封装为命名参数入口，绑定所有授权请求数据。 */
+    /**
+     * 将 JDBC 封装为命名参数入口，绑定所有授权请求数据。
+     *
+     * @param jdbc 参与当前业务事务的 JDBC 数据库访问入口
+     */
     HostGrantRepository(JdbcTemplate jdbc) { this.jdbc = new NamedParameterJdbcTemplate(jdbc); }
 
-    /** 按主机与恢复代际读取授权，避免恢复前的授权重新生效。 */
+    /**
+     * 按主机与恢复代际读取授权，避免恢复前的授权重新生效。
+     *
+     * @param hostId 目标主机资产的唯一标识
+     * @param generation 目标身份或证明绑定的恢复代际
+     * @return 当前代际主机授权列表；未授予任何目标时为空列表
+     */
     List<HostTypes.Grant> list(UUID hostId, String generation) {
         return jdbc.query("SELECT id,host_id,user_id,role_id,created_by,created_at FROM host_grants"
                 + " WHERE host_id=:hostId AND recovery_generation=:generation ORDER BY created_at,id",
                 new MapSqlParameterSource("hostId", hostId).addValue("generation", generation), HostGrantRepository::grant);
     }
 
-    /** 保存用户或角色的主机授权及创建主体。 */
+    /**
+     * 保存用户或角色的主机授权及创建主体。
+     *
+     * @param grant 当前代际下用户或角色拥有的主机授权记录
+     * @param generation 目标身份或证明绑定的恢复代际
+     */
     void insert(HostTypes.Grant grant, String generation) {
         jdbc.update("INSERT INTO host_grants(id,host_id,user_id,role_id,recovery_generation,created_by)"
                 + " VALUES(:id,:hostId,:userId,:roleId,:generation,:actorId)",
@@ -33,14 +48,26 @@ class HostGrantRepository {
                         .addValue("generation", generation).addValue("actorId", grant.createdBy()));
     }
 
-    /** 按标识与恢复代际删除授权，未命中时返回未找到。 */
+    /**
+     * 按标识与恢复代际删除授权，未命中时返回未找到。
+     *
+     * @param grantId 目标主机授权记录的唯一标识
+     * @param generation 目标身份或证明绑定的恢复代际
+     * @throws io.lisops.foundation.http.ApiException 目标授权不存在或不属于当前恢复代际
+     */
     void delete(UUID grantId, String generation) {
         int changed = jdbc.update("DELETE FROM host_grants WHERE id=:id AND recovery_generation=:generation",
                 new MapSqlParameterSource("id", grantId).addValue("generation", generation));
         if (changed != 1) throw HostValidation.missing();
     }
 
-    /** 要求用户与角色二选一，并校验目标账户可用或角色存在。 */
+    /**
+     * 要求用户与角色二选一，并校验目标账户可用或角色存在。
+     *
+     * @param request 用户和角色二选一的主机授权目标
+     * @param generation 目标身份或证明绑定的恢复代际
+     * @throws io.lisops.foundation.http.ApiException 授权目标用户或角色不存在，或目标类型没有严格二选一
+     */
     void validateTarget(HostTypes.GrantCreate request, String generation) {
         if ((request.userId() == null) == (request.roleId() == null)) throw HostValidation.invalid();
         boolean userGrant = request.userId() != null;
@@ -51,7 +78,11 @@ class HostGrantRepository {
         if (jdbc.queryForObject(query, parameters, Long.class) != 1) throw HostValidation.missing();
     }
 
-    /** 推进直接获授权用户或角色成员的权限版本。 */
+    /**
+     * 推进直接获授权用户或角色成员的权限版本。
+     *
+     * @param grant 当前代际下用户或角色拥有的主机授权记录
+     */
     void advancePermissions(HostTypes.Grant grant) {
         String where = grant.userId() != null ? "id=:id"
                 : "id IN (SELECT user_id FROM iam_user_roles WHERE role_id=:id)";
@@ -59,7 +90,14 @@ class HostGrantRepository {
                 new MapSqlParameterSource("id", grant.userId() != null ? grant.userId() : grant.roleId()));
     }
 
-    /** 将数据库授权行映射为公开授权记录。 */
+    /**
+     * 将数据库授权行映射为公开授权记录。
+     *
+     * @param row 当前 JDBC 查询返回的数据库行
+     * @param rowNumber JDBC 行映射回调传入的行序号，本映射不依赖该值
+     * @return 属于当前恢复代际的显式主机授权记录
+     * @throws SQLException 读取当前数据库行的字段、数组或时间失败
+     */
     private static HostTypes.Grant grant(ResultSet row, int rowNumber) throws SQLException {
         return new HostTypes.Grant(row.getObject("id", UUID.class), row.getObject("host_id", UUID.class),
                 row.getObject("user_id", UUID.class), row.getObject("role_id", UUID.class),

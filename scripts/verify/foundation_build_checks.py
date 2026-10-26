@@ -19,30 +19,55 @@ from contracts_openapi import SPEC, check_document, validate_response
 ROLE_PORTS = {"api-gateway": 18081, "control-plane": 18082, "agent-gateway": 18083, "task-worker": 18084}
 
 
-# 断言验收条件成立，否则抛出可公开记录的固定失败原因。
 def require(condition: bool, reason: str) -> None:
+    """断言验收条件成立，否则抛出可公开记录的固定失败原因。
+
+    Args:
+        condition: 本次验收断言是否成立。
+        reason: 断言失败时写入公开报告的固定错误码，不应包含秘密或原始响应。
+
+    Raises:
+        VerificationFailure: 断言不成立，以传入的固定原因码终止当前检查。
+    """
     if not condition:
         raise VerificationFailure(reason)
 
 
-# 读取 AI 依赖清单，将锁定包名映射到精确版本。
 def locked_dependency_versions() -> dict[str, str]:
+    """读取 AI 依赖清单，将锁定包名映射到精确版本。
+
+    Returns:
+        锁定清单中依赖包名称到精确版本号的映射。
+    """
     manifest = json.loads((ROOT / "lisops-ai-service/dependencies.lock.json").read_text(encoding="utf-8"))
     return {artifact["name"]: artifact["version"] for artifact in manifest["artifacts"]}
 
 
-# 协调多语言实际构建、生成契约校验与 CI 拒绝用例。
 class BuildContractChecks:
-    # 按构建部分更新同一运行报告，保留先前已完成的检查证据。
+    """协调多语言实际构建、生成契约校验与 CI 拒绝用例。"""
+
     def update_build_report(self, section: str, details: dict) -> dict:
+        """按构建部分更新同一运行报告，保留先前已完成的检查证据。
+
+        Args:
+            section: 本次更新在综合构建报告中的节名称。
+            details: 该节已经获得的结构化证据。
+
+        Returns:
+            原样返回已写入综合报告的 details。
+        """
         destination = self.report_dir / "build-report.json"
         report = json.loads(destination.read_text(encoding="utf-8")) if destination.exists() else {"runId": self.run_id}
         report[section] = details
         write_json(destination, report)
         return details
 
-    # 创建全新虚拟环境，以哈希锁定依赖安装 AI 包并执行真实 Python 测试。
     def build_python(self) -> dict:
+        """创建全新虚拟环境，以哈希锁定依赖安装 AI 包并执行真实 Python 测试。
+
+        Returns:
+            全新虚拟环境、锁定依赖实际版本和真实测试数量的证据。
+        """
         require(not self.args.skip_build, "FULL_BUILD_REQUIRED_FOR_ACCEPTANCE")
         require(sys.version_info[:3] == (3, 12, 10), "PYTHON_TOOLCHAIN_LOCK_MISMATCH")
         virtual_environment = self.workspace / "ai-venv"
@@ -61,16 +86,24 @@ class BuildContractChecks:
         require(matched is not None and int(matched[1]) >= 14 and "skipped=" not in tests, "PYTHON_FOUNDATION_TESTS_MISSING_OR_SKIPPED")
         return self.update_build_report("python", {"status": "PASS", "freshVirtualEnvironment": True, "packageCacheUsed": False, "hashLockedPackages": len(actual), "versions": actual, "tests": int(matched[1]), "requirementsSha256LF": hashlib.sha256(requirements.read_text(encoding="utf-8").encode()).hexdigest()})
 
-    # 读取隔离 AI 环境中的实际包版本，并与依赖锁逐项比较。
     def python_versions(self) -> dict:
+        """读取隔离 AI 环境中的实际包版本，并与依赖锁逐项比较。
+
+        Returns:
+            已经与锁定清单逐项匹配的实际安装版本。
+        """
         expected = locked_dependency_versions()
         script = "import importlib.metadata as m,json; print(json.dumps({name:m.version(name) for name in " + repr(list(expected)) + "}))"
         actual = json.loads(self.command([str(self.ai_python), "-c", script]))
         require(actual == expected, "PYTHON_DEPENDENCY_LOCK_MISMATCH")
         return actual
 
-    # 使用隔离缓存构建并测试前端和 Go 探针，再核对二进制声明的协议与传输能力。
     def build_web_go(self) -> dict:
+        """使用隔离缓存构建并测试前端和 Go 探针，再核对二进制声明的协议与传输能力。
+
+        Returns:
+            前端及 Go 工具版本、独立缓存和探针二进制身份与摘要。
+        """
         require(not self.args.skip_build, "FULL_BUILD_REQUIRED_FOR_ACCEPTANCE")
         npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
         require(npm is not None, "NPM_EXECUTABLE_REQUIRED")
@@ -87,8 +120,12 @@ class BuildContractChecks:
         require(identity.get("protocolVersion") == 1 and identity.get("transport") == "WSS", "GO_ENTRYPOINT_MISREPRESENTS_TRANSPORT")
         return self.update_build_report("webGo", {"status": "PASS", "versions": versions, "cleanNpmCache": True, "cleanGoCache": True, "agentIdentity": identity, "agentExecutableSha256": hashlib.sha256(executable.read_bytes()).hexdigest()})
 
-    # 检查共享 OpenAPI、生成文件与 protobuf 兼容性，并保存本次契约报告。
     def contracts(self) -> dict:
+        """检查共享 OpenAPI、生成文件与 protobuf 兼容性，并保存本次契约报告。
+
+        Returns:
+            OpenAPI、生成文件和 protobuf 兼容性检查证据。
+        """
         document = json.loads(SPEC.read_text(encoding="utf-8"))
         check_document(document)
         tests = self.command([str(self.ai_python), "-m", "unittest", "discover", "-s", "tests/integration/foundation", "-p", "contracts_test.py", "-v"])
@@ -101,8 +138,12 @@ class BuildContractChecks:
         write_json(self.report_dir / "contract-report.json", details)
         return details
 
-    # 用运行中各角色的真实响应校验 OpenAPI，并检查导出的契约一致性。
     def http_openapi(self) -> dict:
+        """用运行中各角色的真实响应校验 OpenAPI，并检查导出的契约一致性。
+
+        Returns:
+            所有角色实际 HTTP 响应与公开合同一致的证据。
+        """
         document = json.loads(SPEC.read_text(encoding="utf-8"))
         responses = []
         for role, port in ROLE_PORTS.items():
@@ -123,8 +164,12 @@ class BuildContractChecks:
         write_json(destination, report)
         return details
 
-    # 运行 TypeScript、protobuf、秘密和公开配置拒绝用例，要求负例真实失败并清理。
     def static_ci_negatives(self) -> dict:
+        """运行 TypeScript、protobuf、秘密和公开配置拒绝用例，要求负例真实失败并清理。
+
+        Returns:
+            TypeScript、protobuf、秘密和公开配置负例的实际拒绝证据。
+        """
         typescript_report = self.report_dir / "typescript-negative.json"
         self.command([str(self.ai_python), "scripts/contracts-ci-negative.py", "--report", str(typescript_report)], timeout=180)
         typescript = json.loads(typescript_report.read_text(encoding="utf-8"))
@@ -138,21 +183,33 @@ class BuildContractChecks:
         require(secret.get("status") == "PASS" and secret.get("negativeSelfTest", {}).get("rejectedExitCode") == 1, "SECRET_NEGATIVE_NOT_REJECTED")
         return {"status": "PASS", "runId": self.run_id, "typescript": typescript, "proto": proto, "secrets": secret["negativeSelfTest"], "publicConfiguration": json.loads(config_report.read_text(encoding="utf-8"))["negativeSelfTest"]}
 
-    # 汇总静态 CI 负例与最新迁移校验和拒绝证据。
     def ci_negatives(self) -> dict:
+        """汇总静态 CI 负例与最新迁移校验和拒绝证据。
+
+        Returns:
+            静态负例与迁移漂移负例的综合报告。
+        """
         details = self.static_ci_negatives()
         details["migration"] = self.migration_negative_evidence()
         write_json(self.report_dir / "ci-negative-cases.json", details)
         return details
 
-    # 只汇总构建范围的负例，不将其标记为完整联调验收。
     def ci_build_negatives(self) -> dict:
+        """只汇总构建范围的负例，不将其标记为完整联调验收。
+
+        Returns:
+            仅包含构建范围负例的综合报告。
+        """
         details = {"scope": "BUILD_ONLY", **self.static_ci_negatives()}
         write_json(self.report_dir / "build-ci-negative-cases.json", details)
         return details
 
-    # 在隔离副本复用 protobuf 字段号，验证兼容检查给出预期拒绝。
     def proto_negative(self) -> dict:
+        """在隔离副本复用 protobuf 字段号，验证兼容检查给出预期拒绝。
+
+        Returns:
+            隔离副本中 protobuf 字段复用被拒绝的证据。
+        """
         source = (ROOT / "contracts/proto/lisops/ai/v1/diagnosis.proto").read_text(encoding="utf-8")
         require(source.count("string host_id = 3;") == 1, "PROTO_NEGATIVE_FIXTURE_SOURCE_CHANGED")
         candidate = self.workspace / "incompatible-proto/diagnosis.proto"
@@ -162,8 +219,15 @@ class BuildContractChecks:
         require("reused field number 3" in output, "PROTO_NEGATIVE_DIAGNOSTIC_MISSING")
         return {"status": "PASS", "exitCode": 1, "reason": "INCOMPATIBLE_FIELD_NUMBER_REUSE"}
 
-    # 从本次执行后的 JUnit 报告提取迁移漂移拒绝证据，排除陈旧或跳过结果。
     def migration_negative_evidence(self) -> dict:
+        """从本次执行后的 JUnit 报告提取迁移漂移拒绝证据，排除陈旧或跳过结果。
+
+        Returns:
+            本次新鲜成功 JUnit 迁移漂移负例的方法名、报告路径和耗时。
+
+        Raises:
+            VerificationFailure: 未找到本次生成且成功执行的迁移漂移负例报告。
+        """
         require(hasattr(self, "integration_started_epoch"), "JUNIT_EXECUTION_TIMESTAMP_REQUIRED")
         reports = ROOT / "lisops-server/lisops-shared-contracts/target"
         matches = list(reports.glob("*-reports/TEST-*DatabaseFoundationIntegrationTest.xml"))

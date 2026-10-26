@@ -13,12 +13,21 @@ import org.springframework.transaction.annotation.Transactional;
 public class AuditQueryService {
     private final JdbcTemplate jdbc;
 
-    /** 注入只用于审计读取的 JDBC 访问入口。 */
+    /**
+     * 注入只用于审计读取的 JDBC 访问入口。
+     *
+     * @param jdbc 参与当前业务事务的 JDBC 数据库访问入口
+     */
     public AuditQueryService(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
     }
 
-    /** 在可重复读快照中查询总数与当前页，只选择公开审计字段。 */
+    /**
+     * 在可重复读快照中查询总数与当前页，只选择公开审计字段。
+     *
+     * @param query 已验证分页边界和格式的审计过滤条件
+     * @return 当前页审计公开事件、过滤总数和请求分页边界
+     */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Page list(AuditQuery query) {
         List<Object> parameters = new ArrayList<>();
@@ -34,7 +43,13 @@ public class AuditQueryService {
         return new Page(events, total, query.page(), query.size());
     }
 
-    /** 组合有值的过滤条件，并用参数绑定保持查询结构固定。 */
+    /**
+     * 组合有值的过滤条件，并用参数绑定保持查询结构固定。
+     *
+     * @param query 已验证分页边界和格式的审计过滤条件
+     * @param parameters 与 SQL 占位符顺序对应的绑定值列表
+     * @return 含全部有值过滤项的参数化 WHERE 子句；未提供过滤项时为空字符串
+     */
     private static String conditions(AuditQuery query, List<Object> parameters) {
         List<String> clauses = new ArrayList<>();
         append(clauses, parameters, "trace_id", query.traceId());
@@ -44,7 +59,14 @@ public class AuditQueryService {
         return clauses.isEmpty() ? "" : " WHERE " + String.join(" AND ", clauses);
     }
 
-    /** 为已知列添加等值条件和对应参数，跳过未提供的筛选值。 */
+    /**
+     * 为已知列添加等值条件和对应参数，跳过未提供的筛选值。
+     *
+     * @param clauses 按参数顺序累积的固定结构 SQL 条件列表
+     * @param parameters 与 SQL 占位符顺序对应的绑定值列表
+     * @param column 由内部代码指定的白名单审计列名
+     * @param filter 可选审计过滤值；null 表示不添加该条件
+     */
     private static void append(List<String> clauses, List<Object> parameters, String column, Object filter) {
         if (filter != null) {
             clauses.add(column + "=?");
@@ -52,6 +74,13 @@ public class AuditQueryService {
         }
     }
 
-    /** 承载当前页记录、总数和分页边界。 */
+    /**
+     * 承载当前页记录、总数和分页边界。
+     *
+     * @param items 当前页的记录列表，当前页无匹配记录时为空列表
+     * @param total 当前过滤范围内全部记录数量
+     * @param page 从 1 开始的请求页码
+     * @param size 每页记录数，业务查询上限为 100
+     */
     public record Page(List<AuditEvent> items, long total, int page, int size) {}
 }

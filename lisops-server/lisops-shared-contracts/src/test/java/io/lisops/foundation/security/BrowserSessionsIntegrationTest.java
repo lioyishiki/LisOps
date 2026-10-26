@@ -51,7 +51,11 @@ class BrowserSessionsIntegrationTest {
         } finally { assertAll(() -> RedisTestNamespace.remove(environment), first::close, second::close); }
     }
 
-    /** 验证 Redis 不可用时不能依赖本地状态继续接受已有会话。 */
+    /**
+     * 验证 Redis 不可用时不能依赖本地状态继续接受已有会话。
+     *
+     * @throws Exception 用于重现 Redis 不可达的本地端口准备失败
+     */
     @Test void unavailableRedisCannotReuseAnExistingSessionFromLocalState() throws Exception {
         String environment = "session-" + UUID.randomUUID().toString().replace("-", "");
         var clock = new AdjustableClock(Instant.parse("2030-01-01T00:00:00Z"));
@@ -68,16 +72,35 @@ class BrowserSessionsIntegrationTest {
         } finally { assertAll(() -> RedisTestNamespace.remove(environment), connected::close, disconnected::close); }
     }
 
-    /** 组装指定 Redis 与可调时钟的会话组件，隔离全局 Sa-Token DAO。 */
+    /**
+     * 组装指定 Redis 与可调时钟的会话组件，隔离全局 Sa-Token DAO。
+     *
+     * @param redis 共享认证状态的环境隔离 Redis 客户端
+     * @param clock 会话期限使用的可替换时钟
+     * @return 使用独立 Redis DAO 和指定可调时钟的共享会话组件
+     */
     private static BrowserSessions sessions(SecurityRedis redis, Clock clock) {
         SaTokenDao dao = new SaTokenRedisDao(redis, new ObjectMapper());
-        StpLogic logic = new StpLogic("lisops") { /** 为匿名登录逻辑显式返回该测试独立 DAO，避免全局状态干扰。 */ @Override public SaTokenDao getSaTokenDao() { return dao; } };
+        StpLogic logic = new StpLogic("lisops") {
+            /**
+             * 为匿名登录逻辑显式返回该测试独立 DAO，避免全局状态干扰。
+             *
+             * @return 当前会话夹具绑定的独立 DAO，不读取全局默认 DAO
+             */
+            @Override public SaTokenDao getSaTokenDao() { return dao; } };
         logic.setConfig(new SaTokenConfig().setTimeout(28800).setActiveTimeout(-1).setIsLog(false).setIsPrint(false));
         var factory = new StaticListableBeanFactory(); factory.addBean("clock", clock);
         return new BrowserSessions(redis, logic, new BrowserSecurityProperties(List.of("https://console.example.test"),
                 false, "x".repeat(32), Path.of("."), "key", "key-id"), factory.getBeanProvider(Clock.class));
     }
-    /** 按独立环境创建真实 Redis 客户端，缺少必要配置时直接失败。 */
+    /**
+     * 按独立环境创建真实 Redis 客户端，缺少必要配置时直接失败。
+     *
+     * @param environment 项目运行环境标识，用于隔离服务注册和 Redis 键空间
+     * @param port 目标 TCP 端口，应在 1 到 65535 之间
+     * @return 仅访问本例唯一环境命名空间的真实 Redis 客户端
+     * @throws IllegalStateException 真实 Redis 主机或密码未通过环境注入
+     */
     private static SecurityRedis redis(String environment, int port) {
         String host = System.getenv("LISOPS_TEST_REDIS_HOST");
         String password = System.getenv("LISOPS_TEST_REDIS_PASSWORD");
@@ -86,24 +109,54 @@ class BrowserSessionsIntegrationTest {
         return new SecurityRedis(new RuntimeProperties("control-plane", "test", environment, null, null, null),
                 new DependencyProperties(null, settings, null, null, null, null));
     }
-    /** 读取外部提供的 Redis 测试端口。 */
+    /**
+     * 读取外部提供的 Redis 测试端口。
+     *
+     * @return 外部注入的真实 Redis 测试端口
+     */
     private static int redisPort() { return Integer.parseInt(System.getenv("LISOPS_TEST_REDIS_PORT")); }
 
     /** 可跨时区视图共享时间进度的测试时钟，用于精确覆盖会话期限边界。 */
     private static final class AdjustableClock extends Clock {
         private final AtomicReference<Instant> instant;
         private final ZoneId zone;
-        /** 绑定合成时间和时区，默认以 UTC 视图开始。 */
+        /**
+         * 绑定合成时间和时区，默认以 UTC 视图开始。
+         *
+         * @param instant 用于当前时间边界判断的时间点
+         */
         AdjustableClock(Instant instant) { this(new AtomicReference<>(instant), ZoneOffset.UTC); }
-        /** 绑定合成时间和时区，默认以 UTC 视图开始。 */
+        /**
+         * 绑定合成时间和时区，默认以 UTC 视图开始。
+         *
+         * @param instant 可被多个测试时区视图共享的原子时间值
+         * @param zone 测试时钟视图的时区，与其它视图共享同一时间进度
+         */
         private AdjustableClock(AtomicReference<Instant> instant, ZoneId zone) { this.instant = instant; this.zone = zone; }
-        /** 原子推进合成时间，避免测试依赖真实等待。 */
+        /**
+         * 原子推进合成时间，避免测试依赖真实等待。
+         *
+         * @param elapsed 需要推进测试时钟的合成时间跨度
+         */
         void advance(Duration elapsed) { instant.updateAndGet(previous -> previous.plus(elapsed)); }
-        /** 返回当前时钟视图配置的时区。 */
+        /**
+         * 返回当前时钟视图配置的时区。
+         *
+         * @return 当前测试时钟视图的时区
+         */
         @Override public ZoneId getZone() { return zone; }
-        /** 创建共享同一时间进度的另一个时区视图。 */
+        /**
+         * 创建共享同一时间进度的另一个时区视图。
+         *
+         * @param zone 测试时钟视图的时区，与其它视图共享同一时间进度
+         * @return 采用指定时区且共享原子时间进度的新时钟视图
+         */
         @Override public Clock withZone(ZoneId zone) { return new AdjustableClock(instant, zone); }
-        /** 返回当前原子时间值，供被测会话进行期限判断。 */
+        /**
+         * 返回当前原子时间值，供被测会话进行期限判断。
+         *
+         * @return 当前共享合成时间，不依赖真实系统时钟
+         */
         @Override public Instant instant() { return instant.get(); }
     }
 }

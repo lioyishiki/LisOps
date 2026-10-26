@@ -1,3 +1,4 @@
+// lisops-agent-simulator 使用十份独立身份运行连接基线或显式选择的心跳压测。
 package main
 
 import (

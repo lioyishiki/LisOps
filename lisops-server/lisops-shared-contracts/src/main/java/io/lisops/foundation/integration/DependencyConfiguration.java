@@ -9,6 +9,10 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @EnableConfigurationProperties(DependencyProperties.class)
 @EnableScheduling
 public class DependencyConfiguration {
-    /** 校验依赖地址、凭据及超时配置，不允许占位配置进入运行阶段。 */
+    /**
+     * 校验依赖地址、凭据及超时配置，不允许占位配置进入运行阶段。
+     *
+     * @param properties 外部依赖地址、身份及有界超时配置
+     */
     public DependencyConfiguration(DependencyProperties properties) { properties.validate(); }
 }

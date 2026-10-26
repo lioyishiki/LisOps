@@ -14,12 +14,25 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 @Configuration(proxyBeanMethods = false)
 public class AuthorizationConfiguration implements WebMvcConfigurer {
     private final AuthorizationInterceptor interceptor;
-    /** 注入统一授权拦截器，供 MVC 注册及启动检查使用。 */
+    /**
+     * 注入统一授权拦截器，供 MVC 注册及启动检查使用。
+     *
+     * @param interceptor 所有业务 MVC 路由共用的授权拦截器
+     */
     public AuthorizationConfiguration(AuthorizationInterceptor interceptor) { this.interceptor = interceptor; }
-    /** 将统一授权拦截器注册到 Spring MVC 请求链。 */
+    /**
+     * 将统一授权拦截器注册到 Spring MVC 请求链。
+     *
+     * @param registry Spring MVC 拦截器注册入口
+     */
     @Override public void addInterceptors(InterceptorRegistry registry) { registry.addInterceptor(interceptor); }
 
-    /** 启动时逐业务路由校验明确权限声明，遗漏声明直接阻止启动。 */
+    /**
+     * 启动时逐业务路由校验明确权限声明，遗漏声明直接阻止启动。
+     *
+     * @param routes 需要在启动时检查权限声明的 MVC 路由映射
+     * @return 应用单例完成初始化后执行的路由权限声明检查器
+     */
     @Bean
     public SmartInitializingSingleton verifyPermissionDeclarations(@Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping routes) {
         return () -> routes.getHandlerMethods().forEach((mapping, method) -> {

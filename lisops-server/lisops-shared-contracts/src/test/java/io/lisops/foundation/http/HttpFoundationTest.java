@@ -31,7 +31,11 @@ class HttpFoundationTest {
                 .addDispatcherServletCustomizer(servlet -> servlet.setThrowExceptionIfNoHandlerFound(true)).build();
     }
 
-    /** 验证缺少必填和超长字段返回不同稳定错误码，合法载荷可回显。 */
+    /**
+     * 验证缺少必填和超长字段返回不同稳定错误码，合法载荷可回显。
+     *
+     * @throws Exception 模拟 MVC 请求执行失败
+     */
     @Test void validationDistinguishesRequiredAndLength() throws Exception {
         mvc.perform(post("/foundation/http/validate").contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_REQUIRED"));
@@ -42,7 +46,11 @@ class HttpFoundationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.label").value("valid"));
     }
 
-    /** 验证缺失接口、冲突及未知异常遵循契约，并隐藏合成敏感原文。 */
+    /**
+     * 验证缺失接口、冲突及未知异常遵循契约，并隐藏合成敏感原文。
+     *
+     * @throws Exception 模拟 MVC 请求执行失败
+     */
     @Test void errorsUseStableContractWithoutOriginalException() throws Exception {
         mvc.perform(get("/unimplemented-business")).andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("NOT_FOUND"));
@@ -53,7 +61,11 @@ class HttpFoundationTest {
         assertThat(body).doesNotContain("synthetic_sql", "synthetic_secret", "third_party_token", "IllegalStateException");
     }
 
-    /** 验证合法 W3C 追踪优先且服务端创建新跨度，结束后上下文被清理。 */
+    /**
+     * 验证合法 W3C 追踪优先且服务端创建新跨度，结束后上下文被清理。
+     *
+     * @throws Exception 模拟 MVC 请求执行失败
+     */
     @Test void w3cTraceWinsAndServerSpanIsNew() throws Exception {
         String incoming = "00-11111111111111111111111111111111-2222222222222222-01";
         var response = mvc.perform(get("/api/v1/identity").header("traceparent", incoming)
@@ -64,7 +76,11 @@ class HttpFoundationTest {
         assertThat(RequestContext.current()).isNull();
     }
 
-    /** 验证非法头被替换为安全标识，且指标仅使用已匹配路由模板。 */
+    /**
+     * 验证非法头被替换为安全标识，且指标仅使用已匹配路由模板。
+     *
+     * @throws Exception 模拟 MVC 请求执行失败
+     */
     @Test void invalidHeadersCannotInjectLogsOrMetricLabels() throws Exception {
         var response = mvc.perform(get("/api/v1/identity").header("X-Trace-Id", "bad\r\nlog")
                 .header("X-Request-Id", "bad\nrequest")).andExpect(status().isOk()).andReturn().getResponse();

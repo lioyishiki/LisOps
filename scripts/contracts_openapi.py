@@ -11,13 +11,25 @@ SPEC = ROOT / "contracts/openapi/foundation-v1.openapi.json"
 HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
 
 
-# 表示合同结构或响应校验失败，供调用方区分合同错误。
 class ContractError(ValueError):
+    """表示合同结构或响应校验失败，供调用方区分合同错误。"""
+
     pass
 
 
-# 解析本地组件引用，拒绝外部引用或找不到的组件。
 def resolve(document: dict, schema: dict) -> dict:
+    """解析本地组件引用，拒绝外部引用或找不到的组件。
+
+    Args:
+        document: 待校验的基础 OpenAPI 文档，包含本地组件定义与路径操作。
+        schema: 可能含本地 $ref 的 Schema 或响应定义。
+
+    Returns:
+        引用指向的本地定义；无引用时原样返回输入定义。
+
+    Raises:
+        ContractError: 引用不是本地组件，或引用路径中的组件不存在。
+    """
     if "$ref" not in schema:
         return schema
     reference = schema["$ref"]
@@ -31,23 +43,49 @@ def resolve(document: dict, schema: dict) -> dict:
     return resolved
 
 
-# 遍历路径中实际定义的 HTTP 操作，跳过非方法属性。
 def operations(document: dict):
+    """遍历路径中实际定义的 HTTP 操作，跳过非方法属性。
+
+    Args:
+        document: 待校验的基础 OpenAPI 文档，包含本地组件定义与路径操作。
+
+    Yields:
+        每个已定义 HTTP 操作的路径、方法和操作字典三元组。
+    """
     for path, path_definition in document["paths"].items():
         for method, operation in path_definition.items():
             if method in HTTP_METHODS:
                 yield path, method, operation
 
 
-# 选择指定状态码或默认响应对应的 JSON Schema。
 def response_schema(document: dict, operation: dict, status: str) -> dict:
+    """选择指定状态码或默认响应对应的 JSON Schema。
+
+    Args:
+        document: 待校验的基础 OpenAPI 文档，包含本地组件定义与路径操作。
+        operation: 具有 responses 映射的单个 HTTP 操作定义。
+        status: 待选择的字符串 HTTP 状态码，未匹配时使用 default。
+
+    Returns:
+        对应响应的 application/json Schema 定义。
+
+    Raises:
+        ContractError: 选定响应含有不能解析的组件引用。
+    """
     responses = operation["responses"]
     response = resolve(document, responses.get(status, responses["default"]))
     return response["content"]["application/json"]["schema"]
 
 
-# 验证 OpenAPI 版本、操作标识唯一性、共享错误模型和全部 Schema。
 def check_document(document: dict) -> None:
+    """验证 OpenAPI 版本、操作标识唯一性、共享错误模型和全部 Schema。
+
+    Args:
+        document: 待校验的基础 OpenAPI 文档，包含本地组件定义与路径操作。
+
+    Raises:
+        ContractError: 版本、非空路径、操作唯一性、共享错误模型或 Schema 子集违反约束。
+    """
     if document.get("openapi") != "3.1.0" or not document.get("paths"):
         raise ContractError("Expected a nonempty OpenAPI 3.1.0 document")
     operation_ids = set()
@@ -61,8 +99,16 @@ def check_document(document: dict) -> None:
         check_schema(document, schema)
 
 
-# 要求每个操作引用完整的共享错误响应信封。
 def check_error_model(document: dict, operation: dict) -> None:
+    """要求每个操作引用完整的共享错误响应信封。
+
+    Args:
+        document: 待校验的基础 OpenAPI 文档，包含本地组件定义与路径操作。
+        operation: 必须引用完整共享错误信封的 HTTP 操作定义。
+
+    Raises:
+        ContractError: 缺少 default 错误响应、错误响应未引用共享模型或信封必填项不完整。
+    """
     if "default" not in operation.get("responses", {}):
         raise ContractError("Every operation requires the shared error response")
     expected = {"$ref": "#/components/schemas/ErrorResponse"}
@@ -74,8 +120,16 @@ def check_error_model(document: dict, operation: dict) -> None:
         raise ContractError("ErrorResponse must require the complete response envelope")
 
 
-# 递归检查受支持的类型和严格对象字段约束。
 def check_schema(document: dict, schema: dict) -> None:
+    """递归检查受支持的类型和严格对象字段约束。
+
+    Args:
+        document: 待校验的基础 OpenAPI 文档，包含本地组件定义与路径操作。
+        schema: 需要递归检查的响应 Schema 定义。
+
+    Raises:
+        ContractError: 类型不受支持、对象未拒绝未知字段，或必填字段没有对应定义。
+    """
     schema = resolve(document, schema)
     schema_type = schema.get("type")
     if schema_type not in {"object", "string", "integer", "number", "boolean", "null", "array"}:
@@ -91,8 +145,18 @@ def check_schema(document: dict, schema: dict) -> None:
         check_schema(document, schema["items"])
 
 
-# 校验响应值的类型、常量和枚举，再检查字段级约束。
 def validate_instance(document: dict, schema: dict, payload, location: str = "response") -> None:
+    """校验响应值的类型、常量和枚举，再检查字段级约束。
+
+    Args:
+        document: 待校验的基础 OpenAPI 文档，包含本地组件定义与路径操作。
+        schema: 约束当前位置响应值的 Schema。
+        payload: 当前位置待校验的 JSON 值；对象检查入口要求字典。
+        location: 当前字段在响应中的路径，用于定位校验失败。
+
+    Raises:
+        ContractError: 值的类型、常量、枚举或字段约束不符合 Schema。
+    """
     schema = resolve(document, schema)
     schema_type = schema["type"]
     expected_types = {"object": dict, "string": str, "integer": int, "number": (int, float), "boolean": bool, "null": type(None), "array": list}
@@ -108,8 +172,18 @@ def validate_instance(document: dict, schema: dict, payload, location: str = "re
     validate_constraints(document, schema, payload, location)
 
 
-# 按类型检查对象、字符串长度格式和数组元素。
 def validate_constraints(document: dict, schema: dict, payload, location: str) -> None:
+    """按类型检查对象、字符串长度格式和数组元素。
+
+    Args:
+        document: 待校验的基础 OpenAPI 文档，包含本地组件定义与路径操作。
+        schema: 约束当前位置响应值的 Schema。
+        payload: 当前位置待校验的 JSON 值；对象检查入口要求字典。
+        location: 当前字段在响应中的路径，用于定位校验失败。
+
+    Raises:
+        ContractError: 字符串长度、格式、对象字段或数组元素违反对应约束。
+    """
     schema_type = schema["type"]
     if schema_type == "object":
         validate_object(document, schema, payload, location)
@@ -123,8 +197,18 @@ def validate_constraints(document: dict, schema: dict, payload, location: str) -
             validate_instance(document, schema["items"], element, f"{location}[{index}]")
 
 
-# 检查对象必填项与未知字段，再逐个校验属性值。
 def validate_object(document: dict, schema: dict, payload: dict, location: str) -> None:
+    """检查对象必填项与未知字段，再逐个校验属性值。
+
+    Args:
+        document: 待校验的基础 OpenAPI 文档，包含本地组件定义与路径操作。
+        schema: 约束当前位置响应值的 Schema。
+        payload: 当前位置待校验的 JSON 值；对象检查入口要求字典。
+        location: 当前字段在响应中的路径，用于定位校验失败。
+
+    Raises:
+        ContractError: 缺少必填字段、包含未知字段或子属性值不符合约束。
+    """
     if not set(schema.get("required", [])) <= set(payload):
         raise ContractError(f"{location}: missing required fields")
     properties = schema["properties"]
@@ -134,8 +218,18 @@ def validate_object(document: dict, schema: dict, payload: dict, location: str) 
         validate_instance(document, properties[property_name], property_payload, f"{location}.{property_name}")
 
 
-# 验证指定 GET 响应，并检查健康状态与 HTTP 状态码的一致性。
 def validate_response(document: dict, path: str, status: int, payload: dict) -> None:
+    """验证指定 GET 响应，并检查健康状态与 HTTP 状态码的一致性。
+
+    Args:
+        document: 待校验的基础 OpenAPI 文档，包含本地组件定义与路径操作。
+        path: 文档中已定义 GET 操作的 API 路径。
+        status: 实际收到的 HTTP 整数状态码。
+        payload: 实际响应解码后的 JSON 字典。
+
+    Raises:
+        ContractError: 响应结构无效，或健康负载与 HTTP 状态码、业务码相矛盾。
+    """
     operation = document["paths"][path]["get"]
     validate_instance(document, response_schema(document, operation, str(status)), payload)
     if path in {"/livez", "/readyz"}:
@@ -147,8 +241,8 @@ def validate_response(document: dict, path: str, status: int, payload: dict) -> 
             raise ContractError("Health code contradicts the HTTP response status")
 
 
-# 读取合同和可选的实际响应样本，执行校验并输出检查结果。
 def main() -> None:
+    """读取合同和可选的实际响应样本，执行校验并输出检查结果。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--spec", type=Path, default=SPEC)
     parser.add_argument("--responses", type=Path, help="JSON array of {path,status,body} actual responses")

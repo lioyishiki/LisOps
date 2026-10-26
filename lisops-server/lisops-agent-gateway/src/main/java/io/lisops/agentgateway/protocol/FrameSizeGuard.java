@@ -8,7 +8,14 @@ public final class FrameSizeGuard {
     private final StringBuilder fragments = new StringBuilder();
     private int bufferedBytes;
 
-    /** 累积当前分片；未结束时返回空值，结束时返回完整消息并重置缓冲。 */
+    /**
+     * 累积当前分片；未结束时返回空值，结束时返回完整消息并重置缓冲。
+     *
+     * @param fragment 当前文本分片，大小按 UTF-8 字节累计
+     * @param last 当前分片是否结束整条文本消息
+     * @return 末分片完成时返回完整消息并重置缓冲；非末分片返回 null
+     * @throws ProtocolFailure 完整消息的累计 UTF-8 字节数超过 256 KiB
+     */
     public String append(String fragment, boolean last) {
         int fragmentBytes = fragment.getBytes(StandardCharsets.UTF_8).length;
         // 先减去已用字节再比较，既约束分片聚合大小，也避免先相加造成计数溢出。

@@ -14,7 +14,11 @@ public final class RuntimeIdentityLog {
     private static final Logger LOG = LoggerFactory.getLogger(RuntimeIdentityLog.class);
     private final RuntimeProperties runtime;
 
-    /** 绑定启动日志所需的非敏感运行属性。 */
+    /**
+     * 绑定启动日志所需的非敏感运行属性。
+     *
+     * @param runtime 当前服务角色、实例和运行边界配置
+     */
     public RuntimeIdentityLog(RuntimeProperties runtime) { this.runtime = runtime; }
 
     /** 输出 UTC 业务时间、服务版本和实例环境，使用框架日志级别字段。 */
