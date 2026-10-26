@@ -1,4 +1,4 @@
-"""Build and exercise the service foundation against real, scoped dependencies."""
+"""基于真实且限定范围的依赖构建并验证服务基础能力。"""
 from __future__ import annotations
 
 import argparse
@@ -31,8 +31,10 @@ from verify_infrastructure import ROOT, Runner, VerificationFailure, write_json
 ROLES = {"api-gateway": 18081, "control-plane": 18082, "agent-gateway": 18083, "task-worker": 18084}
 
 
+# 组织真实基础能力验收，可复用授权基础设施或创建专属隔离环境。
 class FoundationRunner(RoleChecks, AdapterChecks, ObservabilityChecks, PersistenceChecks, ResourceChecks,
                        CleanBuildChecks, BuildContractChecks, RuntimeChecks, SecurityFixtures, Runner):
+    # 登记随机数据库、角色、环境及自有资源集合，固定本次完整检查清单。
     def __init__(self, arguments):
         arguments.mode = "foundation"
         arguments.docker_context = arguments.docker_host = None
@@ -58,6 +60,7 @@ class FoundationRunner(RoleChecks, AdapterChecks, ObservabilityChecks, Persisten
                          "configuration.negatives", "registry.auth-grpc", "clients", "health.faults",
                          "observability", "roles.lifecycle", "release.routes", "ci.negatives", "cleanup", "secrets"]
 
+    # 对依赖、应用环境和额外登记秘密统一脱敏。
     def sanitize(self, text):
         for name, credential in {**self.environment, **self.runtime_environment}.items():
             if credential and re.search("PASSWORD|PASS$|TOKEN|SECRET|ACCESS_KEY|IDENTITY_VALUE", name):
@@ -66,6 +69,7 @@ class FoundationRunner(RoleChecks, AdapterChecks, ObservabilityChecks, Persisten
             text = text.replace(credential, "[REDACTED]")
         return text
 
+    # 结合必需步骤、源码快照和清理状态写入完整验收结论。
     def save(self):
         absent = [step for step in self.expected if step not in {entry["stepId"] for entry in self.steps}]
         failed = sum(entry["status"] != "PASS" for entry in self.steps)
@@ -81,6 +85,7 @@ class FoundationRunner(RoleChecks, AdapterChecks, ObservabilityChecks, Persisten
             "sharedVolumesRemoved": False, "snapshot": current_snapshot,
             "sourceSnapshotAtStart": self.source_snapshot, "sourceUnchangedDuringRun": unchanged})
 
+    # 按路径及文件字节计算工作区快照，发现运行期间源码变化。
     @staticmethod
     def snapshot():
         paths = subprocess.check_output(["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], cwd=ROOT)
@@ -91,6 +96,7 @@ class FoundationRunner(RoleChecks, AdapterChecks, ObservabilityChecks, Persisten
                 fingerprint.update(name.encode() + b"\0" + path.read_bytes() + b"\0")
         return "workspace-sha256:" + fingerprint.hexdigest()
 
+    # 按配置选择本次隔离项目或用户授权的既有 Compose 项目。
     def compose(self, *arguments, timeout=60):
         if not self.existing:
             return super().compose(*arguments, timeout=timeout)
@@ -98,6 +104,7 @@ class FoundationRunner(RoleChecks, AdapterChecks, ObservabilityChecks, Persisten
                            "--project-name", self.existing.project, "--env-file", str(self.existing.environment_file),
                            "--file", str(self.existing.directory / "compose.yaml"), *arguments, timeout=timeout)
 
+    # 核对锁定 JDK，并固定本次 Go 与 Python 的工具链环境。
     def toolchain(self):
         if not self.java.is_file():
             raise VerificationFailure("JDK21_HOME_REQUIRED")
@@ -110,6 +117,7 @@ class FoundationRunner(RoleChecks, AdapterChecks, ObservabilityChecks, Persisten
         self.environment["PYTHONUTF8"] = "1"
         return {"java": "21.0.12.1+1", "python": sys.version.split()[0], "toolchainAutoDownload": False}
 
+    # 准备隔离构建状态与依赖，建立本次专用客户端故障代理。
     def attach_dependencies(self):
         self.workspace.mkdir(parents=True, exist_ok=False)
         self.prepare_clean_build()
@@ -140,6 +148,7 @@ class FoundationRunner(RoleChecks, AdapterChecks, ObservabilityChecks, Persisten
                 "faultBoundary": "fixture client connections only", "existingConfigurationCopied": False,
                 "runtimeVersions": versions}
 
+    # 查询实际运行的依赖二进制与 pgvector 版本，并与锁定清单比较。
     def runtime_dependency_versions(self):
         lock = json.loads((ROOT / "deploy/local/images.lock.json").read_text(encoding="utf-8"))
         commands = {"postgres": ("postgres", "--version"), "redis": ("redis-server", "--version"),
@@ -167,6 +176,7 @@ class FoundationRunner(RoleChecks, AdapterChecks, ObservabilityChecks, Persisten
         write_json(self.report_dir / "dependency-runtime-versions.json", {"status": "PASS", "runId": self.run_id, "versions": versions})
         return versions
 
+    # 发送有界 JSON HTTP 请求，错误响应仍返回状态与正文供断言。
     @staticmethod
     def http(url, body=None, headers=None, method=None, timeout=4):
         encoded = json.dumps(body).encode() if body is not None else None
@@ -178,6 +188,7 @@ class FoundationRunner(RoleChecks, AdapterChecks, ObservabilityChecks, Persisten
         except urllib.error.HTTPError as response:
             return response.code, response.read()
 
+    # 以单调时钟轮询可恢复条件，超时后给出固定失败原因。
     @staticmethod
     def wait_for(predicate, timeout=60):
         deadline = time.monotonic() + timeout
@@ -190,6 +201,7 @@ class FoundationRunner(RoleChecks, AdapterChecks, ObservabilityChecks, Persisten
             time.sleep(.25)
         raise VerificationFailure("CONDITION_DEADLINE_EXCEEDED")
 
+    # 认证取得 Nacos 令牌；仅受管新环境允许首次初始化管理员。
     def initialize_nacos(self):
         password = self.environment["NACOS_ADMIN_PASSWORD"]
         for endpoint in ("/nacos/v1/auth/login", "/nacos/v3/auth/user/login"):
@@ -205,6 +217,7 @@ class FoundationRunner(RoleChecks, AdapterChecks, ObservabilityChecks, Persisten
                     return
             except urllib.error.HTTPError as failure:
                 if failure.code not in (401, 403, 404): raise VerificationFailure("NACOS_LOGIN_FAILED") from None
+        # 既有环境认证失败直接退出，禁止借验收流程重置其管理员身份。
         if self.existing:
             raise VerificationFailure("EXISTING_NACOS_AUTHENTICATION_REJECTED")
         body = urllib.parse.urlencode({"password": password}).encode()
@@ -212,6 +225,7 @@ class FoundationRunner(RoleChecks, AdapterChecks, ObservabilityChecks, Persisten
         with urllib.request.urlopen(request, timeout=5): pass
         self.initialize_nacos()
 
+    # 按用途选择管理员或运行账户，创建有连接超时的 PostgreSQL 连接。
     def database(self, database=None, *, runtime=False):
         import psycopg
         return psycopg.connect(host="127.0.0.1", port=15432,
@@ -220,6 +234,7 @@ class FoundationRunner(RoleChecks, AdapterChecks, ObservabilityChecks, Persisten
             password=self.runtime_environment["LISOPS_DB_PASSWORD"] if runtime else self.environment["POSTGRES_PASSWORD"],
             connect_timeout=2, autocommit=True)
 
+    # 为本次运行创建独立迁移、运行角色与专属数据库，并登记待清理资源。
     def provision_database(self):
         from psycopg import sql
         migration_password, runtime_password = secrets.token_hex(24), secrets.token_hex(24)
@@ -234,18 +249,20 @@ class FoundationRunner(RoleChecks, AdapterChecks, ObservabilityChecks, Persisten
         self.application_environment()
         return {"separateMigrationAndRuntimeIdentities": True, "databaseCreated": True, "schema": "lisops"}
 
+    # 创建应用 schema 和默认权限，保留迁移账户与业务运行账户的职责隔离。
     def prepare_application_schema(self, database_name):
         from psycopg import sql
         with self.database(database_name) as administration:
             administration.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
             administration.execute(sql.SQL("CREATE SCHEMA lisops AUTHORIZATION {}").format(sql.Identifier(self.migrator_name)))
             administration.execute(sql.SQL("GRANT USAGE ON SCHEMA lisops TO {}").format(sql.Identifier(self.runtime_name)))
-            # Bootstrap writes IAM and audit rows before readiness. V2 removes audit UPDATE/DELETE.
+            # 引导过程在就绪前写入 IAM 和审计行；V2 迁移另行收回审计表的修改及删除权限。
             administration.execute(sql.SQL("ALTER DEFAULT PRIVILEGES FOR ROLE {} IN SCHEMA lisops GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO {}")
                                    .format(sql.Identifier(self.migrator_name), sql.Identifier(self.runtime_name)))
             administration.execute(sql.SQL("ALTER DEFAULT PRIVILEGES FOR ROLE {} IN SCHEMA lisops GRANT USAGE,SELECT ON SEQUENCES TO {}")
                                    .format(sql.Identifier(self.migrator_name), sql.Identifier(self.runtime_name)))
 
+    # 仅为当前验收器与子进程组合随机环境、代理端点和安全材料引用。
     def application_environment(self):
         self.runtime_environment.update({"JAVA_HOME": str(self.java_home), "SPRING_PROFILES_ACTIVE": "foundation-test",
             "LISOPS_ENVIRONMENT": self.fixture_environment, "LISOPS_HTTP_HOST": "127.0.0.1",
@@ -264,12 +281,15 @@ class FoundationRunner(RoleChecks, AdapterChecks, ObservabilityChecks, Persisten
             **self.security_environment()})
         self.environment.update(self.runtime_environment)
 
+    # 通过隔离 Maven 执行入口运行指定目标，继承超时与预期退出码。
     def maven(self, goals, timeout=1200, expected=0):
         return self.clean_maven(goals, timeout=timeout, expected=expected)
 
+    # 执行真实 Java 清理、构建及产物检查。
     def build_java(self):
         return self.build_java_clean()
 
+    # 核对共享模块所有 class 文件均使用 JDK 21 字节码版本。
     @staticmethod
     def bytecode_major():
         classes = list((ROOT / "lisops-server/lisops-shared-contracts/target/classes").rglob("*.class"))
@@ -277,6 +297,7 @@ class FoundationRunner(RoleChecks, AdapterChecks, ObservabilityChecks, Persisten
             raise VerificationFailure("JAVA_BYTECODE_RELEASE_MISMATCH")
         return 65
 
+    # 逐项运行完整检查；失败时清理已创建的自有资源，最终保存真实结果。
     def run(self):
         self.report_dir.mkdir(parents=True, exist_ok=False)
         actions = [self.toolchain, self.attach_dependencies, self.provision_database, self.build_java,
@@ -304,16 +325,20 @@ class FoundationRunner(RoleChecks, AdapterChecks, ObservabilityChecks, Persisten
             self.save()
 
 
+# 复用构建检查能力，仅运行构建范围，不创建联调基础设施。
 class FoundationBuildRunner(FoundationRunner):
+    # 把必需检查限定为纯构建范围，保留与完整验收不同的结果文件。
     def __init__(self, arguments):
         super().__init__(arguments)
         self.expected = ["toolchain", "build.prepare", "build.java", "build.python", "build.web-go",
                          "contracts", "ci.build-negatives", "secrets"]
 
+    # 创建本次工作目录并准备全新验收与 Maven 状态。
     def prepare_build_workspace(self):
         self.workspace.mkdir(parents=True, exist_ok=False)
         return self.prepare_clean_build()
 
+    # 保存构建范围结果，明确完整联调未执行且未创建测试基础设施。
     def save(self):
         absent = [step for step in self.expected if step not in {entry["stepId"] for entry in self.steps}]
         failed = sum(entry["status"] != "PASS" for entry in self.steps)
@@ -329,6 +354,7 @@ class FoundationBuildRunner(FoundationRunner):
             "snapshot": current_snapshot, "sourceSnapshotAtStart": self.source_snapshot,
             "sourceUnchangedDuringRun": unchanged})
 
+    # 按构建检查清单执行，拒绝运行期间源码变化并始终保存结果。
     def run(self):
         self.report_dir.mkdir(parents=True, exist_ok=False)
         actions = [self.toolchain, self.prepare_build_workspace, self.build_java, self.build_python,
@@ -344,6 +370,7 @@ class FoundationBuildRunner(FoundationRunner):
             self.save()
 
 
+# 解析完整或构建模式，拒绝冲突参数后选择对应验收器。
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report-directory", type=Path, required=True)

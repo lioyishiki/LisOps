@@ -1,4 +1,5 @@
 <script setup lang="ts">
+// 通用模态容器：挂载时打开原生对话框，并将关闭意图交给父组件处理。
 import { onMounted, ref } from 'vue';
 defineProps<{ title: string; busy?: boolean }>();
 const emit = defineEmits<{ close: [] }>();

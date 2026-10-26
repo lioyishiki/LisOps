@@ -19,6 +19,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
+/** 约束浏览器 API 的 TLS、精确来源、跨站请求和可信服务来源，并移除外部身份头。 */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 30)
 @ConditionalOnExpression("'${lisops.role}' == 'control-plane' or '${lisops.role}' == 'api-gateway'")
@@ -28,11 +29,13 @@ public class BrowserBoundaryFilter extends OncePerRequestFilter {
     private final RuntimeProperties runtime;
     private final HandlerExceptionResolver errors;
 
+    /** 注入浏览器来源策略、服务角色和统一异常解析器。 */
     public BrowserBoundaryFilter(BrowserSecurityProperties properties, RuntimeProperties runtime,
                                  @Qualifier("handlerExceptionResolver") HandlerExceptionResolver errors) {
         this.properties = properties; this.runtime = runtime; this.errors = errors;
     }
 
+    /** 在业务请求进入控制器前规范路径、验证来源与媒体类型，并包装可信身份边界。 */
     @Override protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         try {
@@ -50,17 +53,20 @@ public class BrowserBoundaryFilter extends OncePerRequestFilter {
         } catch (ApiException rejection) { errors.resolveException(request, response, null, rejection); }
     }
 
+    /** 要求修改请求带有精确允许的 Origin，其它带来源请求也必须匹配允许列表。 */
     private void validateOrigin(HttpServletRequest request) {
         String origin = request.getHeader("Origin");
         if (origin != null && !properties.allowedOrigins().contains(origin)) throw forbidden();
         if (MUTATING.contains(request.getMethod()) && origin == null) throw forbidden();
     }
+    /** 要求直达控制面的业务请求携带可信网关服务身份，阻止绕过网关。 */
     private void requireServiceSource(HttpServletRequest request, String path) {
         if (runtime.role().equals("control-plane") && !path.equals("/api/v1/identity")
                 && !SecuritySecrets.equal(properties.serviceToken(), request.getHeader("X-Lisops-Service-Token"))) {
             throw BrowserSessions.anonymous();
         }
     }
+    /** 对非空写入请求要求 JSON 媒体类型，拒绝异常或可跨站提交的载荷类型。 */
     private static void validateContentType(HttpServletRequest request) {
         if (Set.of("POST", "PUT", "PATCH").contains(request.getMethod()) && request.getContentLengthLong() != 0) {
             String type = request.getContentType();
@@ -70,6 +76,7 @@ public class BrowserBoundaryFilter extends OncePerRequestFilter {
             } catch (InvalidMediaTypeException invalid) { throw forbidden(); }
         }
     }
+    /** 仅响应允许来源、方法和头的预检请求，不让预检进入业务控制器。 */
     private void preflight(HttpServletRequest request, HttpServletResponse response) {
         String origin = request.getHeader("Origin");
         if (origin == null || !Set.of("GET", "POST", "PUT", "PATCH", "DELETE").contains(request.getHeader("Access-Control-Request-Method"))) throw forbidden();
@@ -82,10 +89,12 @@ public class BrowserBoundaryFilter extends OncePerRequestFilter {
         response.setHeader("Access-Control-Allow-Headers", "Content-Type, X-CSRF-Token, X-Request-Id");
         response.setStatus(204);
     }
+    /** 写入精确来源和凭据允许头，并按 Origin 区分缓存。 */
     private static void cors(HttpServletResponse response, String origin) {
         response.setHeader("Access-Control-Allow-Origin", origin);
         response.setHeader("Access-Control-Allow-Credentials", "true");
         response.addHeader("Vary", "Origin");
     }
+    /** 统一返回浏览器边界拒绝错误，不公开具体校验差异。 */
     private static ApiException forbidden() { return new ApiException("BROWSER_REJECTED", "请求安全校验失败", HttpStatus.FORBIDDEN); }
 }

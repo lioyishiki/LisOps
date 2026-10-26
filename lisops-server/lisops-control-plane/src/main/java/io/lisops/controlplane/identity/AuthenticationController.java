@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+/** 接收浏览器登录与退出请求，衔接一次性挑战、会话 Cookie 和 CSRF。 */
 @RestController
 @RequestMapping("/api/v1/auth")
 public class AuthenticationController {
@@ -27,22 +28,29 @@ public class AuthenticationController {
     private final SecurityAccess access;
     private final SessionRevocationService revocations;
 
-    // These collaborators form the HTTP authentication boundary; split when the endpoints gain independent owners.
+    // 这些依赖共同组成 HTTP 认证边界；接口出现独立职责归属时再拆分。
+    /** 注入登录挑战、认证、会话、权威访问和退出服务，构成 HTTP 认证边界。 */
     public AuthenticationController(AuthenticationService authentication, LoginNonces nonces, BrowserSessions sessions,
                                     SecurityAccess access, SessionRevocationService revocations) {
         this.authentication = authentication; this.nonces = nonces; this.sessions = sessions; this.access = access; this.revocations = revocations;
     }
+    /** 承载浏览器登录输入及一次性挑战，文本输出必须脱敏。 */
     public record LoginRequest(@NotBlank @Pattern(regexp = "[a-z0-9][a-z0-9_.-]{2,63}") String username,
                                @NotBlank @Size(max = 256) String password, @NotBlank @Size(max = 128) String nonce) {
+        /** 仅输出安全标识与脱敏占位，避免秘密被默认日志或调试文本泄露。 */
         @Override public String toString() { return "LoginRequest[REDACTED]"; }
     }
+    /** 向浏览器返回当前主体、动作权限与 CSRF 信息，隐藏文本输出中的令牌。 */
     public record SessionView(UUID userId, String username, Set<String> permissions, String csrfToken, String recoveryGeneration) {
+        /** 仅输出安全标识与脱敏占位，避免秘密被默认日志或调试文本泄露。 */
         @Override public String toString() { return "SessionView[REDACTED]"; }
     }
 
+    /** 签发与浏览器 Cookie 绑定的一次性登录挑战。 */
     @GetMapping("/login-nonce") @PublicAuthentication
     public ApiResponse<LoginNonces.Challenge> nonce(HttpServletResponse response) { return ApiResponse.success(nonces.issue(response)); }
 
+    /** 先消费登录挑战再认证账户，成功后只通过 Cookie 写入会话令牌。 */
     @PostMapping("/login") @PublicAuthentication
     public ApiResponse<SessionView> login(@Valid @RequestBody LoginRequest submitted, HttpServletRequest request, HttpServletResponse response) {
         nonces.consume(submitted.nonce(), request, response);
@@ -52,10 +60,12 @@ public class AuthenticationController {
         sessions.writeSessionCookie(response, result.session().token());
         return ApiResponse.success(view(result.principal(), result.session().csrfToken()));
     }
+    /** 重新验证当前会话权威并返回用户权限与 CSRF 令牌。 */
     @GetMapping("/session") @Authenticated
     public ApiResponse<SessionView> session(HttpServletRequest request) {
         return ApiResponse.success(view(access.current(), sessions.csrfToken(sessions.token(request))));
     }
+    /** 先持久化数据库退出状态，再清理 Redis 会话与浏览器 Cookie。 */
     @PostMapping("/logout") @Authenticated
     public ApiResponse<Void> logout(HttpServletRequest request, HttpServletResponse response) {
         var principal = access.current();
@@ -65,6 +75,7 @@ public class AuthenticationController {
         sessions.clearSessionCookie(response);
         return ApiResponse.success(null);
     }
+    /** 将当前认证主体映射为不包含会话令牌的浏览器响应。 */
     private static SessionView view(SecurityAccess.Principal principal, String csrf) {
         return new SessionView(principal.userId(), principal.username(), principal.permissions(), csrf, principal.recoveryGeneration());
     }

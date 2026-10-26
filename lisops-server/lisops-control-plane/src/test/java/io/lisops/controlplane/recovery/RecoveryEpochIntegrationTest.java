@@ -11,17 +11,21 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+/** 验证恢复高水位修复和审计的原子性及业务开放前置条件。 */
 class RecoveryEpochIntegrationTest {
     private String schema;
+    /** 为高水位恢复测试创建独立随机 schema 并迁移最新结构。 */
     @BeforeEach void prepare() throws Exception {
         schema="p04_recovery_"+UUID.randomUUID().toString().replace("-","");
         try (var connection=connect();var statement=connection.createStatement()) { statement.execute("CREATE SCHEMA "+schema); }
         Flyway.configure().dataSource(required("LISOPS_TEST_DB_URL"),required("LISOPS_TEST_DB_MIGRATION_USERNAME"),required("LISOPS_TEST_DB_MIGRATION_PASSWORD"))
                 .schemas(schema).defaultSchema(schema).load().migrate();
     }
+    /** 仅删除本测试创建的随机 schema。 */
     @AfterEach void cleanup() throws Exception {
         if (schema!=null) try (var connection=connect();var statement=connection.createStatement()) { statement.execute("DROP SCHEMA IF EXISTS "+schema+" CASCADE"); }
     }
+    /** 验证修复消耗高于可信水位的序号，回滚同时撤销审计，修复本身不能代替身份重证。 */
     @Test void trustedHighWaterRepairIsTransactionalAndCannotOpenBusinessByItself() throws Exception {
         var manifest=RecoverySigning.JSON.createObjectNode().put("manifestId",UUID.randomUUID().toString()).put("epochHighWaterH",100);
         try (var connection=transaction()) {
@@ -42,13 +46,18 @@ class RecoveryEpochIntegrationTest {
             assertThatThrownBy(()->RecoveryDatabase.requireReproved(connection,manifest)).isInstanceOf(IllegalArgumentException.class);
         }
     }
+    /** 建立限定当前 schema 且关闭自动提交的恢复连接。 */
     private Connection transaction() throws Exception { var connection=connect();connection.setSchema(schema);connection.setAutoCommit(false);return connection; }
+    /** 读取当前事务可见的持久化连接高水位。 */
     private long highWater(Connection connection) throws Exception {
         try (var statement=connection.createStatement();var row=statement.executeQuery("SELECT high_water FROM agent_epoch_allocator")) { row.next();return row.getLong(1); }
     }
+    /** 读取当前事务中的审计数量，验证与高水位同事务提交。 */
     private long audits(Connection connection) throws Exception {
         try (var statement=connection.createStatement();var row=statement.executeQuery("SELECT count(*) FROM audit_events")) { row.next();return row.getLong(1); }
     }
+    /** 使用测试迁移身份建立真实 PostgreSQL 连接。 */
     private Connection connect() throws Exception { return DriverManager.getConnection(required("LISOPS_TEST_DB_URL"),required("LISOPS_TEST_DB_MIGRATION_USERNAME"),required("LISOPS_TEST_DB_MIGRATION_PASSWORD")); }
+    /** 要求明确提供真实数据库集成测试输入。 */
     private static String required(String name) { String configured=System.getenv(name);if (configured==null || configured.isBlank()) throw new IllegalStateException("Missing test environment: "+name);return configured; }
 }

@@ -6,7 +6,9 @@ import java.util.UUID;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 
+/** 约束审计分页与过滤条件，阻止无界读取或非法过滤参数进入查询。 */
 public record AuditQuery(int page, int size, String traceId, String action, String outcome, UUID actorId) {
+    /** 限制页码、每页数量和过滤值格式，防止非法条件进入数据库查询。 */
     public AuditQuery {
         if (page < 1 || page > 100000 || size < 1 || size > 100
                 || (traceId != null && !traceId.matches("[0-9a-f]{32}"))
@@ -16,6 +18,7 @@ public record AuditQuery(int page, int size, String traceId, String action, Stri
         }
     }
 
+    /** 应用分页默认值并解析标识符，将所有格式错误转换为统一参数错误。 */
     public static AuditQuery from(Map<String, String> filters) {
         try {
             return new AuditQuery(Integer.parseInt(filters.getOrDefault("page", "1")),

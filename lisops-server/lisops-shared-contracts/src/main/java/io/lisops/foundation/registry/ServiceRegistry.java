@@ -14,6 +14,7 @@ import org.springframework.context.SmartLifecycle;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+/** 管理 Nacos 注册、健康实例发现及注销，使用定时重试恢复暂时连接故障。 */
 @Component
 public class ServiceRegistry implements SmartLifecycle {
     private final RuntimeProperties runtime;
@@ -24,6 +25,7 @@ public class ServiceRegistry implements SmartLifecycle {
     private boolean closed;
     private volatile String failureCode = "NOT_REGISTERED";
 
+    /** 以外部注入的注册中心身份创建客户端，设置隔离命名空间及请求超时。 */
     public ServiceRegistry(RuntimeProperties runtime, DependencyProperties dependencies) throws NacosException {
         this.runtime = runtime;
         var server = dependencies.nacos();
@@ -36,8 +38,10 @@ public class ServiceRegistry implements SmartLifecycle {
         naming = NacosFactory.createNamingService(credentials);
     }
 
+    /** 启动生命周期并立即尝试注册当前实例。 */
     @Override public void start() { stopped = false; lifecycleRunning = true; register(); }
 
+    /** 仅在需要时重试注册；失败保留固定错误码供就绪诊断。 */
     @Scheduled(fixedDelay = 2000)
     public synchronized void register() {
         if (stopped || (running && "UP".equals(naming.getServerStatus()))) return;
@@ -51,6 +55,7 @@ public class ServiceRegistry implements SmartLifecycle {
         }
     }
 
+    /** 构造当前监听地址和非敏感实例元数据，使用临时注册实例。 */
     private Instance instance() {
         Instance registration = new Instance();
         registration.setIp(runtime.http().host());
@@ -61,23 +66,31 @@ public class ServiceRegistry implements SmartLifecycle {
         return registration;
     }
 
+    /** 按允许的服务角色发现当前环境的健康实例，禁止任意服务名查询。 */
     public List<Instance> instances(String role) throws NacosException {
         if (!List.of("api-gateway", "control-plane", "agent-gateway", "task-worker").contains(role))
             throw new IllegalArgumentException("role invalid");
         return naming.selectInstances("lisops-" + runtime.environment() + "-" + role, "LISOPS", true);
     }
 
+    /** 组合项目、环境及角色生成隔离的注册名称。 */
     private String serviceName() { return "lisops-" + runtime.environment() + "-" + runtime.role(); }
+    /** 同时检查已登记标记和注册中心连接状态。 */
     public boolean available() { return running && "UP".equals(naming.getServerStatus()); }
+    /** 返回稳定注册故障类别，连接中断不会沿用旧成功状态。 */
     public String failureCode() {
         if (available()) return "NONE";
         return failureCode.equals("NONE") ? "GRPC_UNAVAILABLE" : failureCode;
     }
+    /** 返回 Spring 生命周期状态，区别于实时注册可用性。 */
     @Override public boolean isRunning() { return lifecycleRunning; }
+    /** 指定注册组件的生命周期顺序，让其在较晚阶段启动。 */
     @Override public int getPhase() { return 100; }
 
+    /** 委托幂等关闭逻辑执行注销和客户端释放。 */
     @Override public void stop() { close(); }
 
+    /** 只注销一次并始终关闭 Nacos 客户端，清除生命周期及注册状态。 */
     @PreDestroy
     public synchronized void close() {
         if (closed) return;

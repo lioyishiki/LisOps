@@ -1,3 +1,4 @@
+# 本地服务诊断入口：读取容器状态、锁定镜像和回环端口，生成不含秘密的就绪报告。
 [CmdletBinding()]
 param(
     [string]$ProjectName = 'lisops-local',
@@ -21,6 +22,7 @@ $report = [ordered]@{
     reason = $null
 }
 
+# 在一秒期限内探测回环 TCP 端口，并在所有路径释放连接。
 function Test-LocalTcpPort {
     param([int]$Port)
     $client = [System.Net.Sockets.TcpClient]::new()
@@ -63,8 +65,7 @@ try {
     $report.composeVersion = $composeVersion.Output.Trim()
     $failureCode = 'IMAGE_LOCK_UNREADABLE'
     $lock = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'images.lock.json') -Raw | ConvertFrom-Json
-    # The command field is unnecessary for diagnosis and may contain shell
-    # quoting or environment-derived values. Request only the public fields.
+    # 命令字段可能含环境派生信息；只请求诊断所需的公共状态字段。
     $serviceFormat = '{"Service":{{json .Service}},"State":{{json .State}},"Health":{{json .Health}},"Image":{{json .Image}},"Publishers":{{json .Publishers}}}'
     $inspection = Invoke-LisOpsCompose -ProjectName $ProjectName -EnvFile $EnvFile -Arguments @('ps', '--all', '--format', $serviceFormat) @target
     if ($inspection.ExitCode -ne 0) {

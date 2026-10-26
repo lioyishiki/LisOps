@@ -15,6 +15,7 @@ import org.springframework.web.socket.config.annotation.WebSocketConfigurer;
 import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry;
 import org.springframework.web.socket.server.standard.ServletServerContainerFactoryBean;
 
+/** 注册探针 WebSocket 入口、握手校验及容器和 JSON 解析边界。 */
 @Configuration
 @EnableWebSocket
 @EnableConfigurationProperties(AgentServiceProperties.class)
@@ -22,12 +23,15 @@ public class AgentWebSocketConfiguration implements WebSocketConfigurer {
     private final AgentSocketHandler sockets;
     private final AgentCredentialVerifier credentials;
     private final GatewayMetrics metrics;
+    /** 注入连接处理器、凭据验证器和指标组件以配置握手入口。 */
     public AgentWebSocketConfiguration(AgentSocketHandler sockets, AgentCredentialVerifier credentials, GatewayMetrics metrics) {
         this.sockets = sockets; this.credentials = credentials; this.metrics = metrics;
     }
+    /** 将探针连接路径绑定到处理器，并在升级协议前校验身份。 */
     @Override public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
         registry.addHandler(sockets, "/agent/v1/connect").addInterceptors(new AgentHandshakeInterceptor(credentials, metrics));
     }
+    /** 设置容器帧缓冲、空闲期限和发送超时，约束连接资源使用。 */
     @Bean public ServletServerContainerFactoryBean agentWebSocketContainer() {
         var container = new ServletServerContainerFactoryBean();
         container.setMaxTextMessageBufferSize(FrameSizeGuard.MAX_BYTES);
@@ -36,6 +40,7 @@ public class AgentWebSocketConfiguration implements WebSocketConfigurer {
         container.setAsyncSendTimeout(5000L);
         return container;
     }
+    /** 启用未知字段、尾随内容与重复键拒绝；静态工厂避免配置类循环依赖。 */
     @Bean public static Jackson2ObjectMapperBuilderCustomizer strictAgentJson() {
         return builder -> builder.featuresToEnable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,
                 DeserializationFeature.FAIL_ON_TRAILING_TOKENS, JsonParser.Feature.STRICT_DUPLICATE_DETECTION);

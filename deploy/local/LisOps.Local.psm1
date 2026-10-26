@@ -1,3 +1,4 @@
+# 本地部署公共入口：校验项目和私有配置，以有界子进程执行 Docker 并脱敏输出。
 Set-StrictMode -Version Latest
 
 $script:RequiredVariables = @(
@@ -8,11 +9,13 @@ $script:RequiredVariables = @(
     'MINIO_ROOT_USER', 'MINIO_ROOT_PASSWORD', 'MINIO_IMAGE'
 )
 
+# 将显式环境文件位置归一为绝对路径，供各部署入口一致使用。
 function Resolve-LisOpsEnvFile {
     param([string]$EnvFile = (Join-Path $PSScriptRoot '.env'))
     return [IO.Path]::GetFullPath($EnvFile)
 }
 
+# 读取并校验受限格式的本地配置，拒绝缺项、重复键和不合规身份。
 function Get-LisOpsEnvironment {
     param([string]$EnvFile = (Join-Path $PSScriptRoot '.env'))
     $path = Resolve-LisOpsEnvFile -EnvFile $EnvFile
@@ -37,12 +40,14 @@ function Get-LisOpsEnvironment {
     return ,$values
 }
 
+# 限制操作范围为日常项目或指定格式的隔离验证项目。
 function Test-LisOpsProjectName {
     param([Parameter(Mandatory)][string]$ProjectName, [switch]$VerificationOnly)
     $verification = $ProjectName -cmatch '^lisops-verify-[a-z0-9]{6,32}$'
     return ($verification -or (-not $VerificationOnly -and $ProjectName -ceq 'lisops-local'))
 }
 
+# 移除已知秘密原文，避免 Docker 输出将私有配置写入日志。
 function Protect-LisOpsText {
     param([string]$Text, [object]$Secrets)
     $safe = $Text
@@ -56,6 +61,7 @@ function Protect-LisOpsText {
     return $safe
 }
 
+# 以显式参数和有限超时运行本地 Docker，回收进程并返回脱敏结果。
 function Invoke-LisOpsDocker {
     param(
         [Parameter(Mandatory)][string[]]$Arguments,
@@ -100,6 +106,7 @@ function Invoke-LisOpsDocker {
     finally { $process.Dispose() }
 }
 
+# 固定项目、配置文件和子进程变量后调用 Compose，防止继承配置覆盖。
 function Invoke-LisOpsCompose {
     param(
         [Parameter(Mandatory)][string]$ProjectName,
@@ -111,8 +118,7 @@ function Invoke-LisOpsCompose {
     if (-not (Test-LisOpsProjectName -ProjectName $ProjectName)) { throw 'Unapproved Compose project name.' }
     $path = Resolve-LisOpsEnvFile -EnvFile $EnvFile
     $values = Get-LisOpsEnvironment -EnvFile $path
-    # Compose gives process variables priority over --env-file. Pin this child
-    # to the same validated values used by protocol checks and redaction.
+    # Compose 优先使用进程变量；固定子进程配置，使实际连接值与校验、脱敏所用配置一致。
     $composeEnvironment = @{}
     foreach ($name in $script:RequiredVariables) { $composeEnvironment[$name] = $values[$name] }
     $command = @('compose', '--project-name', $ProjectName, '--env-file', $path,

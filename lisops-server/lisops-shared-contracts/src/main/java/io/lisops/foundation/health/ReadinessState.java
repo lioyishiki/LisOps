@@ -13,6 +13,7 @@ import java.util.concurrent.Executors;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+/** 异步维护依赖状态快照，按服务角色区分关键依赖故障和可降级故障。 */
 @Component
 public class ReadinessState {
     private final Map<String, Callable<Boolean>> probes = new LinkedHashMap<>();
@@ -21,6 +22,7 @@ public class ReadinessState {
     private final Set<String> critical;
     private final ExecutorService executor = Executors.newFixedThreadPool(8, Thread.ofPlatform().daemon().factory());
 
+    /** 收集探测函数并按角色确定关键依赖，初始状态统一为未就绪。 */
     public ReadinessState(RuntimeProperties runtime, List<DependencyProbe> dependencies) {
         dependencies.forEach(dependency -> probes.put(dependency.name(), dependency.available()));
         critical = switch (runtime.role()) {
@@ -31,6 +33,7 @@ public class ReadinessState {
         probes.keySet().forEach(dependency -> states.put(dependency, "DOWN"));
     }
 
+    /** 定时安排未在执行的依赖探测，避免慢探测堆积重复任务。 */
     @Scheduled(fixedDelay = 1000)
     public void refresh() {
         probes.forEach((dependency, probe) -> {
@@ -38,21 +41,25 @@ public class ReadinessState {
         });
     }
 
+    /** 把探测结果或异常转为状态，始终释放执行标记并恢复中断语义。 */
     private void probe(String dependency, Callable<Boolean> probe) {
         try {
             states.put(dependency, probe.call() ? "UP" : "DOWN");
         } catch (Exception dependencyFailure) {
-            // Dependency exceptions become an unavailable state, never a successful fallback or a public stack trace.
+            // 依赖异常统一记为不可用，不能退回成功状态或公开底层堆栈。
             states.put(dependency, "DOWN");
             if (dependencyFailure instanceof InterruptedException) Thread.currentThread().interrupt();
         } finally { probing.remove(dependency); }
     }
 
+    /** 以一致快照聚合状态：关键依赖失败为 DOWN，其它失败为 DEGRADED。 */
     public String status() {
         Map<String, String> snapshot = Map.copyOf(states);
         if (critical.stream().anyMatch(dependency -> !"UP".equals(snapshot.get(dependency)))) return "DOWN";
         return snapshot.containsValue("DOWN") ? "DEGRADED" : "UP";
     }
+    /** 返回不可变依赖快照，避免诊断调用修改内部状态。 */
     public Map<String, String> diagnosticStates() { return Map.copyOf(states); }
+    /** 停止依赖探测执行器并中断未完成任务。 */
     @PreDestroy public void close() { executor.shutdownNow(); }
 }

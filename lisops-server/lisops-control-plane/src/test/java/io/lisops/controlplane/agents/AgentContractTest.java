@@ -16,12 +16,15 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
+/** 验证探针契约中的平台值、有效能力、文本边界与路由精度。 */
 class AgentContractTest {
+    /** 验证补充平面字符按码点计长，边界内可用、超长和空白均拒绝。 */
     @Test void textLimitsCountUnicodeCodePointsConsistentlyWithWireSchemas() {
         AgentText.requireBounded("😀".repeat(253),253);
         assertThatThrownBy(()->AgentText.requireBounded("😀".repeat(254),253)).isInstanceOf(ApiException.class);
         assertThatThrownBy(()->AgentText.requireBounded(" ",253)).isInstanceOf(ApiException.class);
     }
+    /** 验证平台协议值精确匹配，执行等未开放能力不会进入有效能力集合。 */
     @Test void wirePlatformsAndEffectiveCapabilitiesAreExplicit() throws Exception {
         var json=new ObjectMapper();
         assertThat(json.writeValueAsString(AgentTypes.Platform.LINUX)).isEqualTo("\"linux-amd64\"");
@@ -30,12 +33,14 @@ class AgentContractTest {
         assertThat(AgentCredentialService.effective(List.of("EXEC","PTY","FILES","DOCKER","UNKNOWN","HEARTBEAT","BASIC_INFO","HEARTBEAT")))
                 .containsExactly("BASIC_INFO","HEARTBEAT");
     }
+    /** 验证非法页码、数量和排序注入在访问数据库前即被拒绝。 */
     @Test void pageAndSortBoundariesRejectBeforeSql() {
         for (int size:List.of(-1,0,101,Integer.MAX_VALUE)) assertThatThrownBy(()->new AgentRepository.Filter(1,size,null,"createdAt","asc")).isInstanceOf(ApiException.class);
         assertThatThrownBy(()->new AgentRepository.Filter(0,20,null,"createdAt","asc")).isInstanceOf(ApiException.class);
         assertThatThrownBy(()->new AgentRepository.Filter(1,20,null,"name;DROP TABLE agents","asc")).isInstanceOf(ApiException.class);
         new AgentRepository.Filter(Integer.MAX_VALUE,100,null,"lastValidHeartbeatAt","desc");
     }
+    /** 验证最高安全整数代际仍可精确匹配，缺失、过期、损坏或错代际租约均失效。 */
     @Test void routeMissingExpiredCorruptAndMismatchedEpochAreRejected() throws Exception {
         Instant now=Instant.parse("2026-10-26T00:00:00Z");UUID id=UUID.randomUUID();
         var connection=new AgentTypes.Connection(id,"gateway-a","connection-a",9007199254740991L,"g".repeat(43));

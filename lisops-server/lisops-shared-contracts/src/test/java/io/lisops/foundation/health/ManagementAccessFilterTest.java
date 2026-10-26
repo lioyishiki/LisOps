@@ -15,11 +15,13 @@ import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
+/** 验证内部诊断身份与探针服务身份独立，防止管理凭据混用。 */
 class ManagementAccessFilterTest {
     private final String token = "diagnostic-test-identity-0123456789";
     private final ManagementAccessFilter filter = new ManagementAccessFilter(
             new DependencyProperties(null, null, null, null, null, token), new ObjectMapper());
 
+    /** 验证探针服务令牌不能替代内部诊断令牌访问管理入口。 */
     @Test void internalDiagnosticsStillRequireTheirOwnCredential() throws Exception {
         for (String path : List.of("/internal/diagnostics", "/internal/actuator/health", "/internal/unknown")) {
             var request = new MockHttpServletRequest("GET", path);
@@ -30,6 +32,7 @@ class ManagementAccessFilterTest {
         }
     }
 
+    /** 验证有效诊断令牌能放行一次管理请求。 */
     @Test void validDiagnosticCredentialCanReachManagement() throws Exception {
         var request = new MockHttpServletRequest("GET", "/internal/diagnostics");
         request.addHeader("X-Lisops-Diagnostic-Token", token);
@@ -38,6 +41,7 @@ class ManagementAccessFilterTest {
         assertEquals(1, calls.get());
     }
 
+    /** 验证探针内部路径交由其专用机器过滤器处理，不被诊断过滤器抢占。 */
     @Test void agentInternalPathsUseTheirDedicatedServiceBoundary() throws Exception {
         for (String path : List.of("/internal/agent/v1/register", "/internal/agent/v1/probe/local")) {
             var request = new MockHttpServletRequest("POST", path);
@@ -47,6 +51,7 @@ class ManagementAccessFilterTest {
         }
     }
 
+    /** 按实际顺序组合追踪及管理过滤器，确保错误响应有请求上下文。 */
     private void filtered(MockHttpServletRequest request, MockHttpServletResponse response, FilterChain chain) throws Exception {
         var runtime = new RuntimeProperties("agent-gateway", "test-instance", "test", null, null, null);
         var metrics = new SimpleMeterRegistry();

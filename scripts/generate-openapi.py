@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate TypeScript response types from the implemented OpenAPI contract."""
+"""基础合同生成入口：从已实现的 OpenAPI 合同生成前端响应类型和路由映射。"""
 
 import argparse
 import hashlib
@@ -12,6 +12,7 @@ TARGET = ROOT / "lisops-web/src/generated/foundation-api.ts"
 GENERATOR_VERSION = "1.0.0"
 
 
+# 将受支持的 JSON Schema 结构递归转换为 TypeScript 类型。
 def type_expression(schema: dict) -> str:
     if "$ref" in schema:
         return schema["$ref"].rsplit("/", 1)[1]
@@ -29,6 +30,7 @@ def type_expression(schema: dict) -> str:
     return {"string": "string", "integer": "number", "number": "number", "boolean": "boolean", "null": "null"}[schema_type]
 
 
+# 校验基础合同并稳定生成包含来源摘要的类型与路由代码。
 def generated_source() -> str:
     source_bytes = SPEC.read_text(encoding="utf-8").encode("utf-8")
     document = json.loads(source_bytes)
@@ -42,6 +44,7 @@ def generated_source() -> str:
     ])
 
 
+# 生成基础 API 类型，或以只读模式检查现有产物是否一致。
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")

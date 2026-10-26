@@ -26,33 +26,31 @@ if _version_not_supported:
 
 
 class DiagnosisServiceStub:
-    """Versioned transport contract; the current foundation implementation is
-    SYNTHETIC_ONLY. It does not perform model inference or host operations.
-    Java control-plane is the authority for diagnosis events and permissions.
-    Python LangGraph is in-memory only. Lost graph => new diagnosis_id + run_id.
-    Transport: workload mTLS and dedicated service authorization.
-    Metadata: traceparent, x-request-id. IDs and trace context are not credentials.
+    """带版本的传输合同；当前基础实现仅提供合成诊断，不执行模型推理或主机操作。
+    Java 控制面负责诊断事件与权限的权威判定。
+    Python LangGraph 仅保存在内存中；图丢失后须使用新的 diagnosis_id 和 run_id。
+    传输使用工作负载 mTLS 和专用服务授权。
+    元数据包含 traceparent、x-request-id；标识和链路上下文本身不是凭据。
 
-    Serialized protobuf limits BEFORE compression; binary KiB, both peers enforce:
-    Diagnose request <=65536 bytes, each DiagnosisEvent <=262144 bytes.
-    Cancel request/response <=65536 bytes each; Health request/response same.
-    No file blobs, raw logs, full prompts, credential or presigned URL fields.
+    双方均按压缩前的序列化字节数限制负载，KiB 采用二进制单位：
+    Diagnose 请求不超过 65536 字节，每个 DiagnosisEvent 不超过 262144 字节。
+    Cancel 请求和响应各不超过 65536 字节；Health 请求和响应采用相同限制。
+    禁止传输文件二进制、原始日志、完整提示词、凭据或预签名 URL 字段。
 
-    Diagnose deadline <=60s for ENTIRE stream, including evidence/tool/model/emit.
-    Total tool calls <=8, INCLUDING initial retrieval; tool <=5s and remaining
-    diagnosis time; LangGraph supersteps <=32. No auto-remediation.
-    Disconnect/cancel propagates to running tools and prevents future tool calls;
-    it cannot roll back an already completed business operation.
-    Cancel deadline <=5s; idempotent by diagnosis_id/run_id; REQUESTED != stopped.
-    Health deadline <=2s; no model invocation or expensive dependency probes.
+    Diagnose 整条流的期限不超过 60 秒，包含证据检索、工具、模型和事件发送。
+    工具调用总数不超过 8 次，含首次检索；单次工具调用不超过 5 秒且受诊断剩余时间约束。
+    LangGraph 超步数不超过 32；禁止自动修复。
+    断开或取消须传播至执行中的工具，并阻止后续调用；不能回滚已完成的业务操作。
+    Cancel 期限不超过 5 秒，按 diagnosis_id/run_id 幂等；REQUESTED 不表示已停止。
+    Health 期限不超过 2 秒，不调用模型或执行昂贵的依赖探测。
 
-    gRPC error mapping: bad fields INVALID_ARGUMENT; size/budget RESOURCE_EXHAUSTED;
-    missing identity UNAUTHENTICATED; scope denied PERMISSION_DENIED; caller cancel
-    CANCELLED; timeout DEADLINE_EXCEEDED; incompatible/reused run FAILED_PRECONDITION;
-    unavailable process UNAVAILABLE; sanitized unexpected fault INTERNAL.
-    A stream may fail after prior events. Success requires validated conclusion +
-    final SUCCEEDED event + OK trailer; EOF alone is not success or execution permit.
-    Python sends ordered candidates; Java validates/deduplicates and persists facts.
+    gRPC 错误映射：字段错误为 INVALID_ARGUMENT；大小或预算超限为 RESOURCE_EXHAUSTED；
+    缺少身份为 UNAUTHENTICATED；范围拒绝为 PERMISSION_DENIED；调用方取消为 CANCELLED；
+    超时为 DEADLINE_EXCEEDED；运行不兼容或复用为 FAILED_PRECONDITION；
+    进程不可用为 UNAVAILABLE；意外故障脱敏后为 INTERNAL。
+    流可能在发送部分事件后失败；成功必须同时具备已校验结论、SUCCEEDED 终态和 OK 尾部状态。
+    仅收到 EOF 不能视为成功或执行许可。
+    Python 按顺序发送候选事件，由 Java 校验、去重并持久化事实。
     """
 
     def __init__(self, channel):
@@ -79,33 +77,31 @@ class DiagnosisServiceStub:
 
 
 class DiagnosisServiceServicer:
-    """Versioned transport contract; the current foundation implementation is
-    SYNTHETIC_ONLY. It does not perform model inference or host operations.
-    Java control-plane is the authority for diagnosis events and permissions.
-    Python LangGraph is in-memory only. Lost graph => new diagnosis_id + run_id.
-    Transport: workload mTLS and dedicated service authorization.
-    Metadata: traceparent, x-request-id. IDs and trace context are not credentials.
+    """带版本的传输合同；当前基础实现仅提供合成诊断，不执行模型推理或主机操作。
+    Java 控制面负责诊断事件与权限的权威判定。
+    Python LangGraph 仅保存在内存中；图丢失后须使用新的 diagnosis_id 和 run_id。
+    传输使用工作负载 mTLS 和专用服务授权。
+    元数据包含 traceparent、x-request-id；标识和链路上下文本身不是凭据。
 
-    Serialized protobuf limits BEFORE compression; binary KiB, both peers enforce:
-    Diagnose request <=65536 bytes, each DiagnosisEvent <=262144 bytes.
-    Cancel request/response <=65536 bytes each; Health request/response same.
-    No file blobs, raw logs, full prompts, credential or presigned URL fields.
+    双方均按压缩前的序列化字节数限制负载，KiB 采用二进制单位：
+    Diagnose 请求不超过 65536 字节，每个 DiagnosisEvent 不超过 262144 字节。
+    Cancel 请求和响应各不超过 65536 字节；Health 请求和响应采用相同限制。
+    禁止传输文件二进制、原始日志、完整提示词、凭据或预签名 URL 字段。
 
-    Diagnose deadline <=60s for ENTIRE stream, including evidence/tool/model/emit.
-    Total tool calls <=8, INCLUDING initial retrieval; tool <=5s and remaining
-    diagnosis time; LangGraph supersteps <=32. No auto-remediation.
-    Disconnect/cancel propagates to running tools and prevents future tool calls;
-    it cannot roll back an already completed business operation.
-    Cancel deadline <=5s; idempotent by diagnosis_id/run_id; REQUESTED != stopped.
-    Health deadline <=2s; no model invocation or expensive dependency probes.
+    Diagnose 整条流的期限不超过 60 秒，包含证据检索、工具、模型和事件发送。
+    工具调用总数不超过 8 次，含首次检索；单次工具调用不超过 5 秒且受诊断剩余时间约束。
+    LangGraph 超步数不超过 32；禁止自动修复。
+    断开或取消须传播至执行中的工具，并阻止后续调用；不能回滚已完成的业务操作。
+    Cancel 期限不超过 5 秒，按 diagnosis_id/run_id 幂等；REQUESTED 不表示已停止。
+    Health 期限不超过 2 秒，不调用模型或执行昂贵的依赖探测。
 
-    gRPC error mapping: bad fields INVALID_ARGUMENT; size/budget RESOURCE_EXHAUSTED;
-    missing identity UNAUTHENTICATED; scope denied PERMISSION_DENIED; caller cancel
-    CANCELLED; timeout DEADLINE_EXCEEDED; incompatible/reused run FAILED_PRECONDITION;
-    unavailable process UNAVAILABLE; sanitized unexpected fault INTERNAL.
-    A stream may fail after prior events. Success requires validated conclusion +
-    final SUCCEEDED event + OK trailer; EOF alone is not success or execution permit.
-    Python sends ordered candidates; Java validates/deduplicates and persists facts.
+    gRPC 错误映射：字段错误为 INVALID_ARGUMENT；大小或预算超限为 RESOURCE_EXHAUSTED；
+    缺少身份为 UNAUTHENTICATED；范围拒绝为 PERMISSION_DENIED；调用方取消为 CANCELLED；
+    超时为 DEADLINE_EXCEEDED；运行不兼容或复用为 FAILED_PRECONDITION；
+    进程不可用为 UNAVAILABLE；意外故障脱敏后为 INTERNAL。
+    流可能在发送部分事件后失败；成功必须同时具备已校验结论、SUCCEEDED 终态和 OK 尾部状态。
+    仅收到 EOF 不能视为成功或执行许可。
+    Python 按顺序发送候选事件，由 Java 校验、去重并持久化事实。
     """
 
     def Diagnose(self, request, context):
@@ -153,33 +149,31 @@ def add_DiagnosisServiceServicer_to_server(servicer, server):
 
  # This class is part of an EXPERIMENTAL API.
 class DiagnosisService:
-    """Versioned transport contract; the current foundation implementation is
-    SYNTHETIC_ONLY. It does not perform model inference or host operations.
-    Java control-plane is the authority for diagnosis events and permissions.
-    Python LangGraph is in-memory only. Lost graph => new diagnosis_id + run_id.
-    Transport: workload mTLS and dedicated service authorization.
-    Metadata: traceparent, x-request-id. IDs and trace context are not credentials.
+    """带版本的传输合同；当前基础实现仅提供合成诊断，不执行模型推理或主机操作。
+    Java 控制面负责诊断事件与权限的权威判定。
+    Python LangGraph 仅保存在内存中；图丢失后须使用新的 diagnosis_id 和 run_id。
+    传输使用工作负载 mTLS 和专用服务授权。
+    元数据包含 traceparent、x-request-id；标识和链路上下文本身不是凭据。
 
-    Serialized protobuf limits BEFORE compression; binary KiB, both peers enforce:
-    Diagnose request <=65536 bytes, each DiagnosisEvent <=262144 bytes.
-    Cancel request/response <=65536 bytes each; Health request/response same.
-    No file blobs, raw logs, full prompts, credential or presigned URL fields.
+    双方均按压缩前的序列化字节数限制负载，KiB 采用二进制单位：
+    Diagnose 请求不超过 65536 字节，每个 DiagnosisEvent 不超过 262144 字节。
+    Cancel 请求和响应各不超过 65536 字节；Health 请求和响应采用相同限制。
+    禁止传输文件二进制、原始日志、完整提示词、凭据或预签名 URL 字段。
 
-    Diagnose deadline <=60s for ENTIRE stream, including evidence/tool/model/emit.
-    Total tool calls <=8, INCLUDING initial retrieval; tool <=5s and remaining
-    diagnosis time; LangGraph supersteps <=32. No auto-remediation.
-    Disconnect/cancel propagates to running tools and prevents future tool calls;
-    it cannot roll back an already completed business operation.
-    Cancel deadline <=5s; idempotent by diagnosis_id/run_id; REQUESTED != stopped.
-    Health deadline <=2s; no model invocation or expensive dependency probes.
+    Diagnose 整条流的期限不超过 60 秒，包含证据检索、工具、模型和事件发送。
+    工具调用总数不超过 8 次，含首次检索；单次工具调用不超过 5 秒且受诊断剩余时间约束。
+    LangGraph 超步数不超过 32；禁止自动修复。
+    断开或取消须传播至执行中的工具，并阻止后续调用；不能回滚已完成的业务操作。
+    Cancel 期限不超过 5 秒，按 diagnosis_id/run_id 幂等；REQUESTED 不表示已停止。
+    Health 期限不超过 2 秒，不调用模型或执行昂贵的依赖探测。
 
-    gRPC error mapping: bad fields INVALID_ARGUMENT; size/budget RESOURCE_EXHAUSTED;
-    missing identity UNAUTHENTICATED; scope denied PERMISSION_DENIED; caller cancel
-    CANCELLED; timeout DEADLINE_EXCEEDED; incompatible/reused run FAILED_PRECONDITION;
-    unavailable process UNAVAILABLE; sanitized unexpected fault INTERNAL.
-    A stream may fail after prior events. Success requires validated conclusion +
-    final SUCCEEDED event + OK trailer; EOF alone is not success or execution permit.
-    Python sends ordered candidates; Java validates/deduplicates and persists facts.
+    gRPC 错误映射：字段错误为 INVALID_ARGUMENT；大小或预算超限为 RESOURCE_EXHAUSTED；
+    缺少身份为 UNAUTHENTICATED；范围拒绝为 PERMISSION_DENIED；调用方取消为 CANCELLED；
+    超时为 DEADLINE_EXCEEDED；运行不兼容或复用为 FAILED_PRECONDITION；
+    进程不可用为 UNAVAILABLE；意外故障脱敏后为 INTERNAL。
+    流可能在发送部分事件后失败；成功必须同时具备已校验结论、SUCCEEDED 终态和 OK 尾部状态。
+    仅收到 EOF 不能视为成功或执行许可。
+    Python 按顺序发送候选事件，由 Java 校验、去重并持久化事实。
     """
 
     @staticmethod

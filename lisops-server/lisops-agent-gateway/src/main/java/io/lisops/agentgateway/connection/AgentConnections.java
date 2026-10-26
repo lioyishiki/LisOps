@@ -22,6 +22,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.WebSocketSession;
 
+/** 维护本实例探针会话，协调控制面身份、Redis 租约和异步探测生命周期。 */
 @Component
 public final class AgentConnections {
     private final ConcurrentHashMap<String, AgentSession> sessions = new ConcurrentHashMap<>();
@@ -31,14 +32,17 @@ public final class AgentConnections {
     private final GatewayMetrics metrics;
     private final ExecutorService validations = Executors.newVirtualThreadPerTaskExecutor();
 
+    /** 注入控制面、路由、序列化及指标组件，并注册活动会话数量指标。 */
     public AgentConnections(AgentControlClient control, RouteLeaseRepository routes, ObjectMapper json, GatewayMetrics metrics) {
         this.control = control; this.routes = routes; this.json = json; this.metrics = metrics;
         metrics.connections(sessions, Map::size);
     }
 
+    /** 登记新会话，双重校验控制面身份后发送 READY，并关闭同探针较旧的本地连接。 */
     public void open(WebSocketSession socket, AuthenticatedConnection authentication) throws IOException {
         var connection = new AgentSession(socket, authentication.route(), authentication.credential(), json);
         sessions.put(socket.getId(), connection);
+        // 控制面代次可能在 Redis 登记前后被另一网关推进，两侧都验证才能安全发出 READY。
         if (!control.valid(connection.route(), connection.credential())) { terminate(socket.getId(), "STALE_EPOCH"); return; }
         if (!routes.register(connection.route())) { terminate(socket.getId(), "STALE_EPOCH"); return; }
         if (!control.valid(connection.route(), connection.credential())) { terminate(socket.getId(), "STALE_EPOCH"); return; }
@@ -52,12 +56,14 @@ public final class AgentConnections {
         });
     }
 
+    /** 取得仍可用的本地会话；已移除或关闭时抛出协议错误。 */
     public AgentSession session(String socketId) {
         AgentSession connection = sessions.get(socketId);
         if (connection == null || !connection.active()) throw new ProtocolFailure("CONNECTION_CLOSED");
         return connection;
     }
 
+    /** 先验证当前路由和连接内防重放约束，再分派心跳或探测响应。 */
     public void receive(String socketId, AgentEnvelope envelope, String serialized) throws IOException {
         AgentSession connection = session(socketId);
         if (!routes.isCurrent(connection.route())) throw new ProtocolFailure("STALE_EPOCH");
@@ -69,6 +75,7 @@ public final class AgentConnections {
         }
     }
 
+    /** 续期当前路由并提交控制面有效心跳，仅在被接受后发送回执。 */
     private void heartbeat(AgentSession connection, AgentEnvelope envelope) throws IOException {
         AgentRoute renewed = connection.route().renewed(Instant.now());
         if (!routes.renew(renewed)) throw new ProtocolFailure("STALE_EPOCH");
@@ -81,6 +88,7 @@ public final class AgentConnections {
         metrics.heartbeat();
     }
 
+    /** 向指定当前连接发送随机挑战，响应后重新验证身份、路由及 nonce 才返回。 */
     public JsonNode probe(AgentRoute expected, String nonce) {
         AgentSession connection = sessions.values().stream().filter(candidate -> sameConnection(candidate.route(), expected))
                 .findFirst().orElseThrow(AgentConnections::offline);
@@ -90,6 +98,7 @@ public final class AgentConnections {
         try {
             connection.sendIdentified(new AgentSession.Outgoing(messageId, "PROBE_REQUEST", null, json.valueToTree(Map.of("nonce", nonce))));
             AgentEnvelope envelope = response.get();
+            // 等待响应期间可能发生轮换、吊销或新代次分配；消息已到达也不能省略权威身份复核。
             if (!routes.isCurrent(expected) || !control.valid(expected, connection.credential())
                     || !nonce.equals(envelope.payload().path("nonce").asText())) throw offline();
             return probeResponse(envelope, Instant.now());
@@ -97,6 +106,7 @@ public final class AgentConnections {
         catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); response.cancel(false); throw offline(); }
     }
 
+    /** 将验证后的探测载荷与平台接收时间组装成内部响应。 */
     private JsonNode probeResponse(AgentEnvelope envelope, Instant receivedAt) {
         var response = json.createObjectNode();
         response.put("agentId", envelope.agentId()); response.put("connectionEpoch", envelope.connectionEpoch());
@@ -105,6 +115,7 @@ public final class AgentConnections {
         return response;
     }
 
+    /** 幂等移除会话并释放套接字、路由和控制面连接状态，逐项记录清理失败。 */
     public void terminate(String socketId, String reason) {
         AgentSession connection = sessions.remove(socketId);
         if (connection == null) return;
@@ -116,6 +127,7 @@ public final class AgentConnections {
         catch (ApiException unavailable) { metrics.rejected("CONTROL_CLEANUP_UNAVAILABLE"); }
     }
 
+    /** 定时为尚未执行校验的连接安排身份检查，避免同一会话重复并发校验。 */
     @Scheduled(fixedDelay = 5000)
     public void validateConnections() {
         sessions.forEach((socketId, connection) -> {
@@ -123,6 +135,7 @@ public final class AgentConnections {
         });
     }
 
+    /** 复核租约与控制面身份；失效或依赖不可用时关闭连接并释放校验标记。 */
     private void validate(String socketId, AgentSession connection) {
         try {
             if (!routes.isCurrent(connection.route()) || !control.valid(connection.route(), connection.credential()))
@@ -131,11 +144,14 @@ public final class AgentConnections {
         finally { connection.endValidation(); }
     }
 
+    /** 比较探针、连接、代次及恢复世代，防止请求误投到替代连接。 */
     private static boolean sameConnection(AgentRoute first, AgentRoute second) {
         return first.agentId().equals(second.agentId()) && first.connectionId().equals(second.connectionId())
                 && first.epoch().equals(second.epoch()) && first.recoveryGeneration().equals(second.recoveryGeneration());
     }
+    /** 创建统一离线错误，隐藏依赖和连接内部细节。 */
     private static ApiException offline() { return new ApiException("AGENT_OFFLINE", "探针当前离线或连接正在恢复", HttpStatus.CONFLICT); }
+    /** 并行关闭全部会话并限时等待资源释放，超时或中断后停止剩余任务。 */
     @PreDestroy public void close() {
         sessions.keySet().forEach(socketId -> validations.execute(() -> terminate(socketId, "GATEWAY_SHUTDOWN")));
         validations.shutdown();

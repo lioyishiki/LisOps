@@ -1,4 +1,4 @@
-"""Select an explicitly supplied Maven mirror without copying its credentials."""
+"""从显式用户设置选择 Maven 镜像，不复制其中的认证内容。"""
 from pathlib import Path
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -6,11 +6,13 @@ import xml.etree.ElementTree as ET
 from verify_infrastructure import VerificationFailure
 
 
+# 读取忽略 XML 命名空间的可选设置文本，缺失时返回空字符串。
 def setting_text(parent, name):
     node = parent.find("{*}" + name)
     return node.text.strip() if node is not None and node.text else ""
 
 
+# 从用户显式设置选择唯一镜像，仅生成镜像路由并返回日志脱敏值，不复制认证内容。
 def explicit_mirror_settings(source: Path):
     try:
         settings = ET.parse(source).getroot()

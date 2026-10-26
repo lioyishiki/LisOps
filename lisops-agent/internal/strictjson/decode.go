@@ -10,7 +10,7 @@ import (
 	"unicode/utf8"
 )
 
-// Decode rejects duplicate names before decoding into a typed boundary model.
+// Decode 先拒绝重复键和大小写歧义，再按类型模型解码并拒绝未知字段。
 func Decode(encoded []byte, target any) error {
 	if err := Validate(encoded); err != nil {
 		return err
@@ -26,6 +26,7 @@ func Decode(encoded []byte, target any) error {
 	return nil
 }
 
+// exactPropertyNames 按 JSON 标签逐字匹配属性名，避免标准解码器接受不同大小写的同义键。
 func exactPropertyNames(encoded []byte, model reflect.Type) error {
 	var properties map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &properties); err != nil {
@@ -41,6 +42,7 @@ func exactPropertyNames(encoded []byte, model reflect.Type) error {
 	return nil
 }
 
+// collectPropertyNames 递归收集结构体与嵌入字段的 JSON 标签，建立边界字段白名单。
 func collectPropertyNames(model reflect.Type, names map[string]bool) {
 	for index := 0; index < model.NumField(); index++ {
 		field := model.Field(index)
@@ -55,6 +57,7 @@ func collectPropertyNames(model reflect.Type, names map[string]bool) {
 	}
 }
 
+// Validate 校验 UTF-8、重复键、嵌套深度及尾随内容，确保输入只有一个合法 JSON 值。
 func Validate(encoded []byte) error {
 	if !utf8.Valid(encoded) {
 		return errors.New("invalid JSON encoding")
@@ -70,6 +73,7 @@ func Validate(encoded []byte) error {
 	return nil
 }
 
+// consume 递归消费 JSON 值，并以深度上限约束不可信输入的解析成本。
 func consume(decoder *json.Decoder, depth int) error {
 	if depth > 32 {
 		return errors.New("JSON nesting exceeds limit")
@@ -97,6 +101,7 @@ func consume(decoder *json.Decoder, depth int) error {
 	return err
 }
 
+// consumeObject 逐项记录对象键名并拒绝重复键，再递归校验属性值。
 func consumeObject(decoder *json.Decoder, depth int) error {
 	names := make(map[string]struct{})
 	for decoder.More() {

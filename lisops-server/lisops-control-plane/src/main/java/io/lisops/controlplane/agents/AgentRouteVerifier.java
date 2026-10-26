@@ -9,13 +9,16 @@ import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import org.springframework.stereotype.Component;
 
+/** 核对 Redis 路由租约与数据库连接身份是否仍然一致。 */
 @Component
 public class AgentRouteVerifier {
     private final SecurityRedis redis;
     private final ObjectMapper json;
     private final Clock clock;
+    /** 注入共享 Redis、JSON 解析器和服务端租约时钟。 */
     public AgentRouteVerifier(SecurityRedis redis,ObjectMapper json,Clock clock) { this.redis=redis; this.json=json; this.clock=clock; }
 
+    /** 读取 Redis 路由并核对当前连接，缺失或损坏的租约一律视为无效。 */
     public boolean current(AgentTypes.Connection connection) {
         String route=redis.get("agent-route:"+connection.agentId());
         if (route==null) return false;
@@ -23,6 +26,7 @@ public class AgentRouteVerifier {
         catch (JsonProcessingException | DateTimeParseException invalid) { return false; }
     }
 
+    /** 逐项核对路由身份和未到期租约；代际用十进制文本比较以避免精度损失。 */
     private boolean matches(JsonNode route,AgentTypes.Connection connection) {
         return route.isObject() && connection.agentId().toString().equals(route.path("agentId").asText())
                 && connection.gatewayId().equals(route.path("gatewayId").asText())

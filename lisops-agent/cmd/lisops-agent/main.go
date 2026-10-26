@@ -15,6 +15,7 @@ import (
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/protocol"
 )
 
+// main 探针进程入口，统一创建结构化日志并把启动失败转换为非零退出码。
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	if err := run(logger); err != nil {
@@ -23,6 +24,7 @@ func main() {
 	}
 }
 
+// run 解析配置或版本参数，并用进程退出信号取消探针的注册、连接和重试。
 func run(logger *slog.Logger) error {
 	configurationPath := flag.String("config", os.Getenv("LISOPS_AGENT_CONFIG"), "agent JSON configuration path")
 	showVersion := flag.Bool("version", false, "print version and exit")
@@ -39,6 +41,7 @@ func run(logger *slog.Logger) error {
 	return agent.Run(ctx, configuration, logger)
 }
 
+// printVersion 输出构建版本及协议指纹，供部署前核对二进制与共享契约是否一致。
 func printVersion() error {
 	version := struct {
 		Name            string `json:"name"`

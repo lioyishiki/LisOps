@@ -16,11 +16,13 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
+/** 连接真实 Python 服务验证诊断成功、期限、取消、资源释放和故障后恢复。 */
 class GrpcFoundationIntegrationTest {
     private static final String TRACE_ID = "1234567890abcdef1234567890abcdef";
     private static final RequestContext CONTEXT = new RequestContext("synthetic-java-request", TRACE_ID,
             "fedcba0987654321", "00-" + TRACE_ID + "-fedcba0987654321-01");
 
+    /** 验证真实 RPC 各种结果及十次恢复调用，取消后远端活动请求必须归零。 */
     @Test
     void realPythonTransportDeadlineCancellationAndRecovery() throws Exception {
         URI target = URI.create(requiredEnvironment("LISOPS_TEST_AI_TARGET"));
@@ -55,6 +57,7 @@ class GrpcFoundationIntegrationTest {
         System.out.println("{\"grpcJavaPython\":\"PASS\",\"deadlineMs\":500,\"recoveryCalls\":10,\"activeRequests\":0}");
     }
 
+    /** 读取集成测试必需地址，缺失时明确失败而不是跳过测试。 */
     private static String requiredEnvironment(String name) {
         String configured = System.getenv(name);
         if (configured == null || configured.isBlank()) {
@@ -63,6 +66,7 @@ class GrpcFoundationIntegrationTest {
         return configured;
     }
 
+    /** 断言诊断事件完整、身份一致且以合成成功终态结束。 */
     private static void assertSuccessful(AiDiagnosticClient client) {
         var request = SyntheticDiagnosticController.syntheticRequest("CPU", TRACE_ID);
         var events = client.diagnose(request, CONTEXT);
@@ -73,12 +77,14 @@ class GrpcFoundationIntegrationTest {
         assertEquals("SYNTHETIC_ONLY", events.getLast().getTerminal().getReasonCode());
     }
 
+    /** 发送不支持场景并断言参数错误映射。 */
     private static void assertInvalidArgument(AiDiagnosticClient client) {
         var request = SyntheticDiagnosticController.syntheticRequest("CPU", TRACE_ID).toBuilder().setCaseType("INVALID").build();
         var failure = assertThrows(AiDiagnosticException.class, () -> client.diagnose(request, CONTEXT));
         assertEquals("AI_INVALID_ARGUMENT", failure.code());
     }
 
+    /** 发起合成慢调用，断言按调用预算终止并映射为超时。 */
     private static void assertDeadline(AiDiagnosticClient client) {
         long startedAt = System.nanoTime();
         var pending = client.startDiagnosis(SyntheticDiagnosticController.syntheticRequest("CPU", TRACE_ID),
@@ -88,6 +94,7 @@ class GrpcFoundationIntegrationTest {
         assertTrue(System.nanoTime() - startedAt < TimeUnit.SECONDS.toNanos(1));
     }
 
+    /** 使用未监听本地端口验证不可达错误及期限约束。 */
     private static void assertUnreachableAddress() throws Exception {
         int unusedPort;
         try (var socket = new ServerSocket(0)) {
@@ -107,10 +114,12 @@ class GrpcFoundationIntegrationTest {
         }
     }
 
+    /** 等待真实服务活动诊断数回到零，验证资源释放。 */
     private static void awaitNoActiveRequests(URI runtime) throws Exception {
         awaitActiveRequests(runtime, 0);
     }
 
+    /** 在一秒预算内查询测试运行入口，直到活动请求数满足预期。 */
     private static void awaitActiveRequests(URI runtime, int expected) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
         try (var http = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(500)).build()) {

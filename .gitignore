@@ -12,9 +12,13 @@ dist/
 *.log
 *.key
 *.pem
+.idea/
+*.iml
+*.ipr
+*.iws
 docs/development/evidence/**/raw/
 
-# Local development planning, review records and environment baselines
+# 本地开发计划、审阅记录和环境基线
 /docs/development/
 /docs/architecture/
 /docs/adr/
@@ -23,9 +27,9 @@ docs/development/evidence/**/raw/
 /scripts/check-p00-baseline.py
 /scripts/verify-phase.ps1
 
-# Local collaboration instructions
+# 本地协作约定
 /AGENTS.md
 
-# Generated local image build metadata
+# 本机镜像构建生成的信息
 /deploy/local/minio/build-info.json
 /deploy/local/minio/dependencies.json

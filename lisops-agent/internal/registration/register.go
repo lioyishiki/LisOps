@@ -15,6 +15,7 @@ import (
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/strictjson"
 )
 
+// Request 承载一次性引导注册所需的主机归属与能力声明，不复用正式连接凭据。
 type Request struct {
 	HostID         string   `json:"hostId"`
 	BootstrapToken string   `json:"bootstrapToken"`
@@ -23,6 +24,7 @@ type Request struct {
 	Capabilities   []string `json:"capabilities"`
 }
 
+// Register 读取一次性引导令牌，通过有界 HTTPS 请求换取正式探针身份。
 func Register(ctx context.Context, configuration config.Config, client *http.Client, basic protocol.BasicInfo) (identity.Identity, error) {
 	var enrolled identity.Identity
 	token, err := identity.BootstrapToken(configuration.BootstrapTokenFile)
@@ -39,6 +41,7 @@ func Register(ctx context.Context, configuration config.Config, client *http.Cli
 	return exchange(ctx, configuration.RegistrationURL, client, encoded)
 }
 
+// exchange 发送注册请求，仅接受成功且大小、字段和凭据上下文均有效的响应。
 func exchange(ctx context.Context, endpoint string, client *http.Client, encoded []byte) (identity.Identity, error) {
 	var enrolled identity.Identity
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(encoded))

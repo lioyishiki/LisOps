@@ -1,4 +1,5 @@
 <script setup lang="ts">
+// 主机分组入口：管理分组名称、删除确认以及组内资产的分页查看。
 import { onMounted, ref, shallowRef } from 'vue';
 import { queryString, request } from '../api/client';
 import DialogPanel from '../components/DialogPanel.vue';
@@ -18,17 +19,20 @@ const memberGroup = shallowRef<HostGroup | null>(null);
 const members = shallowRef<HostPage>({ items: [], total: 0, page: 1, size: 10 });
 const memberPage = ref(1);
 
+/** 读取可访问的主机分组供列表和成员查看使用。 */
 async function loadGroups(): Promise<void> {
   groups.value = await request('/host-groups', 'HostGroups');
 }
 onMounted(() => execute(loadGroups));
 
+/** 初始化新建或编辑分组的表单，并清除上次操作错误。 */
 function editGroup(group: HostGroup | null): void {
   groupName.value = group?.name ?? '';
   failure.value = null;
   editor.value = { group };
 }
 
+/** 创建分组或携带版本更新名称，成功后关闭编辑框并刷新列表。 */
 function saveGroup(): void {
   if (!editor.value) return;
   const group = editor.value.group;
@@ -49,6 +53,7 @@ function saveGroup(): void {
   });
 }
 
+/** 对已确认的目标携带版本号删除，成功后刷新分组列表。 */
 function deleteGroup(): void {
   const group = deleteTarget.value;
   if (!group) return;
@@ -64,6 +69,7 @@ function deleteGroup(): void {
   });
 }
 
+/** 查询当前选定分组的指定成员页。 */
 async function loadMembers(): Promise<void> {
   if (!memberGroup.value) return;
   members.value = await request(
@@ -73,6 +79,7 @@ async function loadMembers(): Promise<void> {
   );
 }
 
+/** 切换成员查看目标，清除旧组数据后从第一页加载。 */
 function openMembers(group: HostGroup): void {
   memberGroup.value = group;
   memberPage.value = 1;
@@ -80,6 +87,7 @@ function openMembers(group: HostGroup): void {
   void execute(loadMembers);
 }
 
+/** 切换当前分组的成员页并重新加载。 */
 function changeMemberPage(nextPage: number): void {
   memberPage.value = nextPage;
   void execute(loadMembers);

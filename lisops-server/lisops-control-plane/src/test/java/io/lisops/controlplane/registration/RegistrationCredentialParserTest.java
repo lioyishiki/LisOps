@@ -9,7 +9,9 @@ import java.util.HashSet;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
+/** 验证注册凭证规范编码、随机材料长度和错误响应脱敏。 */
 class RegistrationCredentialParserTest {
+    /** 验证规范凭证逐段解析正确，默认文本输出不泄露秘密。 */
     @Test void parsesOnlyCanonicalCredentialWithoutLeakingTheSecret() {
         String generation = SecuritySecrets.randomToken();
         String secret = SecuritySecrets.randomToken();
@@ -21,6 +23,7 @@ class RegistrationCredentialParserTest {
         assertThat(parsed.toString()).doesNotContain(secret);
     }
 
+    /** 验证空值、超长、错版本和结构错误统一拒绝且不回显输入。 */
     @Test void rejectsEveryMalformedBoundaryWithoutEchoingInput() {
         String valid = "lisreg1." + SecuritySecrets.randomToken() + "." + UUID.randomUUID() + "." + SecuritySecrets.randomToken();
         for (String malformed : new String[]{"", "SYNTHETIC_SECRET_MARKER", valid + ".", valid.substring(1),
@@ -31,6 +34,7 @@ class RegistrationCredentialParserTest {
         assertThatThrownBy(() -> RegistrationCredentialParser.parse(null)).isInstanceOf(ApiException.class);
     }
 
+    /** 验证随机材料为三十二字节，连续一百次采样不重复。 */
     @Test void randomMaterialHasAtLeast256BitsAndOneHundredDistinctSamples() {
         var generated = new HashSet<String>();
         for (int index = 0; index < 100; index++) {

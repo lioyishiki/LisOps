@@ -20,15 +20,18 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
+/** 区分外部探针与内部服务入口，拒绝浏览器来源、URL 凭据及不可信内部身份。 */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 25)
 public final class AgentBoundaryFilter extends OncePerRequestFilter {
     private final AgentServiceProperties properties;
     private final HandlerExceptionResolver errors;
+    /** 注入专用服务配置和异常解析器，使过滤器错误遵循统一响应契约。 */
     public AgentBoundaryFilter(AgentServiceProperties properties, @Qualifier("handlerExceptionResolver") HandlerExceptionResolver errors) {
         this.properties = properties; this.errors = errors;
     }
 
+    /** 规范化路径后施加机器请求边界，内部请求另加服务身份与流式请求体上限。 */
     @Override protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         try {
@@ -42,18 +45,22 @@ public final class AgentBoundaryFilter extends OncePerRequestFilter {
         } catch (ApiException rejected) { errors.resolveException(request, response, null, rejected); }
     }
 
+    /** 拒绝查询串和 Origin，避免凭据进入 URL 或浏览器跨站通道。 */
     private static void requireMachineRequest(HttpServletRequest request) {
         if (request.getQueryString() != null || request.getHeader("Origin") != null) throw forbidden();
     }
+    /** 要求外部探针使用实际 TLS 连接，禁止明文机器入口。 */
     private static void requireMachineTls(HttpServletRequest request) {
         if (!request.isSecure()) throw new ApiException("AGENT_TLS_REQUIRED", "探针连接必须使用 TLS", HttpStatus.FORBIDDEN);
     }
+    /** 验证内部 TLS 或显式回环例外，并要求恰好一个专用服务令牌。 */
     private void requireInternalIdentity(HttpServletRequest request) {
         boolean loopback = Set.of("127.0.0.1", "::1", "0:0:0:0:0:0:0:1").contains(request.getRemoteAddr());
         if (!request.isSecure() && !(properties.internalHttpLoopback() && loopback)) throw forbidden();
         if (Collections.list(request.getHeaders("X-Lisops-Agent-Service-Token")).size() != 1
                 || !SecuritySecrets.equal(properties.serviceToken(), request.getHeader("X-Lisops-Agent-Service-Token"))) throw forbidden();
     }
+    /** 创建统一机器入口拒绝错误，隐藏具体身份差异。 */
     private static ApiException forbidden() { return new ApiException("AGENT_BOUNDARY_REJECTED", "探针请求安全校验失败", HttpStatus.FORBIDDEN); }
 
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+// 探针详情入口：展示平台确认的状态，提供改名、只读探测、身份轮换与吊销操作。
 import { onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import { agentStatusLabels, disconnectLabel, receiveTime } from '../api/agent-display';
 import { request } from '../api/client';
@@ -23,24 +24,29 @@ let secretGeneration = 0;
 let agentReadSequence = 0;
 let mounted = false;
 
+/** 读取探针详情，只接纳当前读取序号的响应，避免旧轮询覆盖新操作结果。 */
 async function loadAgent(): Promise<void> {
   const sequence = ++agentReadSequence;
   const loadedAgent = await request(`/agents/${props.agentId}`, 'Agent');
+  // 轮询、改名与吊销可能交错完成；旧读取不得覆盖较新的服务端状态。
   if (sequence !== agentReadSequence) return;
   agent.value = loadedAgent;
   if (!name.value) name.value = loadedAgent.name;
 }
 
+/** 接收服务端返回的变更状态，并使此前未完成的详情读取失效。 */
 function applyAgentChange(changedAgent: Agent): void {
   agentReadSequence += 1;
   agent.value = changedAgent;
 }
 
+/** 立即清除一次性凭证原文，并递增展示代次以拒绝迟到的签发响应。 */
 function forgetSecret(): void {
   secretGeneration += 1;
   issued.value = null;
 }
 
+/** 页面隐藏时撤去凭证原文，恢复可见后也不重新展示已清除的秘密。 */
 function forgetOnHidden(): void {
   if (document.hidden) forgetSecret();
 }
@@ -50,6 +56,7 @@ onMounted(() => {
   document.addEventListener('visibilitychange', forgetOnHidden);
   window.addEventListener('pagehide', forgetSecret);
 });
+// 卸载时同时作废待完成读取与秘密展示，并解除监听，避免跨页面残留。
 onBeforeUnmount(() => {
   mounted = false;
   agentReadSequence += 1;
@@ -58,6 +65,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('pagehide', forgetSecret);
 });
 
+/** 提交探针新名称，并以服务端返回的记录更新详情。 */
 function rename(): void {
   void execute(async () => {
     const renamedAgent = await request(`/agents/${props.agentId}`, 'Agent', { method: 'PATCH', body: { name: name.value } });
@@ -66,6 +74,7 @@ function rename(): void {
   });
 }
 
+/** 轮换探针身份，在当前可见展示代次内接收一次性原文并刷新连接状态。 */
 function rotateIdentity(): void {
   void execute(async () => {
     const issuanceGeneration = secretGeneration;
@@ -73,16 +82,19 @@ function rotateIdentity(): void {
     forgetProbe();
     const identity = await request(`/agents/${props.agentId}/credentials/rotate`, 'AgentIdentity', { method: 'POST' });
     agentReadSequence += 1;
+    // 异步签发完成时重验展示代次，隐藏或卸载后不得重新出现秘密原文。
     if (mounted && !document.hidden && issuanceGeneration === secretGeneration) issued.value = identity;
     await loadAgent();
     success.value = '身份已轮换，旧身份已失效。请将新身份安全地更新到探针。';
   });
 }
 
+/** 清除上一次探测结果，避免身份或连接变化后继续展示旧结论。 */
 function forgetProbe(): void {
   probe.value = null;
 }
 
+/** 吊销目标探针身份，同时撤去已有凭证与探测结果并展示服务端新状态。 */
 function revokeIdentity(): void {
   void execute(async () => {
     confirmation.value = null;
@@ -94,6 +106,7 @@ function revokeIdentity(): void {
   });
 }
 
+/** 发起无副作用连通探测，使用当前响应替换先前结果。 */
 function requestProbe(): void {
   void execute(async () => {
     forgetProbe();

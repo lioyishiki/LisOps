@@ -10,10 +10,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 
+/** 启用统一浏览器安全配置和 Sa-Token 策略，防止自动配置恢复不安全默认项。 */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnExpression("'${lisops.role}' == 'control-plane' or '${lisops.role}' == 'api-gateway'")
 @EnableConfigurationProperties(BrowserSecurityProperties.class)
 public class SecurityConfiguration {
+    /** 启动时校验安全属性，并限制显式本地 HTTP 只能绑定回环监听地址。 */
     public SecurityConfiguration(BrowserSecurityProperties properties, RuntimeProperties runtime) {
         properties.validate();
         String listener = runtime.http() == null ? null : runtime.http().host();
@@ -22,6 +24,7 @@ public class SecurityConfiguration {
         }
     }
 
+    /** 仅从 Cookie 读取身份，关闭共享令牌、自动续期和认证日志，并设置绝对期限。 */
     @Bean
     @Primary
     public SaTokenConfig saTokenConfig(BrowserSecurityProperties properties) {
@@ -30,5 +33,6 @@ public class SecurityConfiguration {
                 .setIsReadCookie(true).setIsPrint(false).setIsLog(false).setAutoRenew(false);
     }
 
+    /** 创建使用平台主配置的独立登录逻辑，供共享浏览器会话调用。 */
     @Bean public StpLogic lisopsSessionLogic(SaTokenConfig config) { return new StpLogic("lisops").setConfig(config); }
 }

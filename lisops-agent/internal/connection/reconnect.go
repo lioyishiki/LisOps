@@ -13,6 +13,7 @@ import (
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/protocol"
 )
 
+// Client 持有单个探针的身份与连接状态，并在重连间保留最近已接受的连接代次。
 type Client struct {
 	Endpoint   string
 	HTTPClient *http.Client
@@ -23,15 +24,17 @@ type Client struct {
 	lastEpoch  uint64
 }
 
+// Run 以正式十秒心跳周期运行探针，直至调用方取消。
 func (client *Client) Run(ctx context.Context) error {
 	return client.run(ctx, 10*time.Second)
 }
 
-// RunStress is called only by the separate explicitly selected simulator profile.
+// RunStress 仅供独立模拟器的显式压测模式使用，以一秒心跳验证连接负载。
 func (client *Client) RunStress(ctx context.Context) error {
 	return client.run(ctx, time.Second)
 }
 
+// run 校验连接身份后持续建立会话，失败时记录脱敏原因并执行可取消的退避。
 func (client *Client) run(ctx context.Context, heartbeatInterval time.Duration) error {
 	if !config.ValidEndpoint(client.Endpoint, "wss", "/agent/v1/connect") {
 		return errors.New("CONFIG_TLS_ENDPOINT_REQUIRED")
@@ -55,6 +58,7 @@ func (client *Client) run(ctx context.Context, heartbeatInterval time.Duration) 
 	return nil
 }
 
+// connect 通过鉴权头建立 WSS，完成 READY 校验后运行会话并统一释放连接。
 func (client *Client) connect(ctx context.Context, backoff *Backoff, heartbeatInterval time.Duration) error {
 	headers := http.Header{"Authorization": {"Bearer " + client.Identity.Credential}, "X-Lisops-Agent-Id": {client.Identity.AgentID}}
 	dialContext, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -70,22 +74,25 @@ func (client *Client) connect(ctx context.Context, backoff *Backoff, heartbeatIn
 	defer socket.CloseNow()
 	client.Statistics.active.Add(1)
 	defer client.Statistics.active.Add(-1)
+	// 限制分片重组后的完整 WebSocket 消息，防止通过拆分片段绕过容量上限。
 	socket.SetReadLimit(protocol.MaxFrameBytes)
 	session, err := client.ready(ctx, socket)
 	if err != nil {
 		return err
 	}
+	// 只有收到并校验有效 READY 才视为连接恢复，单纯 TCP/TLS 成功不重置退避。
 	backoff.Reset()
 	session.heartbeatInterval = heartbeatInterval
 	client.Logger.Info("agent connection authenticated", "agentId", client.Identity.AgentID, "connectionEpoch", session.epoch)
 	return session.run(ctx)
 }
 
+// failureCode 限制日志可输出的错误码，防止第三方库异常泄露握手 URL。
 func failureCode(err error) string {
 	if err == nil {
 		return "CONNECTION_CLOSED"
 	}
-	// Library errors may contain a handshake URL; only fixed internal codes leave this boundary.
+	// 第三方错误可能带有握手 URL，此边界仅允许固定内部错误码进入日志。
 	switch err.Error() {
 	case "TLS_HOSTNAME_MISMATCH", "TLS_CA_UNTRUSTED", "TLS_CERTIFICATE_EXPIRED", "TLS_CERTIFICATE_INVALID", "TLS_OR_NETWORK_FAILED", "READY_INVALID", "FRAME_REJECTED", "CONNECTION_READ_FAILED", "CONNECTION_WRITE_FAILED", "HEARTBEAT_ACK_TIMEOUT":
 		return err.Error()

@@ -30,12 +30,14 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+/** 验证消费登记恢复、迟到回调、关闭清理以及坏消息和落库失败的拒绝路径。 */
 class EventBrokerRecoveryTest {
     private EventBroker broker;
     private Connection connection;
     private Channel channel;
     private JdbcTemplate database;
 
+    /** 建立可控制消息连接、通道和数据库结果的消费者夹具。 */
     @BeforeEach void configure() throws Exception {
         ConnectionFactory factory = mock(ConnectionFactory.class);
         connection = mock(Connection.class);
@@ -50,6 +52,7 @@ class EventBrokerRecoveryTest {
         broker = new EventBroker("lisops.test.foundation", 500, new ObjectMapper(), factory);
     }
 
+    /** 验证已有有效消费登记不会重复 basicConsume。 */
     @Test void registeredOpenChannelIsNotRegisteredTwice() throws Exception {
         broker.consume(database);
         broker.consume(database);
@@ -57,6 +60,7 @@ class EventBrokerRecoveryTest {
         verify(channel, times(1)).basicConsume(anyString(), eq(false), any(DeliverCallback.class), any(CancelCallback.class));
     }
 
+    /** 验证取消后可复用通道重新登记，旧取消回调不会误清新登记。 */
     @Test void cancelledConsumerIsReregisteredOnItsStillOpenChannel() throws Exception {
         broker.consume(database);
         ArgumentCaptor<CancelCallback> cancellations = ArgumentCaptor.forClass(CancelCallback.class);
@@ -71,6 +75,7 @@ class EventBrokerRecoveryTest {
         assertThat(broker.consumerAvailable()).isTrue();
     }
 
+    /** 验证通道关闭清理旧登记，恢复后重新登记才报告成功。 */
     @Test void shutdownDoesNotLeaveAStaleRegisteredStatusAfterChannelRecovery() throws Exception {
         broker.consume(database);
         ArgumentCaptor<ShutdownListener> shutdown = ArgumentCaptor.forClass(ShutdownListener.class);
@@ -82,6 +87,7 @@ class EventBrokerRecoveryTest {
         verify(channel, times(2)).basicConsume(anyString(), eq(false), any(DeliverCallback.class), any(CancelCallback.class));
     }
 
+    /** 验证主动取消清除登记，下一次调度可恢复消费。 */
     @Test void explicitCancelClearsStatusAndNextTickRegistersAgain() throws Exception {
         broker.consume(database);
         broker.cancelConsumer();
@@ -91,6 +97,7 @@ class EventBrokerRecoveryTest {
         assertThat(broker.consumerAvailable()).isTrue();
     }
 
+    /** 验证登记失败时即使通道仍打开也不能报告消费可用。 */
     @Test void failedRegistrationCannotLeaveAnOpenChannelFalselyUp() throws Exception {
         when(channel.basicConsume(anyString(), anyBoolean(), any(DeliverCallback.class), any(CancelCallback.class)))
                 .thenThrow(new IOException("unavailable")).thenReturn("consumer-recovered");
@@ -100,6 +107,7 @@ class EventBrokerRecoveryTest {
         assertThat(broker.consumerAvailable()).isTrue();
     }
 
+    /** 验证连接恢复期间关闭组件仍中止客户端并清理消费状态。 */
     @Test void closeDuringRecoveryStopsRecoveryEvenWhenConnectionIsNotOpen() throws Exception {
         broker.consume(database);
         when(connection.isOpen()).thenReturn(false);
@@ -108,6 +116,7 @@ class EventBrokerRecoveryTest {
         assertThat(broker.consumerAvailable()).isFalse();
     }
 
+    /** 验证非法消息直接拒绝到死信，不重入队列、不落库也不确认成功。 */
     @Test void malformedMessageIsDeadLetteredWithoutRequeueOrDatabaseWrite() throws Exception {
         DeliverCallback deliveries = deliveries();
         deliveries.handle("consumer-1", delivery("event-a", "{broken"));
@@ -116,6 +125,7 @@ class EventBrokerRecoveryTest {
         verify(channel, never()).basicAck(7, false);
     }
 
+    /** 验证数据库失败的消息被拒绝且不会发送成功确认。 */
     @Test void failedPersistenceIsRejectedAndNeverAcknowledgedAsSuccess() throws Exception {
         when(database.update(anyString(), eq("event-a"), eq("synthetic"))).thenThrow(new DataAccessResourceFailureException("unavailable"));
         DeliverCallback deliveries = deliveries();
@@ -124,6 +134,7 @@ class EventBrokerRecoveryTest {
         verify(channel, never()).basicAck(7, false);
     }
 
+    /** 登记消费者并捕获真实交付回调，供拒绝路径测试直接触发。 */
     private DeliverCallback deliveries() throws Exception {
         broker.consume(database);
         ArgumentCaptor<DeliverCallback> deliveries = ArgumentCaptor.forClass(DeliverCallback.class);
@@ -131,6 +142,7 @@ class EventBrokerRecoveryTest {
         return deliveries.getValue();
     }
 
+    /** 构造带指定正文、消息标识和固定交付标签的消息夹具。 */
     private static Delivery delivery(String eventId, String body) {
         var properties = new AMQP.BasicProperties.Builder().messageId(eventId).contentType("application/json").build();
         return new Delivery(new Envelope(7, false, "exchange", "event"), properties, body.getBytes(StandardCharsets.UTF_8));

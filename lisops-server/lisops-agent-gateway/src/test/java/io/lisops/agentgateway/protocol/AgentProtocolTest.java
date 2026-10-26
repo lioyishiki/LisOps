@@ -11,16 +11,19 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.Test;
 
+/** 验证共享探针契约、严格 JSON、消息防重放、分片大小与请求关联资源边界。 */
 class AgentProtocolTest {
     private final ObjectMapper json = new ObjectMapper();
     private final VersionRouter router = new VersionRouter();
 
+    /** 验证仓库中的心跳与探测响应样例能被运行时解析器正确识别。 */
     @Test void checkedInAgentFixturesMatchRuntimeParser() throws Exception {
         Path fixtures = Path.of("..", "..", "contracts", "agent", "fixtures");
         assertEquals("HEARTBEAT", router.incoming(Files.readString(fixtures.resolve("heartbeat.json"))).type());
         assertEquals("PROBE_RESPONSE", router.incoming(Files.readString(fixtures.resolve("probe_response.json"))).type());
     }
 
+    /** 逐字段删除并添加额外字段，验证信封必须恰好满足九字段契约。 */
     @Test void strictEnvelopeRequiresAllNineFieldsAndTypedPayloads() throws Exception {
         ObjectNode heartbeat = heartbeat();
         assertEquals("HEARTBEAT", router.incoming(heartbeat.toString()).type());
@@ -33,6 +36,7 @@ class AgentProtocolTest {
         assertThrows(ProtocolFailure.class, () -> router.incoming(heartbeat.toString()));
     }
 
+    /** 验证重复键、未知版本、尾随内容、越界整数及非 UTC 表示均被拒绝。 */
     @Test void malformedDuplicateUnknownVersionAndIntegerRoundingNeverDispatch() throws Exception {
         String normal = heartbeat().toString();
         assertThrows(ProtocolFailure.class, () -> router.incoming(normal.replace("\"protocolVersion\":1", "\"protocolVersion\":1,\"protocolVersion\":1")));
@@ -46,6 +50,7 @@ class AgentProtocolTest {
         assertEquals(9007199254740991L, router.incoming(normal.replace("\"connectionEpoch\":1", "\"connectionEpoch\":9007199254740991")).connectionEpoch());
     }
 
+    /** 验证心跳可声明未知能力，而探测仅能报告当前已启用能力。 */
     @Test void heartbeatCanDeclareUnknownCapabilitiesButProbeOnlyReportsEffectiveCapabilities() throws Exception {
         ObjectNode heartbeat = heartbeat();
         ((ObjectNode) heartbeat.get("payload")).putArray("capabilities").add("PTY").add("HEARTBEAT");
@@ -57,6 +62,7 @@ class AgentProtocolTest {
         assertEquals("PROBE_RESPONSE", router.incoming(heartbeat.toString()).type());
     }
 
+    /** 验证完整帧及多字节分片累计都服从 256 KiB 字节上限。 */
     @Test void byteLimitAppliesToCompleteAndFragmentedUtf8Frames() {
         var guard = new FrameSizeGuard();
         assertEquals(262144, guard.append("a".repeat(262144), true).length());
@@ -69,6 +75,7 @@ class AgentProtocolTest {
         assertEquals(262144, guard.append("a".repeat(131072), true).length());
     }
 
+    /** 验证首序号、严格递增、重复与冲突标识，以及去重窗口淘汰边界。 */
     @Test void sequencesAndMessageIdentityAreBoundedPerConnection() {
         var sequence = new SequenceWindow();
         for (long next : new long[]{1, 2}) sequence.accept(next);
@@ -84,6 +91,7 @@ class AgentProtocolTest {
         messages.accept("message-1", "window expired");
     }
 
+    /** 验证乱序响应正确关联，未知关联拒绝，关闭后全部等待项失败并释放。 */
     @Test void responseCorrelationSupportsReversedOrderAndCloseCleansPendingFutures() throws Exception {
         var registry = new CorrelationRegistry();
         var first = registry.request("first"); var second = registry.request("second");
@@ -93,6 +101,7 @@ class AgentProtocolTest {
         registry.close(); assertTrue(first.isCompletedExceptionally()); assertEquals(0, registry.size());
     }
 
+    /** 验证待响应容量上限和真实超时均能回收登记项。 */
     @Test void correlationTimeoutAndCapacityAlwaysReleaseWaitingEntries() throws Exception {
         var bounded = new CorrelationRegistry();
         for (int index = 0; index < 128; index++) bounded.request("pending-" + index);
@@ -107,11 +116,13 @@ class AgentProtocolTest {
         assertEquals(0, timeout.size());
     }
 
+    /** 在合法心跳夹具上构造指定关联标识的合法探测响应。 */
     private AgentEnvelope response(String correlation) throws Exception {
         ObjectNode response = heartbeat(); response.put("type", "PROBE_RESPONSE"); response.put("correlationId", correlation);
         ((ObjectNode) response.get("payload")).put("nonce", "probe");
         return router.incoming(response.toString());
     }
+    /** 提供符合九字段契约及当前能力集合的基础心跳 JSON。 */
     private ObjectNode heartbeat() throws Exception {
         return (ObjectNode) json.readTree("""
                 {"protocolVersion":1,"messageId":"message-1","agentId":"agent-1","connectionEpoch":1,"sequence":1,

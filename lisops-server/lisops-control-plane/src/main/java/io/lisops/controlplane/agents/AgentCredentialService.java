@@ -12,6 +12,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/** 将一次性注册凭证兑换为探针身份，并验证身份摘要与恢复代际。 */
 @Service
 public class AgentCredentialService {
     private static final Set<String> POLICY = Set.of("BASIC_INFO","HEARTBEAT");
@@ -20,15 +21,18 @@ public class AgentCredentialService {
     private final TrustedRecovery recovery;
     private final AuditWriter audit;
 
+    /** 注入身份存储、一次性凭证消费、恢复权威和事务审计依赖。 */
     public AgentCredentialService(AgentRepository agents, RegistrationCredentialConsumer bootstrap, TrustedRecovery recovery, AuditWriter audit) {
         this.agents=agents; this.bootstrap=bootstrap; this.recovery=recovery; this.audit=audit;
     }
 
+    /** 原子消费一次性引导凭证并创建探针；数据库只保存新凭据摘要。 */
     @Transactional
     public AgentTypes.Identity register(AgentTypes.Registration request) {
         AgentText.requireBounded(request.name(),128);
         var binding=bootstrap.consume(request.hostId(),request.bootstrapToken());
         UUID id=UUID.randomUUID();
+        // 明文只用于此次身份响应；持久层与默认文本输出都不能保存它。
         String secret=SecuritySecrets.randomToken();
         var created=new AgentRepository.NewAgent(id,binding.id(),request,SecuritySecrets.sha256(secret),binding.recoveryGeneration(),effective(request.capabilities()));
         agents.insert(created);
@@ -36,6 +40,7 @@ public class AgentCredentialService {
         return identity(id,binding.recoveryGeneration(),secret);
     }
 
+    /** 校验凭据规范格式、当前恢复代际、撤销状态和恒定时间摘要比对。 */
     @Transactional
     public AgentTypes.Authenticated authenticate(AgentTypes.Authentication request) {
         String generation=recovery.current().generation();
@@ -49,9 +54,12 @@ public class AgentCredentialService {
         return new AgentTypes.Authenticated(agent.id(),agent.hostId(),generation,agent.platform(),agent.capabilities(),secret.credentialVersion());
     }
 
+    /** 仅启用当前策略允许的基础信息与心跳能力，保留声明能力供单独存储。 */
     static List<String> effective(List<String> declared) { return declared.stream().filter(POLICY::contains).distinct().sorted().toList(); }
+    /** 组装包含版本、恢复代际和探针标识的一次性明文凭据响应。 */
     static AgentTypes.Identity identity(UUID id,String generation,String secret) {
         return new AgentTypes.Identity(id,"lisagent1."+generation+"."+id+"."+secret,generation);
     }
+    /** 返回统一身份拒绝错误，避免泄露具体凭据校验失败原因。 */
     static ApiException rejected() { return new ApiException("AGENT_IDENTITY_REJECTED","探针身份无效",HttpStatus.UNAUTHORIZED); }
 }

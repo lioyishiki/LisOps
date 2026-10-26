@@ -16,12 +16,15 @@ import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+/** 首次启动时读取受限的一次性密码文件，成功初始化后删除该文件。 */
 @Component
 public class BootstrapAdminRunner implements ApplicationRunner {
     private final BootstrapAdminService bootstrap;
     private final Environment environment;
+    /** 注入初始化业务与环境配置，仅在首次启动时读取一次性文件。 */
     public BootstrapAdminRunner(BootstrapAdminService bootstrap, Environment environment) { this.bootstrap = bootstrap; this.environment = environment; }
 
+    /** 首次初始化时校验并读取一次性密码文件；删除失败触发事务回滚，避免半完成状态。 */
     @Override
     @Transactional(rollbackFor = IOException.class)
     public void run(ApplicationArguments arguments) throws IOException {
@@ -34,6 +37,7 @@ public class BootstrapAdminRunner implements ApplicationRunner {
         if (bootstrap.initialize(environment.getProperty("lisops.security.bootstrap-username"), password)) Files.delete(file);
     }
 
+    /** 要求绝对路径、普通文件和有限大小，并校验可验证的文件访问权限。 */
     private static void validateFile(Path file) throws IOException {
         if (!file.isAbsolute() || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > 512) {
             throw new IllegalArgumentException("bootstrap password file invalid");
@@ -47,6 +51,7 @@ public class BootstrapAdminRunner implements ApplicationRunner {
         } else validateAcl(file);
     }
 
+    /** 在非 POSIX 文件系统拒绝对非所有者开放的敏感文件权限。 */
     private static void validateAcl(Path file) throws IOException {
         var view = Files.getFileAttributeView(file, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
         if (view == null) throw new IllegalArgumentException("bootstrap password file requires verifiable access controls");

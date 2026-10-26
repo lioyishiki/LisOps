@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run isolated, redacted infrastructure checks over real service protocols."""
+"""基础设施协议检查入口：在隔离项目中执行实际服务协议检查并生成脱敏报告。"""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ CHECKS = {"postgres": postgres, "redis": redis, "rabbitmq": rabbitmq,
           "nacos": nacos, "victoriametrics": victoriametrics, "minio": minio}
 
 
+# 先写同目录临时文件再替换目标，减少报告或夹具状态半写入的风险。
 def write_json(path: Path, document: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
@@ -32,6 +33,7 @@ def write_json(path: Path, document: dict) -> None:
     temporary.replace(path)
 
 
+# 校验运行身份与配置，按模式调度服务检查并汇总安全证据。
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--env-file", type=Path, required=True)
@@ -43,7 +45,7 @@ def main() -> int:
     parser.add_argument("--endpoint-file", type=Path,
                         help="Optional JSON mapping service names to loopback TCP ports and retention_period")
     args = parser.parse_args()
-    # Libraries must never emit HTTP bodies, authentication errors or connection strings.
+    # 禁用第三方日志，避免 HTTP 原文、认证错误或连接串绕过脱敏报告输出。
     logging.disable(logging.CRITICAL)
     if not re.fullmatch(r"lisops-verify-[a-z0-9]{6,32}", args.project):
         parser.error("project must be an isolated lisops-verify- project name")
@@ -85,7 +87,7 @@ def main() -> int:
             except CheckFailure:
                 pass
             except Exception as error:
-                # Deliberately avoid str(error), traceback and raw response content.
+                # 只保留异常类型，异常消息、堆栈和原始响应可能含有凭据。
                 ctx.results.append({"service": service, "check": "protocol_operation",
                                     "passed": False, "evidence": {"error_type": type(error).__name__}})
             invocation.setdefault("service_elapsed_ms", {})[service] = round(

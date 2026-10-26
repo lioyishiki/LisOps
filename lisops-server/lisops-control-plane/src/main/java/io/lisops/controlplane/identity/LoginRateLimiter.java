@@ -8,6 +8,7 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
+/** 用 Redis 原子预留同时约束账户与来源的并发登录尝试。 */
 @Component
 public class LoginRateLimiter {
     private static final DefaultRedisScript<Long> RESERVE = new DefaultRedisScript<>(
@@ -19,7 +20,9 @@ public class LoginRateLimiter {
             "for _,k in ipairs(KEYS) do if redis.call('EXISTS',k)==1 then redis.call('HINCRBY',k,'pending',-1);"
                     + "if ARGV[1]=='failed' then redis.call('HINCRBY',k,'failed',1) end end end; return 1", Long.class);
     private final SecurityRedis redis;
+    /** 注入带环境命名空间的 Redis，以原子脚本维护双维度限流。 */
     public LoginRateLimiter(SecurityRedis redis) { this.redis = redis; }
+    /** 同时为账户和来源原子预留尝试名额，将在途请求计入五次上限。 */
     public List<String> reserve(String username, String source) {
         List<String> keys = List.of("login-limit:account:" + SecuritySecrets.sha256(username),
                 "login-limit:source:" + SecuritySecrets.sha256(source));
@@ -28,6 +31,8 @@ public class LoginRateLimiter {
         }
         return keys;
     }
+    /** 结束预留并增加失败计数，防止并发请求绕过失败窗口。 */
     public void failed(List<String> reservation) { redis.eval(FINISH, reservation, "failed"); }
+    /** 结束成功请求的预留，不增加窗口失败数。 */
     public void succeeded(List<String> reservation) { redis.eval(FINISH, reservation, "success"); }
 }

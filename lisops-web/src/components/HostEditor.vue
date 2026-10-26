@@ -1,4 +1,5 @@
 <script setup lang="ts">
+// 主机编辑入口：复用同一表单创建资产或携带版本号更新已有资产。
 import { reactive } from 'vue';
 import { request } from '../api/client';
 import { useOperation } from '../composables/operation';
@@ -18,6 +19,7 @@ const form = reactive({
   groupId: props.host?.groupId ?? ''
 });
 
+/** 创建主机或携带已有版本更新主机，保存成功后通知列表刷新。 */
 function saveHost(): void {
   void execute(async () => {
     const payload = { ...form, groupId: form.groupId || null };

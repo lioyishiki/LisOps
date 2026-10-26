@@ -30,11 +30,13 @@ var payloadValidators = map[string]func(Envelope) error{
 	"PROBE_RESPONSE":   validateProbeResponse,
 }
 
+// Ready 承载网关为当前连接确认的正式心跳周期和恢复代际。
 type Ready struct {
 	HeartbeatSeconds   uint64 `json:"heartbeatSeconds"`
 	RecoveryGeneration string `json:"recoveryGeneration"`
 }
 
+// BasicInfo 承载探针平台、主机名、版本和能力声明，不包含命令执行或文件访问能力。
 type BasicInfo struct {
 	Platform     string   `json:"platform"`
 	Hostname     string   `json:"hostname"`
@@ -42,19 +44,23 @@ type BasicInfo struct {
 	Capabilities []string `json:"capabilities"`
 }
 
+// ProbeRequest 承载平台随机值，用于确认响应属于本次连通探测。
 type ProbeRequest struct {
 	Nonce string `json:"nonce"`
 }
 
+// ProbeResponse 承载基础信息和原样返回的随机值，由关联 ID 绑定到探测请求。
 type ProbeResponse struct {
 	BasicInfo
 	Nonce string `json:"nonce"`
 }
 
+// HeartbeatAck 承载平台接收心跳的 UTC 时间，供探针确认当前连接仍有效。
 type HeartbeatAck struct {
 	ReceivedAt string `json:"receivedAt"`
 }
 
+// Decode 在消息边界校验大小、严格字段和九字段信封，再验证协议语义。
 func Decode(encoded []byte) (Envelope, error) {
 	var envelope Envelope
 	if len(encoded) > MaxFrameBytes {
@@ -75,6 +81,7 @@ func Decode(encoded []byte) (Envelope, error) {
 	return envelope, Validate(envelope)
 }
 
+// Validate 验证协议版本、标识、UTC 时间和安全整数，随后按消息类型校验负载。
 func Validate(envelope Envelope) error {
 	if envelope.ProtocolVersion != Version || !ValidID(envelope.MessageID) || !ValidID(envelope.AgentID) {
 		return errors.New("INVALID_ENVELOPE")
@@ -88,13 +95,16 @@ func Validate(envelope Envelope) error {
 	return validatePayload(envelope)
 }
 
+// ValidID 判断消息、探针或关联标识是否满足协议允许的字符与长度。
 func ValidID(candidate string) bool { return identifier.MatchString(candidate) }
 
+// ValidUTC 同时校验真实日期时间与 Z 结尾格式，拒绝非 UTC 或非约定精度的时间。
 func ValidUTC(candidate string) bool {
 	_, err := time.Parse(time.RFC3339Nano, candidate)
 	return err == nil && timestampPattern.MatchString(candidate)
 }
 
+// NewMessageID 用密码学随机源生成消息标识，避免不同连接间发生可预测的重复。
 func NewMessageID() (string, error) {
 	var entropy [16]byte
 	if _, err := rand.Read(entropy[:]); err != nil {
@@ -103,8 +113,10 @@ func NewMessageID() (string, error) {
 	return hex.EncodeToString(entropy[:]), nil
 }
 
+// safePositive 限制序列与代次为正安全整数，确保 Java、Go、JSON 客户端精确互通。
 func safePositive(integer uint64) bool { return integer > 0 && integer <= MaxSafeInteger }
 
+// validatePayload 只分派协议明确支持的消息类型，拒绝扩展或未知操作。
 func validatePayload(envelope Envelope) error {
 	validator, supported := payloadValidators[envelope.Type]
 	if !supported {
@@ -113,6 +125,7 @@ func validatePayload(envelope Envelope) error {
 	return validator(envelope)
 }
 
+// validateReady 校验 READY 的十秒正式心跳、恢复代际及无关联请求约束。
 func validateReady(envelope Envelope) error {
 	var ready Ready
 	if err := strictjson.Decode(envelope.Payload, &ready); err != nil || ready.HeartbeatSeconds != 10 || !ValidGeneration(ready.RecoveryGeneration) || envelope.CorrelationID != nil {
@@ -121,6 +134,7 @@ func validateReady(envelope Envelope) error {
 	return nil
 }
 
+// validateHeartbeat 校验心跳基础信息，并禁止把主动心跳伪装为关联响应。
 func validateHeartbeat(envelope Envelope) error {
 	var basic BasicInfo
 	if err := strictjson.Decode(envelope.Payload, &basic); err != nil || !validBasic(basic) || envelope.CorrelationID != nil {
@@ -129,6 +143,7 @@ func validateHeartbeat(envelope Envelope) error {
 	return nil
 }
 
+// validateAck 校验平台接收时间，并要求 ACK 关联一个先前心跳。
 func validateAck(envelope Envelope) error {
 	var ack HeartbeatAck
 	if err := strictjson.Decode(envelope.Payload, &ack); err != nil || !ValidUTC(ack.ReceivedAt) || envelope.CorrelationID == nil {
@@ -137,6 +152,7 @@ func validateAck(envelope Envelope) error {
 	return nil
 }
 
+// validateProbeRequest 校验探测随机值，并要求请求本身没有响应关联标识。
 func validateProbeRequest(envelope Envelope) error {
 	var probe ProbeRequest
 	if err := strictjson.Decode(envelope.Payload, &probe); err != nil || !nonce.MatchString(probe.Nonce) || envelope.CorrelationID != nil {
@@ -145,6 +161,7 @@ func validateProbeRequest(envelope Envelope) error {
 	return nil
 }
 
+// validateProbeResponse 校验探测基础信息、有效能力和随机值，并要求关联原请求。
 func validateProbeResponse(envelope Envelope) error {
 	var probe ProbeResponse
 	if err := strictjson.Decode(envelope.Payload, &probe); err != nil || !validBasic(probe.BasicInfo) || !effectiveCapabilities(probe.Capabilities) || !nonce.MatchString(probe.Nonce) || envelope.CorrelationID == nil {
@@ -153,6 +170,7 @@ func validateProbeResponse(envelope Envelope) error {
 	return nil
 }
 
+// validBasic 校验平台、文本和不重复的能力声明，限制声明规模而不自动启用未知能力。
 func validBasic(basic BasicInfo) bool {
 	if basic.Platform != "linux-amd64" && basic.Platform != "windows-amd64" {
 		return false
@@ -170,8 +188,10 @@ func validBasic(basic BasicInfo) bool {
 	return true
 }
 
+// ValidGeneration 判断恢复代际是否为固定长度的 URL 安全标识。
 func ValidGeneration(candidate string) bool { return generation.MatchString(candidate) }
 
+// effectiveCapabilities 限制探测响应只携带当前实现的两类有效能力。
 func effectiveCapabilities(capabilities []string) bool {
 	if len(capabilities) > 2 {
 		return false
@@ -184,6 +204,7 @@ func effectiveCapabilities(capabilities []string) bool {
 	return true
 }
 
+// safeText 按 Unicode 字符数限制非空文本，并拒绝控制字符进入协议内容。
 func safeText(candidate string, maximum int) bool {
 	if strings.TrimSpace(candidate) == "" || utf8.RuneCountInString(candidate) > maximum {
 		return false

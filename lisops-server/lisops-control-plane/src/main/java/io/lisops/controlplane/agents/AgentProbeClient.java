@@ -17,15 +17,18 @@ import okhttp3.RequestBody;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
+/** 通过服务发现调用探针网关，验证返回的随机挑战和连接代际。 */
 @Component
 public class AgentProbeClient {
     private final ServiceRegistry registry;
     private final AgentServiceProperties properties;
     private final ObjectMapper json;
     private final BoundedHttpTransport transport=new BoundedHttpTransport(Duration.ofSeconds(8),Duration.ofSeconds(2),65536);
+    /** 注入服务发现、内部通信配置和 JSON 编解码器。 */
     public AgentProbeClient(ServiceRegistry registry,AgentServiceProperties properties,ObjectMapper json) {
         this.registry=registry; this.properties=properties; this.json=json;
     }
+    /** 发起有超时和响应大小限制的随机挑战，发现或传输失败时返回统一不可用错误。 */
     public AgentTypes.Probe probe(UUID agentId) {
         try {
             String nonce=UUID.randomUUID().toString();
@@ -35,6 +38,7 @@ public class AgentProbeClient {
         } catch (NacosException | IOException failure) { throw unavailable(); }
     }
 
+    /** 从注册中心选择探针网关，并附内部服务身份发送探针标识和随机挑战。 */
     private Request request(UUID agentId,String nonce) throws IOException,NacosException {
         var gateways=registry.instances("agent-gateway");
         if (gateways.isEmpty()) throw unavailable();
@@ -44,6 +48,7 @@ public class AgentProbeClient {
                 .header("X-Lisops-Agent-Service-Token",properties.serviceToken()).post(RequestBody.create(body,MediaType.get("application/json"))).build();
     }
 
+    /** 验证挑战原样返回、探针标识及连接代际，剥离内部挑战字段后映射公开结果。 */
     private AgentTypes.Probe response(UUID agentId,String nonce,byte[] reply) throws IOException {
         var node=json.readTree(reply);
         if (node==null || !node.isObject() || !nonce.equals(node.path("nonce").asText())) throw unavailable();
@@ -52,6 +57,8 @@ public class AgentProbeClient {
         if (!agentId.equals(probe.agentId()) || probe.connectionEpoch()<1 || probe.connectionEpoch()>9007199254740991L) throw unavailable();
         return probe;
     }
+    /** 将路由、连接或协议失败统一映射为暂不可用错误。 */
     private static ApiException unavailable() { return new ApiException("AGENT_ROUTE_UNAVAILABLE","探针离线或连接路由暂时不可用",HttpStatus.SERVICE_UNAVAILABLE); }
+    /** 组件销毁时关闭 HTTP 连接池与传输资源。 */
     @PreDestroy public void close() { transport.close(); }
 }

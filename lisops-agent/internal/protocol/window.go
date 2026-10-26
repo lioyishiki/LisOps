@@ -5,13 +5,14 @@ import (
 	"errors"
 )
 
-// Window is scoped to one authenticated connection and bounds retained IDs.
+// Window 保存单条已鉴权连接的序列与有限消息指纹，阻止重放并控制内存占用。
 type Window struct {
 	lastSequence uint64
 	fingerprints map[string][32]byte
 	order        []string
 }
 
+// Accept 以连接内序列和最近消息指纹拒绝重放及同 ID 异内容，最多保留一千零二十四条记录。
 func (window *Window) Accept(envelope Envelope, encoded []byte) error {
 	if window.fingerprints == nil {
 		window.fingerprints = make(map[string][32]byte)
@@ -23,6 +24,7 @@ func (window *Window) Accept(envelope Envelope, encoded []byte) error {
 		}
 		return errors.New("DUPLICATE_MESSAGE")
 	}
+	// 新连接首帧必须为一，后续只接受递增值；旧 ID 淘汰后仍由序列阻止回放。
 	if envelope.Sequence <= window.lastSequence || window.lastSequence == 0 && envelope.Sequence != 1 {
 		return errors.New("INVALID_SEQUENCE")
 	}

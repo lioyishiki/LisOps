@@ -19,6 +19,7 @@ import (
 	"time"
 )
 
+// TestStrictConfigAndTLSEndpoints 验证严格配置拒绝明文端点、重复字段、查询参数与不支持的安全开关。
 func TestStrictConfigAndTLSEndpoints(t *testing.T) {
 	valid := `{"registrationUrl":"https://control.example/agent/v1/register","gatewayUrl":"wss://gateway.example/agent/v1/connect","hostId":"host-1","name":"node","identityFile":"identity.json","bootstrapTokenFile":"bootstrap.token","caFile":"ca.pem"}`
 	path := filepath.Join(t.TempDir(), "agent.json")
@@ -45,6 +46,7 @@ func TestStrictConfigAndTLSEndpoints(t *testing.T) {
 	}
 }
 
+// TestRealTLSValidation 通过真实 TLS 握手验证可信、未知 CA、主机名错误和证书过期场景。
 func TestRealTLSValidation(t *testing.T) {
 	for _, scenario := range []struct {
 		name    string
@@ -87,6 +89,7 @@ func TestRealTLSValidation(t *testing.T) {
 	}
 }
 
+// testCertificate 生成指定域名与有效期的测试证书，供 TLS 正反例独立使用。
 func testCertificate(t *testing.T, dns string, expired bool) (tls.Certificate, []byte) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

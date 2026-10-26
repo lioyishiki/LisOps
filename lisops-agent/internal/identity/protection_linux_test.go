@@ -6,6 +6,7 @@ import (
 	"testing"
 )
 
+// TestLinuxRejectsBroadPermissions 验证 Linux 身份默认权限为 0600，并拒绝允许组读取的文件。
 func TestLinuxRejectsBroadPermissions(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "identity.json")
 	if err := Store(path, testIdentity("A")); err != nil {

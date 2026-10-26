@@ -9,10 +9,12 @@ import (
 	"testing"
 )
 
+// heartbeatFixture 提供包含最大安全连接代次的合法心跳，用于协议边界测试。
 func heartbeatFixture() []byte {
 	return []byte(`{"protocolVersion":1,"messageId":"message-1","agentId":"agent-1","connectionEpoch":9007199254740991,"sequence":1,"correlationId":null,"type":"HEARTBEAT","sentAt":"2026-10-26T01:02:03Z","payload":{"platform":"windows-amd64","hostname":"host","agentVersion":"0.4.0","capabilities":["BASIC_INFO","HEARTBEAT"]}}`)
 }
 
+// TestEnvelopeRequiredFieldsAndIntegerBoundaries 验证信封字段、整数、类型、时间、能力和严格 JSON 的拒绝边界。
 func TestEnvelopeRequiredFieldsAndIntegerBoundaries(t *testing.T) {
 	fixture := heartbeatFixture()
 	if _, err := Decode(fixture); err != nil {
@@ -57,6 +59,7 @@ func TestEnvelopeRequiredFieldsAndIntegerBoundaries(t *testing.T) {
 	}
 }
 
+// TestSharedProtocolFixtures 验证五类共享消息样例均可由 Go 运行时按同一契约解码。
 func TestSharedProtocolFixtures(t *testing.T) {
 	paths, err := filepath.Glob("../../../contracts/agent/fixtures/*.json")
 	if err != nil || len(paths) != 5 {
@@ -73,6 +76,7 @@ func TestSharedProtocolFixtures(t *testing.T) {
 	}
 }
 
+// TestFrameSizeBoundary 验证完整消息大小上限可接受，超过一字节即拒绝。
 func TestFrameSizeBoundary(t *testing.T) {
 	fixture := heartbeatFixture()
 	boundary := append(fixture, bytes.Repeat([]byte(" "), MaxFrameBytes-len(fixture))...)
@@ -84,6 +88,7 @@ func TestFrameSizeBoundary(t *testing.T) {
 	}
 }
 
+// TestWindowDetectsReplayAndRetainsBoundedIDs 验证重放和同 ID 异内容拒绝、缓存有界，以及新连接从序列一开始。
 func TestWindowDetectsReplayAndRetainsBoundedIDs(t *testing.T) {
 	var window Window
 	envelope, _ := Decode(heartbeatFixture())

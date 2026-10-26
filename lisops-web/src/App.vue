@@ -1,4 +1,5 @@
 <script setup lang="ts">
+// 应用外壳入口：恢复浏览器会话，并按当前动作权限展示可访问的业务页面。
 import { computed, onMounted, ref, watch } from 'vue';
 import OperationFeedback from './components/OperationFeedback.vue';
 import { useOperation } from './composables/operation';
@@ -23,6 +24,7 @@ const sections = computed(() =>
   ].filter((section) => can(section.action))
 );
 
+// 权限改变后重新选择可访问页，避免导航停留在已失去权限的区域。
 watch(sections, (available) => {
   if (!available.some((section) => section.id === activeTab.value))
     activeTab.value = available[0]?.id ?? '';

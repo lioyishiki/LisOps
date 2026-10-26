@@ -6,6 +6,7 @@ import (
 	"time"
 )
 
+// TestBackoffGrowthBoundsAndReset 验证指数退避的增长、上下界及成功后重置行为。
 func TestBackoffGrowthBoundsAndReset(t *testing.T) {
 	backoff := &Backoff{random: func() float64 { return 0.5 }}
 	expected := []time.Duration{1, 2, 4, 8, 16, 32, 60}
@@ -25,6 +26,7 @@ func TestBackoffGrowthBoundsAndReset(t *testing.T) {
 	}
 }
 
+// TestCanceledBackoffReturnsImmediately 验证取消可立即中断最长退避，避免关闭时等待完整重试间隔。
 func TestCanceledBackoffReturnsImmediately(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

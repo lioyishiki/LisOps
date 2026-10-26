@@ -9,6 +9,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+/** 协调密码验证、登录限流、数据库会话权威和登录审计。 */
 @Service
 public class AuthenticationService {
     private final IdentityRepository identities;
@@ -17,25 +18,34 @@ public class AuthenticationService {
     private final LoginDependencies dependencies;
     private final String unknownHash;
 
+    /** 注入认证依赖并生成未知账户替代摘要，使不存在账户同样执行密码派生。 */
     public AuthenticationService(IdentityRepository identities, PasswordHasher hasher, LoginRateLimiter limiter, LoginDependencies dependencies) {
         this.identities = identities; this.hasher = hasher; this.limiter = limiter; this.dependencies = dependencies;
         unknownHash = hasher.hash(SecuritySecrets.randomToken());
     }
+    /** 承载服务端登录校验所需的账户、密码与来源，避免凭据进入日志。 */
     public record LoginIdentity(String username, String password, String source) {
+        /** 仅输出安全标识与脱敏占位，避免秘密被默认日志或调试文本泄露。 */
         @Override public String toString() { return "LoginIdentity[REDACTED]"; }
     }
+    /** 携带新会话与认证主体供 HTTP 边界设置 Cookie，禁止直接输出敏感文本。 */
     public record LoginResult(BrowserSessions.Issued session, SecurityAccess.Principal principal) {
+        /** 仅输出安全标识与脱敏占位，避免秘密被默认日志或调试文本泄露。 */
         @Override public String toString() { return "LoginResult[REDACTED]"; }
     }
+    /** 统一公开登录失败原因，防止暴露账户存在性和锁定细节。 */
     public static class LoginRejected extends ApiException {
+        /** 创建固定认证失败响应，避免区分未知账户、错密、禁用或锁定。 */
         public LoginRejected() { super("AUTH_FAILED", "账号或密码错误，或当前无法登录", HttpStatus.UNAUTHORIZED); }
     }
 
+    /** 预留限流名额并验证密码，原子保存数据库会话和审计；失败计数按拒绝异常保留。 */
     @Transactional(noRollbackFor = LoginRejected.class)
     public LoginResult login(LoginIdentity request) {
         String generation = dependencies.recovery().current().generation();
         var reservation = limiter.reserve(request.username(), request.source());
         var account = identities.accountForLogin(request.username());
+        // 未知账户也执行真实派生，减少通过认证耗时推断账户是否存在的差异。
         boolean passwordMatches = hasher.matches(request.password(), account == null ? unknownHash : account.passwordHash());
         if (!eligible(account, generation) || !passwordMatches) {
             reject(account, generation);
@@ -52,6 +62,7 @@ public class AuthenticationService {
                 java.util.Set.copyOf(identities.permissions(account.id())), generation));
     }
 
+    /** 校验启用状态、恢复代际与锁定边界，到达解锁时间才重置失败计数。 */
     private boolean eligible(IdentityRepository.Account account, String generation) {
         if (account == null || !account.enabled() || !account.generation().equals(generation)) return false;
         if (account.lockedUntil() == null) return true;
@@ -59,6 +70,7 @@ public class AuthenticationService {
         identities.resetExpiredLock(account.id());
         return true;
     }
+    /** 仅对当前有效且未锁定账户累计失败，并独立记录不暴露账户存在性的拒绝审计。 */
     private void reject(IdentityRepository.Account account, String generation) {
         if (account != null && account.enabled() && account.generation().equals(generation)
                 && (account.lockedUntil() == null || !dependencies.clock().instant().isBefore(account.lockedUntil()))) {
@@ -68,14 +80,16 @@ public class AuthenticationService {
         dependencies.audit().denied("anonymous", "auth:login", "session", "FAILURE");
     }
 
+    /** 登记事务回调，避免数据库回滚后遗留的 Redis 会话继续占用资源。 */
     private void revokeIfRolledBack(BrowserSessions.Issued issued) {
         if (!TransactionSynchronizationManager.isSynchronizationActive()) return;
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            /** 事务未提交时撤销新 Redis 令牌；撤销暂失败仍由缺失数据库权威阻断认证。 */
             @Override public void afterCompletion(int status) {
                 if (status == STATUS_COMMITTED) return;
                 try { dependencies.sessions().revoke(issued.token()); }
                 catch (ApiException unavailable) {
-                    // Missing PG session authority already denies this token; cleanup can await its bounded Redis TTL.
+                    // 数据库中缺失会话权威已足以拒绝该令牌，Redis 残留可等待有限 TTL 到期清理。
                     org.slf4j.LoggerFactory.getLogger(AuthenticationService.class).warn("event=orphan_session_cleanup_pending");
                 }
             }

@@ -1,4 +1,4 @@
-"""Database and cache protocol assertions with restart-persistent fixtures."""
+"""数据库与缓存协议检查：用隔离夹具验证认证、版本及重启持久性。"""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import time
 from common import Context, digest
 
 
+# 检查 PostgreSQL 连接、错误认证和版本，并管理本轮持久化验证数据。
 def postgres(ctx: Context) -> None:
     import psycopg
     from psycopg import sql
@@ -50,7 +51,7 @@ def postgres(ctx: Context) -> None:
                     with psycopg.connect(**(args | {"password": "invalid-" + ctx.token})):
                         pass
                 except psycopg.OperationalError as error:
-                    # SQLSTATE is not guaranteed by libpq authentication failures.
+                    # libpq 认证失败不保证提供 SQLSTATE，使用受限异常属性判断失败。
                     rejected = "password authentication failed" in str(error).lower()
                 ctx.check(service, "wrong_password_rejected", rejected)
                 ctx.mark_prepared(service, table=table, payload_sha256=digest(ctx.payload))
@@ -64,6 +65,7 @@ def postgres(ctx: Context) -> None:
                       rows=len(rows), sha256=digest(actual))
 
 
+# 检查 Redis 认证、版本及持久化配置，并按模式验证本轮键值。
 def redis(ctx: Context) -> None:
     import redis as library
 
@@ -106,7 +108,7 @@ def redis(ctx: Context) -> None:
             ctx.check(service, "ttl_expires_within_five_seconds",
                       ctx.wait_until(lambda: not connection.exists(expiring), timeout=5),
                       ttl_seconds=3, elapsed_ms=round((time.monotonic() - start) * 1000))
-            # appendfsync=everysec needs one flush interval before the orchestrator restarts.
+            # everysec 刷盘需要至少一个周期，等待后再交给编排器重启，避免把未刷盘当成数据丢失。
             time.sleep(1.2)
             ctx.mark_prepared(service, key=persistent, payload_sha256=digest(ctx.payload))
         else:

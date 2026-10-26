@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reject high-confidence secrets in Git index text or an explicit directory."""
+"""敏感信息扫描入口：检查 Git 暂存文本或指定目录中的高置信度凭据。"""
 
 import argparse
 import base64
@@ -21,10 +21,12 @@ TOKEN_PATTERNS = {
 ASSIGNMENT = re.compile(r'''(?im)^\s*["']?(?:[A-Z0-9_.-]*[_-])?(?:password|passwd|pass|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)["']?\s*[:=]\s*["']([^"'\r\n]{20,})["']''')
 
 
+# 识别允许公开的环境变量引用和凭据占位符。
 def is_placeholder(assigned: str) -> bool:
     return assigned.startswith(("${", "<", "CHANGE_ME", "REPLACE_ME", "YOUR_")) or assigned in {"NOT_IMPLEMENTED", "NOT_CONFIGURED"}
 
 
+# 匹配令牌、私钥和明文凭据赋值，只返回命中的规则名称。
 def inspect_secrets(relative_path: str, content: str) -> list[str]:
     reasons = [reason for reason, pattern in TOKEN_PATTERNS.items() if pattern.search(content)]
     if any(not is_placeholder(match[1]) for match in ASSIGNMENT.finditer(content)):
@@ -32,6 +34,7 @@ def inspect_secrets(relative_path: str, content: str) -> list[str]:
     return reasons
 
 
+# 使用合成凭据验证扫描入口确实拒绝违规文本，并清理临时文件。
 def negative_self_test() -> dict:
     fixture = ROOT / ".build/security-negative" / f"secret-{uuid.uuid4().hex}.txt"
     report_path = fixture.with_suffix(".report.json")
@@ -52,6 +55,7 @@ def negative_self_test() -> dict:
     return {"status": "PASS" if passed else "FAIL", "rejectedExitCode": completed.returncode, "detectedReasons": detected, "fixtureRemoved": not fixture.exists() and not report_path.exists()}
 
 
+# 解析扫描来源，执行敏感信息检查并按报告结果设置退出状态。
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()

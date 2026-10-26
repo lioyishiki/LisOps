@@ -1,4 +1,4 @@
-"""Configuration, time-series and signed object-store checks."""
+"""配置、时序与对象存储协议检查：验证认证、版本及隔离夹具的重启持久性。"""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import urllib.parse
 from common import Context, digest, form, json_body, request
 
 
+# 检查 Nacos 认证和接口兼容性，并按模式准备、核对或清理隔离配置。
 def nacos(ctx: Context) -> None:
     service = "nacos"
     username = ctx.secret("NACOS_ADMIN_USERNAME")
@@ -18,6 +19,7 @@ def nacos(ctx: Context) -> None:
     headers = {"Content-Type": "application/x-www-form-urlencoded"}
     login_paths = ("/nacos/v1/auth/login", "/nacos/v3/auth/user/login")
 
+    # 提交登录请求，读取用于后续认证检查的响应。
     def login() -> str | None:
         for path in login_paths:
             status, body = request(ctx.url(service, path), method="POST", headers=headers,
@@ -75,11 +77,11 @@ def nacos(ctx: Context) -> None:
     group = "LISOPS_CHECK"
     arguments = {"dataId": data_id, "group": group}
     config_path = "/nacos/v1/cs/configs"
-    # Detect compatibility API without writing any configuration.
+    # 先通过读取请求探测兼容接口，不在版本探测时写入配置。
     status, _ = request(ctx.url(service, config_path) + "?" +
                         urllib.parse.urlencode(arguments | auth))
     if status == 404:
-        # A missing v1 config is also 404; distinguish route absence by the error body.
+        # 配置不存在也会返回 404，须结合错误体区分路由缺失。
         _, missing_body = request(ctx.url(service, config_path) + "?" +
                                   urllib.parse.urlencode(arguments | auth))
         if b"config data not exist" not in missing_body.lower():
@@ -88,9 +90,10 @@ def nacos(ctx: Context) -> None:
             if status2 != 404 or b'"code"' in body2:
                 config_path = "/nacos/v3/admin/cs/config"
     if config_path.endswith("/config"):
-        # The administrative v3 API renamed the v1 group/tenant parameters.
+        # v3 管理接口调整了 v1 的分组和租户参数名称，调用时需按接口版本映射。
         arguments = {"dataId": data_id, "groupName": group, "namespaceId": "public"}
 
+    # 按探测出的接口版本转换参数并发送配置请求。
     def config_call(method: str = "GET", values=None, credentials=auth):
         values = arguments | (values or {}) | credentials
         target = ctx.url(service, config_path)
@@ -98,6 +101,7 @@ def nacos(ctx: Context) -> None:
             return request(target + "?" + urllib.parse.urlencode(values), method=method)
         return request(target, method=method, headers=headers, data=form(values))
 
+    # 从不同版本接口响应中提取配置值。
     def configuration_value(body: bytes) -> bytes:
         if config_path.endswith("/configs"):
             return body
@@ -142,6 +146,7 @@ def nacos(ctx: Context) -> None:
               status == 200 and actual == ctx.payload, http_status=status, sha256=digest(actual))
 
 
+# 检查 VictoriaMetrics 版本和保留策略，验证历史合成样本可查询及持久化。
 def victoriametrics(ctx: Context) -> None:
     service = "victoriametrics"
     status, _ = request(ctx.url(service, "/health"))
@@ -162,15 +167,14 @@ def victoriametrics(ctx: Context) -> None:
               expected=expected, actual=actual)
     selector = 'lisops_infrastructure_fixture{run="' + ctx.token + '"}'
     if ctx.mode == "cleanup":
-        # Keep historical samples identifiable; do not enable unrestricted deletion APIs.
+        # 保留可识别的历史合成样本，不为清理夹具开放无范围限制的删除接口。
         ctx.check(service, "fixture_series_identified", True, selector=selector,
                   cleanup_policy="retained_with_unique_run_label")
         return
     fixture = ctx.fixture(service)
     if ctx.mode == "prepare":
-        # VM intentionally delays queries near "now" by its search latency offset.
-        # A fixed one-minute-old synthetic sample tests persistence without changing
-        # that service setting or mistaking delayed visibility for data loss.
+        # 服务查询对接近当前时刻的样本有可见性延迟；使用一分钟前的固定合成样本，
+        # 避免改动服务配置或将延迟误判为持久化丢失。
         timestamp_ms = time.time_ns() // 1_000_000 - 60_000
         line = f"{selector} 42 {timestamp_ms}\n".encode()
         status, _ = request(ctx.url(service, "/api/v1/import/prometheus"), method="POST",
@@ -186,6 +190,7 @@ def victoriametrics(ctx: Context) -> None:
         ctx.require_prepared(service)
     result = []
 
+    # 查询本轮时序并比较返回样本的时间戳和值。
     def found() -> bool:
         nonlocal result
         status, body = request(ctx.url(service, "/api/v1/query") + "?" +
@@ -201,6 +206,7 @@ def victoriametrics(ctx: Context) -> None:
               ctx.wait_until(found, timeout=15), series=len(result), value_sha256=digest("42"))
 
 
+# 用签名 S3 协议检查 MinIO 认证、版本和隔离对象的持久性。
 def minio(ctx: Context) -> None:
     import boto3
     from botocore.config import Config

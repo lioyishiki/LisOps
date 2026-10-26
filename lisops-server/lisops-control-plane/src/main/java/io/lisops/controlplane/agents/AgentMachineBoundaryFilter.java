@@ -20,14 +20,17 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
+/** 在控制面入口校验机器请求的传输、服务身份和请求体边界。 */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE+25)
 public class AgentMachineBoundaryFilter extends OncePerRequestFilter {
     private final AgentServiceProperties properties;
     private final HandlerExceptionResolver errors;
+    /** 注入机器通信安全配置和统一异常响应解析器。 */
     public AgentMachineBoundaryFilter(AgentServiceProperties properties,@Qualifier("handlerExceptionResolver") HandlerExceptionResolver errors) {
         this.properties=properties; this.errors=errors;
     }
+    /** 仅对探针机器路由应用安全校验与流式请求体限长，并禁止缓存响应。 */
     @Override protected void doFilterInternal(HttpServletRequest request,HttpServletResponse response,FilterChain chain) throws ServletException,IOException {
         try {
             String path=ApiRequestPath.canonical(request);
@@ -37,6 +40,7 @@ public class AgentMachineBoundaryFilter extends OncePerRequestFilter {
             chain.doFilter(new BoundedServletRequest(request,65536),response);
         } catch (ApiException denied) { errors.resolveException(request,response,null,denied); }
     }
+    /** 强制 TLS、单一服务身份和无浏览器来源的 JSON POST；明文仅允许显式内部回环。 */
     private void requireBoundary(HttpServletRequest request,String path) {
         boolean internal=path.startsWith("/internal/");
         boolean loopback=Set.of("127.0.0.1","::1","0:0:0:0:0:0:0:1").contains(request.getRemoteAddr());
@@ -50,5 +54,6 @@ public class AgentMachineBoundaryFilter extends OncePerRequestFilter {
             if (!MediaType.APPLICATION_JSON.isCompatibleWith(MediaType.parseMediaType(request.getContentType()))) throw rejected();
         } catch (org.springframework.http.InvalidMediaTypeException invalid) { throw rejected(); }
     }
+    /** 对机器请求边界失败返回固定拒绝错误，不回显身份材料。 */
     private static ApiException rejected() { return new ApiException("AGENT_REQUEST_REJECTED","探针请求安全校验失败",HttpStatus.FORBIDDEN); }
 }

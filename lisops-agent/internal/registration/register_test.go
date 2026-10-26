@@ -18,6 +18,7 @@ import (
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/strictjson"
 )
 
+// TestRegistrationOverTrustedHTTPS 验证真实可信 HTTPS 注册保留请求字段，并返回完全匹配的正式身份。
 func TestRegistrationOverTrustedHTTPS(t *testing.T) {
 	generation := strings.Repeat("A", 43)
 	agentID := "00000000-0000-4000-8000-000000000001"
@@ -66,6 +67,7 @@ func TestRegistrationOverTrustedHTTPS(t *testing.T) {
 	}
 }
 
+// TestDuplicateAndWrongIdentityResponseRejected 验证重复身份字段在注册响应解码边界被拒绝。
 func TestDuplicateAndWrongIdentityResponseRejected(t *testing.T) {
 	var enrolled identity.Identity
 	if err := strictjson.Decode([]byte(`{"agentId":"one","agentId":"two","credential":"secret","recoveryGeneration":"none"}`), &enrolled); err == nil {

@@ -10,9 +10,11 @@ import org.springframework.boot.env.EnvironmentPostProcessor;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.ConfigurableEnvironment;
 
+/** 在配置绑定之前验证必要运行属性，启动失败时仅报告字段与约束。 */
 public class RuntimeEnvironmentValidator implements EnvironmentPostProcessor, Ordered {
     private static final Set<String> ROLES = Set.of("api-gateway", "control-plane", "agent-gateway", "task-worker");
 
+    /** 校验角色、实例、环境、监听和 AI 配置；启用数据库时再验证数据库边界。 */
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
         require(ROLES.contains(environment.getProperty("lisops.role", "")), "lisops.role", "known role required");
@@ -27,6 +29,7 @@ public class RuntimeEnvironmentValidator implements EnvironmentPostProcessor, Or
         }
     }
 
+    /** 验证 PostgreSQL 地址、隔离的运行与迁移账号及连接和锁预算。 */
     private static void database(ConfigurableEnvironment environment) {
         require(environment.getProperty("lisops.database.url", "").matches("jdbc:postgresql://[^\\s]+"),
                 "lisops.database.url", "PostgreSQL JDBC address required");
@@ -47,6 +50,7 @@ public class RuntimeEnvironmentValidator implements EnvironmentPostProcessor, Or
         }
     }
 
+    /** 要求显式主机和端口的 HTTP(S) 原点，禁止把认证、查询或路径放入 AI 目标。 */
     private static void aiTarget(String address) {
         try {
             URI target = URI.create(address);
@@ -60,6 +64,7 @@ public class RuntimeEnvironmentValidator implements EnvironmentPostProcessor, Or
         }
     }
 
+    /** 读取并校验整数字段的闭区间，格式错误只暴露字段约束。 */
     private static void integer(ConfigurableEnvironment environment, String field, int minimum, int maximum) {
         try {
             int configured = Integer.parseInt(environment.getProperty(field, ""));
@@ -69,6 +74,7 @@ public class RuntimeEnvironmentValidator implements EnvironmentPostProcessor, Or
         }
     }
 
+    /** 解析配置时长并限制毫秒范围，拒绝负值、溢出及非法格式。 */
     private static void duration(ConfigurableEnvironment environment, String field, long minimum, long maximum) {
         try {
             Duration configured = DurationStyle.detectAndParse(environment.getProperty(field, ""));
@@ -79,6 +85,7 @@ public class RuntimeEnvironmentValidator implements EnvironmentPostProcessor, Or
         }
     }
 
+    /** 拒绝空值、常见占位符及未解析引用，避免以示例凭据启动。 */
     private static void secret(ConfigurableEnvironment environment, String field) {
         String configured = environment.getProperty(field, "").strip();
         String normalized = configured.toLowerCase(java.util.Locale.ROOT);
@@ -88,18 +95,22 @@ public class RuntimeEnvironmentValidator implements EnvironmentPostProcessor, Or
                 && !normalized.contains("${"), field, "runtime secret reference required");
     }
 
+    /** 按字段专属模式校验运行标识。 */
     private static void token(ConfigurableEnvironment environment, String field, String pattern) {
         require(environment.getProperty(field, "").matches(pattern), field, "permitted identifier required");
     }
 
+    /** 将不满足的配置条件转为统一启动异常。 */
     private static void require(boolean condition, String field, String constraint) {
         if (!condition) throw invalid(field, constraint);
     }
 
+    /** 构造仅含字段与约束的配置异常，避免回显配置值。 */
     private static IllegalStateException invalid(String field, String constraint) {
         return new IllegalStateException("Invalid configuration: " + field + " (" + constraint + ")");
     }
 
+    /** 在 Spring 配置数据加载之后执行，检查最终生效的属性来源。 */
     @Override
     public int getOrder() {
         return ConfigDataEnvironmentPostProcessor.ORDER + 1;

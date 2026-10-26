@@ -1,4 +1,4 @@
-"""Fresh verifier environments, isolated Maven state and real Java build assertions."""
+"""全新验收环境、隔离 Maven 状态与真实 Java 构建断言。"""
 from __future__ import annotations
 
 import hashlib
@@ -37,18 +37,21 @@ ENTRYPOINTS = {"api-gateway": "io.lisops.apigateway.ApiGatewayApplication",
                "task-worker": "io.lisops.taskworker.TaskWorkerApplication"}
 
 
+# 断言验收条件成立，否则抛出可公开记录的固定失败原因。
 def require(condition: bool, reason: str) -> None:
     if not condition:
         raise VerificationFailure(reason)
 
 
+# 将字符串编码为 PowerShell 单引号字面量，防止路径或参数参与表达式执行。
 def powershell_literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
+# 为验收建立空 Maven 状态，并核对实际 Java 依赖、产物和测试证据。
 class CleanBuildChecks:
     def prepare_clean_build(self) -> dict:
-        """Call once after toolchain selection and workspace creation, before provisioning."""
+        """在确定工具链并创建工作目录后、准备依赖前调用一次，建立全新隔离构建状态。"""
         bootstrap_path = Path(os.environ.get("LISOPS_VERIFIER_BOOTSTRAP_REPORT", ""))
         require(bootstrap_path.is_file(), "VERIFIER_BOOTSTRAP_REQUIRED")
         require(sys.version_info[:3] == (3, 12, 10), "PYTHON_TOOLCHAIN_LOCK_MISMATCH")
@@ -84,6 +87,7 @@ class CleanBuildChecks:
         write_json(self.report_dir / "clean-build-environment.json", {"runId": self.run_id, **details})
         return details
 
+    # 显式指定本次仓库、包装器目录和镜像配置执行 Maven，完成后恢复验收器环境。
     def clean_maven(self, goals, *, timeout=1200, expected=0, java_home=None, directory=None) -> str:
         require(hasattr(self, "maven_repository"), "CLEAN_MAVEN_STATE_NOT_PREPARED")
         working_directory = Path(directory or ROOT / "lisops-server").resolve()
@@ -103,6 +107,7 @@ class CleanBuildChecks:
                      "MVNW_REPOURL", "MVNW_USERNAME", "MVNW_PASSWORD", "MVNW_VERBOSE",
                      "JDK_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS")}
         overrides.update({"JAVA_HOME": str(home), "MAVEN_USER_HOME": str(self.maven_wrapper_home), "MAVEN_SKIP_RC": "1"})
+        # 隔离子命令可见的 Maven/JDK 选项，避免机器上其他项目的配置渗入；finally 原样恢复。
         saved = self.environment.copy()
         started = time.monotonic()
         self.environment.update(overrides)
@@ -117,7 +122,7 @@ class CleanBuildChecks:
             self.environment.update(saved)
 
     def prepare_managed_dependencies(self) -> dict:
-        """Build the isolated MinIO image before Compose starts a managed environment."""
+        """在 Compose 启动受管环境前构建隔离 MinIO 镜像，并核对来源及临时源码清理。"""
         require(not self.existing, "MANAGED_DEPENDENCIES_ONLY")
         require(self.pwsh and self.docker_executable, "REQUIRED_EXECUTABLE_UNAVAILABLE")
         docker = json.loads(self.docker("info", "--format", "{{json .}}"))
@@ -146,6 +151,7 @@ class CleanBuildChecks:
         self.script("start-local.ps1", "-TimeoutSeconds", "300", timeout=310)
         return {"coldMinioBuild": True, "imageId": image_id, "initialResourcesAbsent": True}
 
+    # 先证明旧产物已清除，再执行构建、依赖、打包、测试和拒绝用例检查。
     def build_java_clean(self) -> dict:
         require(not self.args.skip_build, "FULL_BUILD_REQUIRED_FOR_ACCEPTANCE")
         self.clean_maven("clean")
@@ -166,8 +172,9 @@ class CleanBuildChecks:
             "bytecodeMajor": self.bytecode_major(), "unitTests": unit_tests, "negativeCases": negatives,
             "mavenCommands": list(self.maven_commands)})
 
+    # 以各模块 target 目录不存在作为无旧产物证明，避免仅凭可重现时间戳判断新鲜度。
     def prove_java_clean(self) -> dict:
-        # A missing target also rules out old classes, archives and test reports; archive mtimes are reproducible.
+        # target 不存在可排除旧 class、归档和测试报告；可重现构建的归档时间戳本身不能证明新鲜度。
         modules = [Path("lisops-server")]
         modules.extend(Path(f"lisops-server/lisops-{module}") for module in ("shared-contracts", *ENTRYPOINTS))
         targets = []
@@ -181,6 +188,7 @@ class CleanBuildChecks:
         require(clean, "JAVA_CLEAN_TARGET_REMAINS")
         return proof
 
+    # 比较 effective POM、插件和实际依赖树，检查锁定版本与单一选定版本。
     def java_dependency_checks(self, effective: Path) -> dict:
         document = ET.parse(effective).getroot()
         projects = [document] if document.tag.endswith("}project") else document.findall("m:project", NS)
@@ -210,6 +218,7 @@ class CleanBuildChecks:
         require(all(selected.get(key) == {version} for key, version in DEPENDENCIES.items()), "RESOLVED_DEPENDENCY_LOCK_DRIFT")
         return DEPENDENCIES.copy()
 
+    # 检查本次角色 JAR 的启动入口和 JDK 21 字节码，并记录产物摘要。
     def java_artifact_checks(self, clean_proof: dict) -> list[dict]:
         require(clean_proof["status"] == "PASS", "JAVA_CLEAN_PROOF_REQUIRED")
         clean_targets = {target["target"] for target in clean_proof["targets"] if target["absentAfterClean"]}
@@ -228,6 +237,7 @@ class CleanBuildChecks:
                               "classMajor": 65, "startClass": main_class, "absentAfterClean": True})
         return artifacts
 
+    # 统计本次构建产生的有效 JUnit 用例，拒绝陈旧、失败、出错或跳过报告。
     def java_unit_checks(self, started: float) -> dict:
         reports = list((ROOT / "lisops-server").glob("*/target/surefire-reports/TEST-*.xml"))
         count = 0
@@ -242,6 +252,7 @@ class CleanBuildChecks:
         require(count >= 12 and len(suites) >= 4, "JAVA_FOUNDATION_UNIT_TESTS_INCOMPLETE")
         return {"tests": count, "failed": 0, "skipped": 0, "suites": suites}
 
+    # 用旧 JDK、版本覆盖和隔离副本缺失入口验证构建拒绝，不修改正式源码。
     def java_build_negatives(self) -> dict:
         cases = {}
         for version in (8, 17):

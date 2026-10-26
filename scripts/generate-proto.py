@@ -1,4 +1,4 @@
-"""Generate Python stubs from the same source Maven compiles for Java."""
+"""Python RPC 合同生成入口：使用与 Java 共享的协议源生成桩代码并核对锁定清单。"""
 import argparse
 import hashlib
 import importlib.metadata
@@ -16,6 +16,7 @@ TARGET = ROOT / "lisops-ai-service/src"
 MANIFEST = ROOT / "contracts/proto/generation.lock.json"
 
 
+# 校验生成器版本，在目标目录生成 Python RPC 桩和描述符。
 def generate(destination: Path) -> None:
     if importlib.metadata.version("grpcio-tools") != "1.84.0":
         raise SystemExit("grpcio-tools must match 1.84.0")
@@ -25,6 +26,7 @@ def generate(destination: Path) -> None:
                     f"--descriptor_set_out={destination / 'contract.pb'}", str(SOURCE)], check=True)
 
 
+# 递归清除隐式 JSON 字段名，归一描述符后计算合同摘要。
 def clear_implicit_json_names(message) -> None:
     for field in message.field:
         field.ClearField("json_name")
@@ -32,6 +34,7 @@ def clear_implicit_json_names(message) -> None:
         clear_implicit_json_names(nested)
 
 
+# 在临时目录生成协议产物，检查或更新桩代码与版本摘要清单。
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")

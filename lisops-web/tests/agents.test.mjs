@@ -1,3 +1,4 @@
+// 探针界面回归测试：验证刷新陈旧标记、旧响应隔离及身份秘密展示生命周期。
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, afterEach, before, beforeEach, test } from 'node:test';
@@ -18,6 +19,7 @@ let tick;
 let timerCleared;
 const originals = Object.fromEntries(['document', 'window', 'navigator', 'setInterval', 'clearInterval', 'setTimeout'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 
+/** 加载真实请求、刷新和详情组件实现供回归用例调用。 */
 before(async () => {
   compiler = await createServer({ configFile: false, root: fileURLToPath(new URL('..', import.meta.url)), logLevel: 'error', server: { middlewareMode: true, hmr: false }, appType: 'custom' });
   client = await compiler.ssrLoadModule('/src/api/client.ts');
@@ -28,6 +30,7 @@ before(async () => {
   const { descriptor } = parse(await readFile(filename, 'utf8'), { filename });
   componentScript = ts.transpileModule(compileScript(descriptor, { id: 'agent-detail-test' }).content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 });
+/** 建立隔离的可见性与网络环境，并接管轮询计时器。 */
 beforeEach(() => {
   tick = undefined;
   timerCleared = false;
@@ -37,6 +40,7 @@ beforeEach(() => {
   globalThis.setInterval = (callback, delay) => { assert.equal(delay, 10_000); tick = callback; return 123; };
   globalThis.clearInterval = (timer) => { assert.equal(timer, 123); timerCleared = true; };
 });
+/** 卸载组件并恢复全部浏览器全局对象和计时器。 */
 afterEach(() => {
   mounted?.unmount();
   mounted = undefined;
@@ -45,20 +49,24 @@ afterEach(() => {
     else delete globalThis[key];
   }
 });
+/** 关闭用于加载真实模块的 Vite 服务器。 */
 after(async () => { await compiler.close(); });
 
+/** 用无 DOM 渲染器挂载真实组件，并返回状态与卸载入口。 */
 function mount(component) {
   const reference = vue.shallowRef(null);
-  const renderer = vue.createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode: () => null, nextSibling: () => null });
+  const renderer = vue.createRenderer({ createComment: () => ({}), /* 无 DOM 测试渲染器的插入占位实现。 */ insert() {}, /* 无 DOM 测试渲染器的移除占位实现。 */ remove() {}, parentNode: () => null, nextSibling: () => null });
   const app = renderer.createApp({ render: () => vue.h(component, { ref: reference, agentId: 'synthetic-agent' }) });
   app.mount({});
   return { state: reference.value.$.setupState, unmount: () => app.unmount() };
 }
+/** 等待异步操作及 Vue 更新队列完成。 */
 async function settle() {
   await new Promise((resolve) => setImmediate(resolve));
   await vue.nextTick();
 }
 
+/** 确认慢刷新只标记陈旧，不改写服务端权威在线状态。 */
 test('a slow refresh marks existing data stale without changing the authoritative server status', async () => {
   let slowTimeout;
   globalThis.setTimeout = (callback, delay) => { assert.equal(delay, 5_000); slowTimeout = callback; return 234; };
@@ -79,6 +87,7 @@ test('a slow refresh marks existing data stale without changing the authoritativ
   assert.equal(mounted.state.stale, false);
 });
 
+/** 确认离线和失败标记陈旧，重连刷新，卸载后停止轮询。 */
 test('offline and failed refresh mark data stale; reconnect refreshes and unmount cancels polling', async () => {
   let calls = 0;
   let reject = false;
@@ -109,6 +118,7 @@ test('offline and failed refresh mark data stale; reconnect refreshes and unmoun
   assert.equal(calls, 3);
 });
 
+/** 确认隐藏期间完成的请求保持陈旧，直到可见刷新完成。 */
 test('a refresh completing while hidden keeps data stale until a visible refresh completes', async () => {
   let completeRefresh;
   let calls = 0;
@@ -131,6 +141,7 @@ test('a refresh completing while hidden keeps data stale until a visible refresh
   assert.equal(mounted.state.stale, false);
 });
 
+/** 为真实探针详情组件注入可控传输，保留其状态与生命周期逻辑。 */
 function detailComponent(request) {
   const imports = {
     vue, '../api/agent-display': display, '../api/client': { ...client, request },
@@ -147,6 +158,7 @@ function detailComponent(request) {
 }
 
 for (const mutation of ['rename', 'revokeIdentity']) {
+  /** 确认较早轮询不能覆盖已完成的改名或吊销响应。 */
   test(`an older poll cannot overwrite the completed ${mutation} response`, async () => {
     let completePoll;
     let getCalls = 0;
@@ -171,6 +183,7 @@ for (const mutation of ['rename', 'revokeIdentity']) {
   });
 }
 
+/** 确认身份轮换后的刷新结果不会被旧轮询覆盖。 */
 test('an older poll cannot overwrite the refresh following identity rotation', async () => {
   let completePoll;
   let getCalls = 0;
@@ -194,6 +207,7 @@ test('an older poll cannot overwrite the refresh following identity rotation', a
 });
 
 for (const invalidation of ['hidden', 'pagehide', 'unmount']) {
+  /** 确认页面隐藏、离开或卸载后，延迟轮换结果无法恢复秘密。 */
   test(`delayed rotated identity stays hidden after ${invalidation}`, async () => {
     let resolveIdentity;
     const identity = new Promise((resolve) => { resolveIdentity = resolve; });

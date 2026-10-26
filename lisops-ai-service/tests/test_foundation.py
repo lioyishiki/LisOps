@@ -1,3 +1,4 @@
+# AI 基础能力的配置、LangGraph 与异步 gRPC 回归测试入口。
 import asyncio
 import importlib.metadata
 import json
@@ -20,6 +21,7 @@ TRACE_ID = "1234567890abcdef1234567890abcdef"
 METADATA = (("traceparent", f"00-{TRACE_ID}-1234567890abcdef-01"), ("x-request-id", "synthetic-request"))
 
 
+# 构造合法合成诊断请求，允许各用例指定独立运行标识。
 def synthetic_request(run_id="synthetic-run"):
     return protocol.DiagnoseRequest(
         diagnosis_id="synthetic-diagnosis", run_id=run_id, host_id="synthetic-host",
@@ -28,7 +30,9 @@ def synthetic_request(run_id="synthetic-run"):
         trace_id=TRACE_ID, tool_call_budget=1, superstep_budget=4)
 
 
+# 验证合成图的异步状态、流式更新与递归预算。
 class GraphTests(unittest.IsolatedAsyncioTestCase):
+    # 核对依赖版本，并验证两节点执行结果与流式顺序。
     async def test_two_node_graph_async_and_stream(self):
         self.assertEqual("1.2.16", importlib.metadata.version("langgraph"))
         graph = compile_synthetic_graph()
@@ -39,6 +43,7 @@ class GraphTests(unittest.IsolatedAsyncioTestCase):
         streamed = [update async for update in graph.astream(initial, {"recursion_limit": 4})]
         self.assertEqual(["prepare", "conclude"], [next(iter(update)) for update in streamed])
 
+    # 构造循环图，验证递归预算耗尽时显式失败。
     async def test_cycle_fails_at_recursion_limit(self):
         graph = StateGraph(SyntheticState)
         graph.add_node("loop", prepare_synthetic)
@@ -49,24 +54,29 @@ class GraphTests(unittest.IsolatedAsyncioTestCase):
                                          {"recursion_limit": 2})
 
 
+# 验证启动配置的传输、安全边界与部署环境语义。
 class ConfigurationTests(unittest.TestCase):
+    # 验证生产模式缺少双向 TLS 材料时拒绝启动。
     def test_default_production_requires_mutual_tls(self):
         with self.assertRaisesRegex(ValueError, "TLS"):
             ServerConfiguration("production", "127.0.0.1", 50051).validate()
 
+    # 验证本地和测试模式均禁止明文绑定公网地址。
     def test_plaintext_public_binding_rejected(self):
         for profile in ("local", "test"):
             with self.assertRaisesRegex(ValueError, "loopback"):
                 ServerConfiguration(profile, "0.0.0.0", 50051).validate()
 
+    # 验证非法端口被拒绝，最大有效端口可通过。
     def test_port_boundaries(self):
         for port in (0, -1, 65536):
             with self.assertRaisesRegex(ValueError, "PORT"):
                 ServerConfiguration("local", "127.0.0.1", port).validate()
         ServerConfiguration("local", "127.0.0.1", 65535).validate()
 
+    # 验证部署环境的长度、字符与首字符边界。
     def test_environment_boundaries(self):
-        # Cases: one/32 characters, empty/33 characters, invalid characters and prefixes.
+        # 覆盖一至三十二字符、空值或超长值、非法字符与非法首字符。
         for environment in ("a", "a" + "1" * 31, "g02-runtime"):
             ServerConfiguration("test", "127.0.0.1", 50051, environment=environment).validate()
         for environment in ("", "a" * 33, "Production", "g02_runtime", "1test", "qa\n"):
@@ -74,6 +84,7 @@ class ConfigurationTests(unittest.TestCase):
                 ServerConfiguration("test", "127.0.0.1", 50051, environment=environment).validate()
             self.assertEqual("LISOPS_ENVIRONMENT: must match [a-z][a-z0-9-]{0,31}", str(failure.exception))
 
+    # 验证部署环境独立于运行模式，并保留既有构造默认值。
     def test_environment_is_independent_from_profile_and_preserves_constructor(self):
         self.assertEqual("local", ServerConfiguration("local", "127.0.0.1", 50051).environment)
         with patch.dict("os.environ", {"LISOPS_AI_PROFILE": "test", "LISOPS_ENVIRONMENT": "g02-runtime"}, clear=True):
@@ -81,6 +92,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual("test", configuration.profile)
         self.assertEqual("g02-runtime", configuration.environment)
 
+    # 验证测试运行模式下启动与完成日志仍记录真实部署环境。
     def test_server_logs_keep_deployment_environment_with_test_profile(self):
         configuration = ServerConfiguration("test", "127.0.0.1", 50051, environment="g02-runtime")
         with patch("lisops_ai.server.grpc.aio.server") as create_server:
@@ -95,7 +107,9 @@ class ConfigurationTests(unittest.TestCase):
         self.assertTrue(all(entry["environment"] == "g02-runtime" for entry in log_entries))
 
 
+# 通过真实异步 gRPC 通道验证诊断流、输入拒绝、取消与资源释放。
 class RpcTests(unittest.IsolatedAsyncioTestCase):
+    # 为每个用例创建独立的本地 gRPC 服务与客户端通道。
     async def asyncSetUp(self):
         self.telemetry = RpcTelemetry("test")
         self.service = DiagnosticService("test", self.telemetry, None)
@@ -106,19 +120,23 @@ class RpcTests(unittest.IsolatedAsyncioTestCase):
         self.channel = grpc.aio.insecure_channel(f"127.0.0.1:{port}")
         self.stub = DiagnosisServiceStub(self.channel)
 
+    # 关闭本用例创建的通道和服务，避免后台任务或监听泄漏。
     async def asyncTearDown(self):
         await self.channel.close()
         await self.server.stop(0)
 
+    # 在有界截止时间内收集诊断事件，供 RPC 结果断言使用。
     async def collect(self, request, metadata=METADATA, timeout=0.5):
         return [event async for event in self.stub.Diagnose(request, metadata=metadata, timeout=timeout)]
 
+    # 在一秒内等待目标活动数，并断言取消或超时已释放运行槽。
     async def wait_active(self, expected):
         deadline = asyncio.get_running_loop().time() + 1
         while len(self.service.active) != expected and asyncio.get_running_loop().time() < deadline:
             await asyncio.sleep(0.005)
         self.assertEqual(expected, len(self.service.active))
 
+    # 验证请求回显、事件序列、合成结论、终态与指标脱敏。
     async def test_synthetic_stream_identity_metadata_and_metrics(self):
         call = self.stub.Diagnose(synthetic_request(), metadata=METADATA, timeout=0.5)
         headers = dict(await call.initial_metadata())
@@ -133,6 +151,7 @@ class RpcTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(0, len(self.service.active))
         self.assertNotIn(TRACE_ID, self.telemetry.prometheus())
 
+    # 验证未知诊断类型映射为参数错误。
     async def test_invalid_argument_mapping(self):
         request = synthetic_request()
         request.case_type = "ARBITRARY_COMMAND"
@@ -140,16 +159,19 @@ class RpcTests(unittest.IsolatedAsyncioTestCase):
             await self.collect(request)
         self.assertEqual(grpc.StatusCode.INVALID_ARGUMENT, failure.exception.code())
 
+    # 验证追踪元数据缺失或格式错误均被拒绝。
     async def test_trace_and_missing_metadata_rejected(self):
         for metadata in ((), (("traceparent", "not-valid"), ("x-request-id", "r"))):
             with self.assertRaises(grpc.aio.AioRpcError) as failure:
                 await self.collect(synthetic_request(), metadata)
             self.assertEqual(grpc.StatusCode.INVALID_ARGUMENT, failure.exception.code())
 
+    # 验证合法 traceparent 标志位不会被不必要地限制。
     async def test_w3c_reserved_trace_flags_preserved(self):
         metadata = (("traceparent", f"00-{TRACE_ID}-1234567890abcdef-03"), ("x-request-id", "synthetic-request"))
         self.assertEqual(4, len(await self.collect(synthetic_request(), metadata)))
 
+    # 验证零预算和超上限预算映射为资源耗尽。
     async def test_budget_boundaries(self):
         for budget in (0, 9):
             request = synthetic_request(str(budget))
@@ -158,12 +180,14 @@ class RpcTests(unittest.IsolatedAsyncioTestCase):
                 await self.collect(request)
             self.assertEqual(grpc.StatusCode.RESOURCE_EXHAUSTED, failure.exception.code())
 
+    # 验证运行进入终态后不能复用同一标识执行。
     async def test_same_run_reuse_rejected(self):
         await self.collect(synthetic_request())
         with self.assertRaises(grpc.aio.AioRpcError) as failure:
             await self.collect(synthetic_request())
         self.assertEqual(grpc.StatusCode.FAILED_PRECONDITION, failure.exception.code())
 
+    # 验证客户端超时可在一秒内停止执行并释放活动运行。
     async def test_deadline_releases_within_one_second(self):
         started = asyncio.get_running_loop().time()
         with self.assertRaises(grpc.aio.AioRpcError) as failure:
@@ -172,6 +196,7 @@ class RpcTests(unittest.IsolatedAsyncioTestCase):
         await self.wait_active(0)
         self.assertLess(asyncio.get_running_loop().time() - started, 1)
 
+    # 验证主动取消释放资源，随后十次独立诊断仍正常执行。
     async def test_cancellation_then_ten_successes(self):
         call = self.stub.Diagnose(synthetic_request(), metadata=METADATA +
                                   (("x-lisops-test-delay-ms", "2000"),), timeout=5)
@@ -184,6 +209,7 @@ class RpcTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(4, len(await self.collect(synthetic_request(f"after-cancel-{sequence}"))))
         self.assertEqual(0, len(self.service.active))
 
+    # 验证终态取消响应稳定，并且健康检查仍报告可服务。
     async def test_cancel_rpc_idempotent_and_health(self):
         await self.collect(synthetic_request())
         request = protocol.CancelRequest(diagnosis_id="synthetic-diagnosis", run_id="synthetic-run", request_id="synthetic-request")
@@ -193,6 +219,7 @@ class RpcTests(unittest.IsolatedAsyncioTestCase):
         health = await self.stub.Health(protocol.HealthRequest(), metadata=METADATA, timeout=1)
         self.assertEqual(protocol.HealthResponse.SERVING, health.status)
 
+    # 验证 Cancel RPC 停止活动执行，重复取消返回已终止状态。
     async def test_active_cancel_rpc_stops_execution(self):
         call = self.stub.Diagnose(synthetic_request(), metadata=METADATA +
                                   (("x-lisops-test-delay-ms", "2000"),), timeout=5)
@@ -205,6 +232,7 @@ class RpcTests(unittest.IsolatedAsyncioTestCase):
         repeated = await self.stub.Cancel(request, metadata=METADATA, timeout=1)
         self.assertEqual(protocol.CancelResponse.ALREADY_TERMINAL, repeated.state)
 
+    # 验证图执行步数耗尽映射为资源错误且释放活动运行。
     async def test_superstep_limit_returns_resource_exhausted(self):
         request = synthetic_request()
         request.superstep_budget = 1
@@ -213,10 +241,13 @@ class RpcTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(grpc.StatusCode.RESOURCE_EXHAUSTED, failure.exception.code())
         self.assertEqual(0, len(self.service.active))
 
+    # 验证节点异常不泄露内部信息，失败后服务仍可执行后续请求。
     async def test_unexpected_node_failure_is_sanitized_and_recovery_succeeds(self):
         marker = "SYNTHETIC_PRIVATE_NODE_FAILURE"
 
+        # 提供抛出私有标记异常的图替身，用于核对 RPC 错误脱敏。
         class FailingGraph:
+            # 在流迭代开始时抛出带私有标记的异常，模拟节点执行故障。
             async def astream(self, *args, **kwargs):
                 raise RuntimeError(marker)
                 yield {}
@@ -239,6 +270,7 @@ class RpcTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(4, len(events))
         self.assertEqual(0, len(self.service.active))
 
+    # 验证本地模式也不能使用仅测试模式允许的延迟注入。
     async def test_fault_injection_not_available_in_local_profile(self):
         self.service.profile = "local"
         with self.assertRaises(grpc.aio.AioRpcError) as failure:

@@ -12,6 +12,7 @@
     </parent>
 
     <artifactId>lisops-control-plane</artifactId>
+    <name>lisops-control-plane</name>
 
     <dependencies>
         <dependency>

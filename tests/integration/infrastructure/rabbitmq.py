@@ -1,4 +1,4 @@
-"""AMQP fixtures preserving observed return/confirm callback order."""
+"""RabbitMQ 协议检查：保留真实 AMQP 返回与确认的观察顺序，并验证隔离拓扑和消息持久性。"""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from common import Context, digest, json_body, request
 
 def confirmed_publish(ctx: Context, exchange: str, routing_key: str,
                       event_id: str) -> dict:
-    """Capture Basic.Return and Basic.Ack from the same async protocol channel."""
+    """在同一异步信道采集 Basic.Return 和 Basic.Ack，并核对本次发布身份。"""
     import pika
 
     attempt = str(uuid.uuid4())
@@ -31,6 +31,7 @@ def confirmed_publish(ctx: Context, exchange: str, routing_key: str,
         connection_attempts=1, socket_timeout=8, stack_timeout=12,
         blocked_connection_timeout=10, heartbeat=20)
 
+    # 幂等结束异步发布，记录安全错误码并关闭连接或事件循环。
     def stop(error=None):
         nonlocal completed
         if completed:
@@ -43,6 +44,7 @@ def confirmed_publish(ctx: Context, exchange: str, routing_key: str,
         elif connection:
             connection.ioloop.stop()
 
+    # 记录退回事件顺序、发布尝试标识和负载摘要。
     def returned(_channel, method, properties, body):
         returned_attempt = (properties.headers or {}).get("publishAttemptId")
         events.append({"order": len(events) + 1, "method": "Basic.Return",
@@ -50,6 +52,7 @@ def confirmed_publish(ctx: Context, exchange: str, routing_key: str,
                        "event_id": properties.message_id,
                        "reply_code": method.reply_code, "payload_sha256": digest(body)})
 
+    # 记录服务端确认及信道代次后结束本次发布。
     def confirmation(frame):
         method = frame.method
         events.append({"order": len(events) + 1, "method": method.NAME,
@@ -57,6 +60,7 @@ def confirmed_publish(ctx: Context, exchange: str, routing_key: str,
                        "multiple": bool(method.multiple), "publish_sequence": 1})
         stop()
 
+    # 确认模式就绪后，以 mandatory 和持久化属性发布合成消息。
     def ready(_frame):
         channel.basic_publish(
             exchange=exchange, routing_key=routing_key, body=ctx.payload, mandatory=True,
@@ -64,6 +68,7 @@ def confirmed_publish(ctx: Context, exchange: str, routing_key: str,
                                             message_id=event_id,
                                             headers={"publishAttemptId": attempt}))
 
+    # 保存信道并注册退回、关闭及发布确认回调。
     def opened_channel(result):
         nonlocal channel
         channel = result
@@ -71,9 +76,11 @@ def confirmed_publish(ctx: Context, exchange: str, routing_key: str,
         channel.add_on_close_callback(lambda _channel, _reason: stop("channel_closed"))
         channel.confirm_delivery(confirmation, callback=ready)
 
+    # 连接打开后请求本次发布使用的信道。
     def opened(result):
         result.channel(on_open_callback=opened_channel)
 
+    # 区分正常完成与提前断开，并停止事件循环。
     def closed(result, _reason):
         if not completed:
             failure.append("connection_closed_before_confirm")
@@ -92,6 +99,7 @@ def confirmed_publish(ctx: Context, exchange: str, routing_key: str,
         publish_attempt_id=attempt, event_id=event_id, channel_generation=generation,
         publish_sequence=1, mandatory=True, delivery_mode=2, protocol_events=events,
         failure_codes=failure)
+    # 收到 Ack 仍可能同时发生退回；必须核对本次发布尝试，不能仅凭事件 ID 判断已路由。
     returned_events = [item for item in events if item["method"] == "Basic.Return"]
     for item in returned_events:
         ctx.check("rabbitmq", "return_correlates_to_same_publish_attempt",
@@ -102,6 +110,7 @@ def confirmed_publish(ctx: Context, exchange: str, routing_key: str,
             "event_id": event_id}
 
 
+# 检查 RabbitMQ 认证、版本、拓扑、发布路由和消息重启持久性。
 def rabbitmq(ctx: Context) -> None:
     import pika
 
@@ -115,6 +124,7 @@ def rabbitmq(ctx: Context) -> None:
     headers = {"Authorization": "Basic " + credential}
     encoded_vhost = urllib.parse.quote(vhost, safe="")
 
+    # 向管理接口发送正常或故意错误的认证请求。
     def management(path, wrong=False):
         used_headers = headers
         if wrong:
@@ -144,7 +154,7 @@ def rabbitmq(ctx: Context) -> None:
         if ctx.mode == "probe":
             return
         if ctx.mode == "cleanup":
-            # Delete only names deterministically derived from this isolated run.
+            # 只清理从本轮隔离身份确定性派生的队列和交换机。
             for kind, resource in (("queues", queue), ("exchanges", exchange)):
                 path = "/api/" + kind + "/" + encoded_vhost + "/" + urllib.parse.quote(resource, safe="")
                 status, _ = request(ctx.url("rabbitmq_management", path), method="DELETE", headers=headers)
@@ -214,6 +224,7 @@ def rabbitmq(ctx: Context) -> None:
             for binding in bindings), exchange=exchange, queue=queue, routing_key=routing_key,
             binding_arguments={})
 
+        # 查询本轮队列中的就绪消息数量，供最终可见性轮询使用。
         def queue_count() -> int:
             return channel.queue_declare(queue=queue, passive=True).method.message_count
 

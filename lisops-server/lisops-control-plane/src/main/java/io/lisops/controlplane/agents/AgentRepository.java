@@ -15,22 +15,30 @@ import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+/** 持久化探针公开资料、凭据摘要和连接身份，隔离敏感数据投影。 */
 @Repository
 public class AgentRepository {
     private static final Map<String,String> SORTS = Map.of("createdAt", "created_at", "name", "name", "lastValidHeartbeatAt", "last_valid_heartbeat_at");
     private final JdbcTemplate jdbc;
 
+    /** 注入控制面 JDBC 数据源，用于探针身份与连接状态持久化。 */
     public AgentRepository(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
+    /** 承载仅供内部认证与连接校验使用的探针敏感身份快照。 */
     public record Secret(AgentTypes.Agent agent, String digest, String generation, long credentialVersion,
                          String gatewayId, String connectionId, long connectionCredentialVersion) {
+        /** 仅输出安全标识与脱敏占位，避免秘密被默认日志或调试文本泄露。 */
         @Override public String toString() { return "AgentSecret[credentials=REDACTED]"; }
     }
+    /** 聚合新探针持久化所需的注册绑定、摘要及有效能力。 */
     public record NewAgent(UUID id, UUID bindingId, AgentTypes.Registration registration, String digest, String generation,
                            List<String> capabilities) {
+        /** 仅输出安全标识与脱敏占位，避免秘密被默认日志或调试文本泄露。 */
         @Override public String toString() { return "NewAgent[id="+id+",credentials=REDACTED]"; }
     }
+    /** 限定探针分页、状态和排序条件，构造时完成边界校验。 */
     public record Filter(int page, int size, AgentTypes.Status status, String sort, String direction) {
+        /** 构造时限制页码、每页数量与排序白名单，避免非法请求进入 SQL。 */
         public Filter {
             if (page < 1 || size < 1 || size > 100 || !SORTS.containsKey(sort) || !Set.of("asc","desc").contains(direction)) {
                 throw new ApiException("VALIDATION_ERROR", "探针分页或排序参数无效", HttpStatus.BAD_REQUEST);
@@ -38,6 +46,7 @@ public class AgentRepository {
         }
     }
 
+    /** 仅在主机存在且平台相符时建立探针，并将主机登记为已注册。 */
     public void insert(NewAgent agent) {
         var registration = agent.registration();
         int inserted=jdbc.update("""
@@ -51,6 +60,7 @@ public class AgentRepository {
         jdbc.update("UPDATE hosts SET registration_status='REGISTERED',updated_at=clock_timestamp() WHERE id=?",registration.hostId());
     }
 
+    /** 锁定探针身份行，将同探针的分配、心跳和凭据变更串行化。 */
     public Secret secret(UUID id) {
         List<Secret> agents = jdbc.query("SELECT a.* FROM agents a JOIN hosts h ON h.id=a.host_id WHERE a.id=? AND h.deleted_at IS NULL FOR UPDATE OF a",
                 this::secretRow,id);
@@ -58,12 +68,14 @@ public class AgentRepository {
         return agents.getFirst();
     }
 
+    /** 返回仍属于有效主机的探针公开投影，不将凭据摘要映射到响应。 */
     public AgentTypes.Agent find(UUID id) {
         List<AgentTypes.Agent> agents = jdbc.query("SELECT a.* FROM agents a JOIN hosts h ON h.id=a.host_id WHERE a.id=? AND h.deleted_at IS NULL",this::agentRow,id);
         if (agents.isEmpty()) throw missing();
         return agents.getFirst();
     }
 
+    /** 仅查询明确授权的主机集合，使用白名单排序和稳定标识符分页。 */
     public AgentTypes.Page page(Filter filter, Set<UUID> hosts) {
         if (hosts.isEmpty()) return new AgentTypes.Page(List.of(),0,filter.page(),filter.size());
         List<Object> parameters = new ArrayList<>(hosts);
@@ -77,23 +89,29 @@ public class AgentRepository {
         return new AgentTypes.Page(agents,total,filter.page(),filter.size());
     }
 
+    /** 更新探针名称与数据库修改时间。 */
     public void rename(UUID id, String name) { jdbc.update("UPDATE agents SET name=?,updated_at=clock_timestamp() WHERE id=?",name.strip(),id); }
+    /** 替换凭据摘要并递增版本，同时将未撤销探针置为离线。 */
     public void rotate(UUID id, String digest) {
         jdbc.update("""
                 UPDATE agents SET secret_digest=?,credential_version=credential_version+1,status='OFFLINE',
                     disconnect_reason='CREDENTIAL_ROTATED',updated_at=clock_timestamp() WHERE id=? AND revoked_at IS NULL
                 """,digest,id);
     }
+    /** 仅为尚未撤销的身份记录撤销时间，保持撤销状态不可逆。 */
     public void revoke(UUID id, Instant now) {
         jdbc.update("UPDATE agents SET status='REVOKED',revoked_at=?,disconnect_reason='CREDENTIAL_REVOKED',updated_at=? WHERE id=? AND revoked_at IS NULL",
                 Timestamp.from(now),Timestamp.from(now),id);
     }
+    /** 读取待归并的在线身份快照，用于超时和路由失效判断。 */
     public List<Secret> online() { return jdbc.query("SELECT * FROM agents WHERE status='ONLINE'",this::secretRow); }
 
+    /** 映射内部身份投影，额外包含摘要、凭据版本和网关连接信息。 */
     private Secret secretRow(ResultSet row, int index) throws SQLException {
         return new Secret(agentRow(row,index),row.getString("secret_digest"),row.getString("recovery_generation"),
                 row.getLong("credential_version"),row.getString("gateway_id"),row.getString("connection_id"),row.getLong("connection_credential_version"));
     }
+    /** 映射面向 API 的探针资料，敏感凭据字段不会进入此类型。 */
     private AgentTypes.Agent agentRow(ResultSet row, int index) throws SQLException {
         String[] capabilities = (String[])row.getArray("capabilities").getArray();
         return new AgentTypes.Agent(row.getObject("id",UUID.class),row.getObject("host_id",UUID.class),row.getString("name"),
@@ -101,6 +119,8 @@ public class AgentRepository {
                 AgentTypes.Status.valueOf(row.getString("status")),instant(row.getTimestamp("last_valid_heartbeat_at")),
                 row.getLong("connection_epoch"),row.getString("disconnect_reason"),instant(row.getTimestamp("created_at")),instant(row.getTimestamp("revoked_at")));
     }
+    /** 转换可空数据库时间，保留尚未心跳或尚未撤销的空值语义。 */
     private static Instant instant(Timestamp stamp) { return stamp==null ? null : stamp.toInstant(); }
+    /** 将缺失探针或已删除主机统一映射为未找到。 */
     static ApiException missing() { return new ApiException("NOT_FOUND","探针不存在",HttpStatus.NOT_FOUND); }
 }

@@ -1,3 +1,3 @@
-"""LisOps synthetic-only diagnosis service foundation."""
+"""LisOps AI 服务包入口：当前提供合成诊断链路的基础能力。"""
 
 __version__ = "0.1.0"

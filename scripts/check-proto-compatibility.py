@@ -1,4 +1,4 @@
-"""Descriptor-level wire compatibility, including removed field reservations."""
+"""协议兼容性检查入口：比较描述符与基线，检查字段删除保留规则和 RPC 签名。"""
 import argparse
 import json
 import subprocess
@@ -13,6 +13,7 @@ SOURCE = ROOT / "contracts/proto/lisops/ai/v1/diagnosis.proto"
 BASELINE = ROOT / "contracts/proto/diagnosis.baseline.json"
 
 
+# 在临时目录编译协议，读取消息描述符并自动清理产物。
 def compiled_descriptor(source: Path):
     with tempfile.TemporaryDirectory(prefix="lisops-descriptor-") as directory:
         output = Path(directory) / "contract.pb"
@@ -23,6 +24,7 @@ def compiled_descriptor(source: Path):
         return descriptor_set.file[0]
 
 
+# 递归提取消息、嵌套消息和枚举的线协议字段约束。
 def message_contract(message, prefix: str, contracts: dict) -> None:
     name = f"{prefix}.{message.name}"
     contracts[name] = {
@@ -40,6 +42,7 @@ def message_contract(message, prefix: str, contracts: dict) -> None:
         contracts[f"{name}.{enum.name}"] = {"enum": {str(entry.number): entry.name for entry in enum.value}}
 
 
+# 将完整描述符归一为可比较的包、消息和 RPC 合同。
 def descriptor_contract(descriptor) -> dict:
     contracts = {}
     for message in descriptor.message_type:
@@ -51,10 +54,12 @@ def descriptor_contract(descriptor) -> dict:
     return {"package": descriptor.package, "messages": contracts, "services": services}
 
 
+# 判断字段编号是否位于消息已保留的半开区间。
 def reserved(message: dict, number: int) -> bool:
     return any(start <= number < end for start, end in message["reservedRanges"])
 
 
+# 检查字段重用、删除保留及枚举变化，返回所有不兼容项。
 def check_message(name: str, previous: dict, current: dict) -> list[str]:
     if "enum" in previous:
         return [f"{name}: enum changed"] if previous != current else []
@@ -69,6 +74,7 @@ def check_message(name: str, previous: dict, current: dict) -> list[str]:
     for number, field in current["fields"].items():
         if reserved(previous, int(number)) or field["name"] in previous["reservedNames"]:
             violations.append(f"{name}: reserved field reused {number}")
+    # 已有保留区间和名称也属于兼容性约束，不能通过删掉保留声明重新使用。
     for start, end in previous["reservedRanges"]:
         if not any(new_start <= start and end <= new_end for new_start, new_end in current["reservedRanges"]):
             violations.append(f"{name}: existing reservation removed")
@@ -77,6 +83,7 @@ def check_message(name: str, previous: dict, current: dict) -> list[str]:
     return violations
 
 
+# 比较候选协议与基线，汇总包名、服务和消息的不兼容变化。
 def compatibility_violations(baseline: dict, candidate: dict) -> list[str]:
     violations = []
     if baseline["package"] != candidate["package"] or baseline["services"] != candidate["services"]:
@@ -89,6 +96,7 @@ def compatibility_violations(baseline: dict, candidate: dict) -> list[str]:
     return violations
 
 
+# 用临时协议验证可选字段扩展和字段删除规则，并检查旧解析器兼容性。
 def self_test() -> dict:
     source = SOURCE.read_text(encoding="utf-8")
     baseline_descriptor = compiled_descriptor(SOURCE)
@@ -121,6 +129,7 @@ def self_test() -> dict:
     return checks
 
 
+# 解析命令行，执行兼容性检查或显式更新基线，并按需运行自检。
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--baseline", type=Path, default=BASELINE)

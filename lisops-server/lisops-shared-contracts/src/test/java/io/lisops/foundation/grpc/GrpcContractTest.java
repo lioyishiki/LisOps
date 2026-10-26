@@ -12,7 +12,9 @@ import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
+/** 验证 protobuf 前向兼容、稳定错误映射及明文传输的显式回环边界。 */
 class GrpcContractTest {
+    /** 验证新增可选字段可保留并兼容解析，协议描述和生成指纹保持正确。 */
     @Test
     void optionalUnknownFieldRemainsWireCompatible() throws Exception {
         var bytes = new ByteArrayOutputStream();
@@ -27,6 +29,7 @@ class GrpcContractTest {
         assertTrue(ProtocolFingerprint.sourceSha256().matches("[0-9a-f]{64}"));
     }
 
+    /** 验证常见 gRPC 状态映射稳定业务码且远端描述不会泄露。 */
     @Test
     void statusesHaveStableBusinessCodes() {
         assertEquals("AI_TIMEOUT", AiDiagnosticException.from(Status.DEADLINE_EXCEEDED).code());
@@ -37,6 +40,7 @@ class GrpcContractTest {
         assertFalse(AiDiagnosticException.from(Status.INTERNAL.withDescription("secret")).getMessage().contains("secret"));
     }
 
+    /** 验证远程明文和非本地策略下的明文通道均拒绝建立。 */
     @Test
     void plaintextRequiresExplicitLocalProfileAndLoopback() {
         var remote = new RuntimeProperties.Ai(URI.create("http://192.0.2.10:50051"), Duration.ofMillis(500));

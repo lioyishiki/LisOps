@@ -19,16 +19,19 @@ import (
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/strictjson"
 )
 
+// manifest 保存十个独立探针配置文件路径，供模拟器批量准备身份。
 type manifest struct {
 	AgentConfigFiles []string `json:"agentConfigFiles"`
 }
 
+// options 保存模拟器的清单路径、心跳模式与运行时长。
 type options struct {
 	manifest string
 	profile  string
 	duration time.Duration
 }
 
+// simulation 协调多个探针工作协程、错误回收与运行快照输出。
 type simulation struct {
 	clients  []*connection.Client
 	profile  string
@@ -37,6 +40,7 @@ type simulation struct {
 	encoder  *json.Encoder
 }
 
+// main 模拟器进程入口，统一记录失败并向调用脚本返回退出码。
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	if err := run(logger); err != nil {
@@ -45,6 +49,7 @@ func main() {
 	}
 }
 
+// run 选择基线或独立压测模式，在全部身份准备完成后开始计算运行时长。
 func run(logger *slog.Logger) error {
 	requested := parseOptions()
 	if requested.profile != "baseline" && requested.profile != "stress-1hz" {
@@ -63,11 +68,13 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 	defer closeClients(clients)
+	// 身份创建和持久化不计入基线或压测时长，避免实际连接观测窗口被缩短。
 	ctx, end := context.WithTimeout(ctx, requested.duration)
 	defer end()
 	return runClients(ctx, clients, requested)
 }
 
+// parseOptions 读取清单、运行模式和时长参数，供模拟器启动时统一校验。
 func parseOptions() options {
 	manifestPath := flag.String("configs", "", "JSON manifest with protected agent config file paths")
 	profile := flag.String("profile", "baseline", "baseline (10s) or stress-1hz (1s simulator only)")
@@ -76,6 +83,7 @@ func parseOptions() options {
 	return options{manifest: *manifestPath, profile: *profile, duration: *duration}
 }
 
+// prepareClients 为十份配置分别加载或注册身份，准备失败时释放已创建客户端的空闲连接。
 func prepareClients(ctx context.Context, manifestPath string, logger *slog.Logger) ([]*connection.Client, error) {
 	paths, err := configPaths(manifestPath)
 	if err != nil {
@@ -102,6 +110,7 @@ func prepareClients(ctx context.Context, manifestPath string, logger *slog.Logge
 	return clients, nil
 }
 
+// configPaths 严格读取恰好十项的模拟器清单，并按清单目录解析相对配置路径。
 func configPaths(manifestPath string) ([]string, error) {
 	encoded, err := os.ReadFile(manifestPath)
 	var requested manifest
@@ -116,6 +125,7 @@ func configPaths(manifestPath string) ([]string, error) {
 	return requested.AgentConfigFiles, nil
 }
 
+// distinctIdentities 拒绝重复的探针身份，确保并发模拟代表十个独立探针。
 func distinctIdentities(clients []*connection.Client) error {
 	identities := make(map[string]bool)
 	for _, client := range clients {
@@ -127,12 +137,14 @@ func distinctIdentities(clients []*connection.Client) error {
 	return nil
 }
 
+// closeClients 释放本次模拟所创建 HTTP 客户端的空闲连接。
 func closeClients(clients []*connection.Client) {
 	for _, client := range clients {
 		client.HTTPClient.CloseIdleConnections()
 	}
 }
 
+// runClients 启动全部模拟探针并收集统计，返回前取消工作并等待所有协程结束。
 func runClients(ctx context.Context, clients []*connection.Client, requested options) error {
 	ctx, cancel := context.WithCancel(ctx)
 	run := simulation{clients: clients, profile: requested.profile, failures: make(chan error, len(clients)), encoder: json.NewEncoder(os.Stdout)}
@@ -141,6 +153,7 @@ func runClients(ctx context.Context, clients []*connection.Client, requested opt
 	return run.collect(ctx)
 }
 
+// start 按选定模式并发运行探针；每秒心跳只允许用于显式选择的压测模式。
 func (run *simulation) start(ctx context.Context) {
 	for _, client := range run.clients {
 		run.workers.Go(func() {
@@ -153,6 +166,7 @@ func (run *simulation) start(ctx context.Context) {
 	}
 }
 
+// collect 每五秒输出运行快照，并在运行上下文结束后进入统一收尾。
 func (run *simulation) collect(ctx context.Context) error {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
@@ -168,6 +182,7 @@ func (run *simulation) collect(ctx context.Context) error {
 	}
 }
 
+// stop 等待探针停止，汇总工作错误并输出最终停止快照。
 func (run *simulation) stop() error {
 	run.workers.Wait()
 	close(run.failures)
@@ -180,6 +195,7 @@ func (run *simulation) stop() error {
 	return run.encoder.Encode(snapshot(run.clients, run.profile, "stopped"))
 }
 
+// snapshot 采集各探针的原子计数，生成带 UTC 时间和运行模式的资源观测记录。
 func snapshot(clients []*connection.Client, profile, state string) any {
 	counts := make([]connection.Snapshot, 0, len(clients))
 	for _, client := range clients {

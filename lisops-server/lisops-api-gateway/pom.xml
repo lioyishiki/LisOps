@@ -12,6 +12,7 @@
     </parent>
 
     <artifactId>lisops-api-gateway</artifactId>
+    <name>lisops-api-gateway</name>
 
     <dependencies>
         <dependency>

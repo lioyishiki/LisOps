@@ -9,18 +9,23 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/** 协调用户与角色变更、越权授予防护、会话失效和事务审计。 */
 @Service
 public class IdentityManagementService {
     private final IdentityManagementRepository repository;
     private final SecurityAccess access;
     private final PasswordHasher passwords;
     private final AuditWriter audit;
+    /** 注入身份仓储、当前权限、密码派生与审计，协调维护规则。 */
     public IdentityManagementService(IdentityManagementRepository repository, SecurityAccess access, PasswordHasher passwords, AuditWriter audit) {
         this.repository = repository; this.access = access; this.passwords = passwords; this.audit = audit;
     }
+    /** 核对身份管理动作后查询当前恢复代际的用户。 */
     public java.util.List<IdentityDtos.UserView> users() { access.requireAction("identity:manage"); return repository.users(access.current().recoveryGeneration()); }
+    /** 核对身份管理动作后查询角色及动作权限。 */
     public java.util.List<IdentityDtos.RoleView> roles() { access.requireAction("identity:manage"); return repository.roles(); }
 
+    /** 串行校验可授予角色，创建密码摘要、账户及角色关系并原子记录审计。 */
     @Transactional public IdentityDtos.UserView createUser(IdentityDtos.CreateUser submitted) {
         access.requireAction("identity:manage");
         repository.lockChanges();
@@ -35,6 +40,7 @@ public class IdentityManagementService {
         event("identity:user-create", id);
         return repository.user(id, generation);
     }
+    /** 串行更新账户状态与角色，禁用时推进认证版本，并保护最后管理员约束。 */
     @Transactional public IdentityDtos.UserView updateUser(UUID userId, IdentityDtos.UpdateUser submitted) {
         access.requireAction("identity:manage");
         repository.lockChanges();
@@ -51,6 +57,7 @@ public class IdentityManagementService {
         event("identity:user-update", userId);
         return repository.user(userId, generation);
     }
+    /** 校验账户范围后替换密码摘要，递增认证版本使已有会话失效。 */
     @Transactional public void resetPassword(UUID userId, String password) {
         access.requireAction("identity:manage");
         repository.lockChanges();
@@ -61,6 +68,7 @@ public class IdentityManagementService {
                 """, passwords.hash(password), userId);
         event("identity:password-reset", userId);
     }
+    /** 逻辑删除并撤销用户角色，保护最后管理员约束且与审计一起提交。 */
     @Transactional public void deleteUser(UUID userId) {
         access.requireAction("identity:manage");
         repository.lockChanges();
@@ -74,6 +82,7 @@ public class IdentityManagementService {
         repository.requireAdministrator(generation);
         event("identity:user-delete", userId);
     }
+    /** 仅允许授予自身已有动作，创建角色与动作关系并记录审计。 */
     @Transactional public IdentityDtos.RoleView createRole(IdentityDtos.CreateRole submitted) {
         access.requireAction("identity:manage");
         repository.lockChanges();
@@ -85,6 +94,7 @@ public class IdentityManagementService {
         event("identity:role-create", id);
         return repository.role(id);
     }
+    /** 校验动作授权上界，保留管理员必要权限并保护有效管理员数量。 */
     @Transactional public IdentityDtos.RoleView updateRole(UUID roleId, IdentityDtos.UpdateRole submitted) {
         access.requireAction("identity:manage");
         repository.lockChanges();
@@ -97,6 +107,7 @@ public class IdentityManagementService {
         event("identity:role-update", roleId);
         return repository.role(roleId);
     }
+    /** 拒绝删除内置或仍被账户、主机授权引用的角色。 */
     @Transactional public void deleteRole(UUID roleId) {
         access.requireAction("identity:manage");
         repository.lockChanges();
@@ -106,12 +117,15 @@ public class IdentityManagementService {
         repository.jdbc().update("DELETE FROM iam_roles WHERE id=?", roleId);
         event("identity:role-delete", roleId);
     }
+    /** 逐个校验所分配角色的动作集合，防止通过角色间接越权授予。 */
     private void validateRoleAssignment(Set<UUID> roleIds) {
         for (UUID roleId : roleIds) validateActions(repository.role(roleId).actions());
     }
+    /** 只接受平台已知且当前操作者持有的动作权限。 */
     private void validateActions(Set<String> actions) {
         if (!IdentityActions.ALL.containsAll(actions)) throw new IllegalArgumentException("未知动作权限");
         if (!access.current().permissions().containsAll(actions)) throw new ApiException("FORBIDDEN", "不能授予超出自身范围的动作权限", HttpStatus.FORBIDDEN);
     }
+    /** 使用请求中已认证的审计主体记录成功变更，避免变更后重认证影响审计归属。 */
     private void event(String action, UUID target) { audit.event(access.auditActor().toString(), action, target.toString(), "SUCCESS"); }
 }

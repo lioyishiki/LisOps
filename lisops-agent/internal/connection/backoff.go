@@ -6,15 +6,19 @@ import (
 	"time"
 )
 
+// Backoff 保存单个连接重试序列的指数退避和随机抖动状态。
 type Backoff struct {
 	base   time.Duration
 	random func() float64
 }
 
+// NewBackoff 创建带随机抖动的重连退避状态，避免大量探针同时重试。
 func NewBackoff() *Backoff { return &Backoff{random: rand.Float64} }
 
+// Reset 在连接完成 READY 鉴权后重置退避，使下次失败从最短间隔开始。
 func (backoff *Backoff) Reset() { backoff.base = 0 }
 
+// Next 按指数增长计算重试间隔并加入抖动，最终限制在一至六十秒。
 func (backoff *Backoff) Next() time.Duration {
 	if backoff.base == 0 {
 		backoff.base = time.Second
@@ -28,6 +32,7 @@ func (backoff *Backoff) Next() time.Duration {
 	return min(60*time.Second, max(time.Second, delay))
 }
 
+// wait 等待重连间隔，同时响应取消信号并释放定时器。
 func wait(ctx context.Context, delay time.Duration) error {
 	timer := time.NewTimer(delay)
 	defer timer.Stop()

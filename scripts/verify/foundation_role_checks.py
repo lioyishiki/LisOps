@@ -1,4 +1,4 @@
-"""Exercise role isolation, configuration precedence and protected runtime contracts."""
+"""验证角色隔离、配置优先级与受保护的运行契约。"""
 from __future__ import annotations
 
 from http.client import HTTPResponse
@@ -39,18 +39,22 @@ ENVELOPE = {"code", "message", "data", "requestId", "traceId"}
 ERROR_MARKERS = ("synthetic_sql", "synthetic_secret", "third_party_token")
 
 
+# 断言验收条件成立，否则抛出可公开记录的固定失败原因。
 def require(condition: bool, reason: str) -> None:
     if not condition:
         raise VerificationFailure(reason)
 
 
+# 验证多角色隔离、配置优先级、管理鉴权、发现身份和独立生命周期。
 class RoleChecks:
+    # 给角色检查结果补运行标识与耗时，再保存对应报告。
     def _role_report(self, filename, details, started):
         result = {"status": "PASS", "runId": self.run_id,
                   "elapsedSeconds": round(time.monotonic() - started, 3), **details}
         write_json(self.report_dir / filename, result)
         return result
 
+    # 发送有界本地 HTTP 请求，保留错误状态、原始响应和规范化头用于契约检查。
     def _exchange(self, port, path, body=None, headers=None, method=None, raw=None):
         encoded = raw if raw is not None else json.dumps(body).encode() if body is not None else None
         request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=encoded,
@@ -62,6 +66,7 @@ class RoleChecks:
         with response:
             return response.code, response.read(), {key.lower(): value for key, value in response.headers.items()}
 
+    # 按需附加诊断凭据，并把角色 HTTP 响应解析为 JSON。
     def _role_json(self, port, path, body=None, *, authorized=False, method=None, headers=None):
         request_headers = dict(headers or {})
         if authorized:
@@ -69,6 +74,7 @@ class RoleChecks:
         status, encoded, _ = self._exchange(port, path, body, request_headers, method)
         return status, json.loads(encoded)
 
+    # 严格校验公共响应字段集合及请求、追踪标识格式。
     def _check_envelope(self, document):
         require(isinstance(document, dict) and set(document) == ENVELOPE, "HTTP_ENVELOPE_FIELDS_DRIFTED")
         require(isinstance(document["code"], str) and isinstance(document["message"], str), "HTTP_ERROR_CONTRACT_TYPES_INVALID")
@@ -78,17 +84,21 @@ class RoleChecks:
         require(isinstance(document["traceId"], str) and re.fullmatch("[0-9a-f]{32}", document["traceId"]) is not None
                 and document["traceId"] != "0" * 32, "HTTP_TRACE_ID_INVALID")
 
+    # 收集本次环境与运行时秘密，供日志和响应泄露检查使用。
     def _credential_values(self):
         values = {value for name, value in {**self.environment, **self.runtime_environment}.items()
                   if value and re.search("PASSWORD|PASS$|TOKEN|SECRET|ACCESS_KEY|IDENTITY_VALUE", name)}
         return values | getattr(self, "additional_secrets", set())
 
+    # 断言待报告文本不包含本次任何已知凭据。
     def _no_credentials(self, text):
         require(not any(value in text for value in self._credential_values()), "ROLE_RUNTIME_CREDENTIAL_LEAK")
 
+    # 读取指定自有角色进程的日志文本。
     def _log_text(self, name):
         return self.processes[name][2].read_text(encoding="utf-8", errors="replace")
 
+    # 鉴权读取角色诊断，并限制可公开的依赖状态与注册错误码字段。
     def _diagnostic_at(self, port):
         status, response = self._role_json(port, "/internal/diagnostics", authorized=True)
         require(status == 200, "ROLE_AUTHENTICATED_DIAGNOSTICS_FAILED")
@@ -102,6 +112,7 @@ class RoleChecks:
         self._no_credentials(json.dumps(response))
         return data
 
+    # 核对角色、独立实例标识和版本，避免请求误达其他进程。
     def _identity_at(self, name, role, port):
         status, response = self._role_json(port, "/api/v1/identity")
         require(status == 200, "ROLE_IDENTITY_UNAVAILABLE")
@@ -110,6 +121,7 @@ class RoleChecks:
         require(response["data"] == expected, "ROLE_IDENTITY_OR_VERSION_MISMATCH")
         return expected
 
+    # 在结构化启动日志中查找与当前实例和版本完全一致的身份事件。
     def _startup_identity_logged(self, name, role):
         for line in self._log_text(name).splitlines():
             if not line.startswith("{"):
@@ -124,6 +136,7 @@ class RoleChecks:
                 return True
         return False
 
+    # 读取精确控制面发现列表，检查元数据完整且实例标识不重复。
     def _control_plane_instances(self, port=18082):
         status, response = self._role_json(port, "/internal/foundation/discovery", {}, authorized=True)
         require(status == 200, "EXACT_DISCOVERY_HTTP_FAILED")
@@ -138,16 +151,20 @@ class RoleChecks:
         require(len(identifiers) == len(set(identifiers)), "NACOS_DUPLICATE_INSTANCE_ID")
         return {instance["instanceId"]: instance for instance in instances}
 
+    # 按本次环境与实例名生成预期发现标识集合。
     def _expected_control_planes(self, *names):
         return {self.fixture_environment + "-" + name for name in (names or ("control-plane", "control-plane-b"))}
 
+    # 比较实际与预期实例集合，避免仅靠实例数量掩盖错误注册。
     def _discovery_equals(self, expected, port=18082):
         return set(self._control_plane_instances(port)) == expected
 
+    # 查询本次环境的指定角色注册，判断精确实例身份是否存在。
     def _registry_has_instance(self, role, name):
         identifier = self.fixture_environment + "-" + name
         return any(instance.get("metadata", {}).get("instanceId") == identifier for instance in self.nacos_instances(role))
 
+    # 以短连接检查回环端口是否已经监听。
     @staticmethod
     def _port_open(port):
         try:
@@ -156,6 +173,7 @@ class RoleChecks:
         except OSError:
             return False
 
+    # 验证无效配置和端口冲突及时拒绝，并检查原服务及秘密未受影响。
     def configuration_negatives(self):
         started = time.monotonic()
         cases = []
@@ -211,7 +229,7 @@ class RoleChecks:
             {"cases": cases, "secretsPrinted": False, "targetPrecedence": precedence}, started)
 
     def _start_role_without_environment(self, name, port, overrides, removed):
-        """Use an explicit child environment; the runner and parent environment stay intact."""
+        """通过显式子进程环境移除待测配置项；验收器及父进程环境保持不变。"""
         require(name not in self.processes, "DUPLICATE_FILTERED_ROLE_PROCESS")
         artifact = ROOT / "lisops-server/lisops-control-plane/target/lisops-control-plane-0.1.0-SNAPSHOT.jar"
         require(artifact.is_file(), "CONFIGURATION_ROLE_ARTIFACT_MISSING")
@@ -239,12 +257,14 @@ class RoleChecks:
         self.process_history.append({"name": name, "pid": process.pid, "path": log_path, "process": process})
         return process
 
+    # 读取指定 AI 实例的 Diagnose 累计次数，验证实际路由目标。
     def _ai_diagnose_count(self, port):
         status, encoded = self.http(f"http://127.0.0.1:{port}/metrics")
         require(status == 200, "CONFIGURATION_AI_METRICS_UNAVAILABLE")
         return sum(float(line.rsplit(" ", 1)[1]) for line in encoded.decode().splitlines()
                    if line.startswith("lisops_ai_rpc_requests_total{") and 'rpc="Diagnose"' in line)
 
+    # 通过两套 AI 端点的真实调用增量验证文件配置与环境变量优先级。
     def _configuration_target_precedence(self):
         self.start_process("ai-config-a", [self.ai_python, "-m", "lisops_ai.server"],
                            {"LISOPS_AI_PORT": "50053", "LISOPS_AI_RUNTIME_PORT": "50054"})
@@ -284,6 +304,7 @@ class RoleChecks:
             self.stop_process("ai-config-a")
         return {"actualRpcCalls": 2, "cases": records, "configurationFileIgnored": True}
 
+    # 验证错误认证和仅 gRPC 断连的注册失败、恢复及既有实例身份稳定性。
     def registry_negatives(self):
         started = time.monotonic()
         expected = self._expected_control_planes()
@@ -337,6 +358,7 @@ class RoleChecks:
             {"instancesBefore": list(before.values()), "instancesAfter": list(after.values()), "uniqueControlPlaneInstances": 2,
              "cases": [auth, grpc], "negativeFixturesExcludedFromControlPlane": True}, started)
 
+    # 扩展基础响应检查，验证真实错误映射、响应信封与追踪传播。
     def http_openapi(self):
         started = time.monotonic()
         original = super().http_openapi()
@@ -378,6 +400,7 @@ class RoleChecks:
                    "gatewayAndServiceErrorStatuses": [400, 404, 409, 500], "exceptionMarkerMatches": 0}
         return self._role_report("http-error-runtime-report.json", details, started)
 
+    # 验证合法追踪延续、非法追踪替换和换行头不进入响应或日志。
     def _trace_contract_cases(self, role, port):
         records = []
         trace_id, request_id = secrets.token_hex(16), "trace-" + secrets.token_hex(8)
@@ -416,6 +439,7 @@ class RoleChecks:
         records.append({"role": role, "case": "wire-header-newline", "status": status, "rawValueLogged": False})
         return records
 
+    # 按角色依赖集合核对存活、就绪和降级状态；未收敛时返回空值供轮询。
     def _health_snapshot(self, dependency=None):
         records = []
         for name, role, port in INSTANCES:
@@ -443,9 +467,11 @@ class RoleChecks:
                             "dependencies": diagnostic["dependencies"]})
         return records
 
+    # 判断全部角色是否已回到预期健康状态。
     def _all_roles_healthy(self):
         return self._health_snapshot() is not None
 
+    # 仅隔离本次客户端代理或 AI 进程，验证各角色故障分级和有界恢复。
     def health_faults(self):
         started = time.monotonic()
         self.wait_for(self._all_roles_healthy, 60)
@@ -493,11 +519,13 @@ class RoleChecks:
         return self._role_report("health-fault-report.json", {"faults": checks, "managementPaths": access,
             "faultBoundary": "run-owned client proxies and run-owned AI process; shared data retained"}, started)
 
+    # 核对指定角色 PID 仍存活且未更换，证明故障未中断无关角色。
     def _unchanged_running_roles(self, expected):
         for name, pid in expected.items():
             require(name in self.processes and self.processes[name][0].pid == pid
                     and self.processes[name][0].poll() is None, "UNRELATED_ROLE_PROCESS_STOPPED_OR_RESTARTED")
 
+    # 验证编码及矩阵参数别名与原管理路径一致受鉴权保护。
     def _management_path_checks(self):
         paths = (
             ("/internal/diagnostics", "diagnostics"),
@@ -540,9 +568,11 @@ class RoleChecks:
                                "authorizedStatus": authorized_status, "anonymousStatus": anonymous_status, "protectedHandlerProved": True})
         return checks
 
+    # 执行独立角色停止、注销和重启恢复检查。
     def lifecycle(self):
         return self.roles_lifecycle()
 
+    # 逐个停止并重启角色实例，核对发现身份、日志和其余进程均保持正确。
     def roles_lifecycle(self):
         started = time.monotonic()
         expected = self._expected_control_planes()
@@ -551,7 +581,7 @@ class RoleChecks:
         for name, role, _ in INSTANCES:
             self.wait_for(lambda name=name, role=role: self._startup_identity_logged(name, role), 5)
         records = []
-        # Every process is stopped independently, including both discovery identities.
+        # 每个进程独立停止并恢复，两个控制面发现身份也分别验证。
         for name, role, port in (INSTANCES[4], *INSTANCES[:4]):
             case_started = time.monotonic()
             before_pids = {other: self.processes[other][0].pid for other, _, _ in INSTANCES}

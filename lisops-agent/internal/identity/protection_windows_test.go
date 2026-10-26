@@ -7,6 +7,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// TestWindowsRejectsUnrelatedUserAndNullDACL 验证 Windows 身份拒绝 Everyone 授权和允许任意访问的 NULL DACL。
 func TestWindowsRejectsUnrelatedUserAndNullDACL(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "identity.json")
 	if err := Store(path, testIdentity("A")); err != nil {

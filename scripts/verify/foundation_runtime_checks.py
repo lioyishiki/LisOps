@@ -1,4 +1,4 @@
-"""Real application processes, protocol effects and recovery assertions."""
+"""真实应用进程、协议效果与恢复断言。"""
 from __future__ import annotations
 
 import collections
@@ -19,12 +19,15 @@ import xml.etree.ElementTree as ET
 from verify_infrastructure import ROOT, VerificationFailure, write_json
 
 
+# 断言验收条件成立，否则抛出可公开记录的固定失败原因。
 def require(assertion, reason):
     if not assertion:
         raise VerificationFailure(reason)
 
 
+# 管理本次真实应用进程，并验证运行协议效果与基础能力可见性。
 class RuntimeChecks:
+    # 以本次环境启动独立进程并登记所有权，收集覆盖项中的秘密用于日志脱敏。
     def start_process(self, name, command, overrides=None):
         if name in self.processes:
             raise VerificationFailure("DUPLICATE_FIXTURE_PROCESS")
@@ -44,6 +47,7 @@ class RuntimeChecks:
         self.process_history.append({"name": name, "pid": process.pid, "path": log_path, "process": process})
         return process
 
+    # 有界停止指定自有进程，移除引导文件并保存脱敏后的日志。
     def stop_process(self, name):
         process, stream, log_path = self.processes.pop(name)
         if process.poll() is None:
@@ -60,13 +64,16 @@ class RuntimeChecks:
         (self.report_dir / log_path.name).write_text(text, encoding="utf-8")
         return process.returncode
 
+    # 停止登记表中的全部自有进程，避免触及其他应用实例。
     def stop_processes(self):
         for name in tuple(self.processes): self.stop_process(name)
 
+    # 关闭本次创建的故障代理并清空登记表。
     def close_proxies(self):
         for proxy in self.proxies.values(): proxy.close()
         self.proxies.clear()
 
+    # 从正式构建产物复制角色 JAR，以独立端口、身份和受保护引导文件启动。
     def start_role(self, role, port, name=None, overrides=None):
         instance = name or role
         artifact = ROOT / f"lisops-server/lisops-{role}/target/lisops-{role}-0.1.0-SNAPSHOT.jar"
@@ -78,14 +85,17 @@ class RuntimeChecks:
                     **(overrides or {})}
         return self.start_process(instance, [self.java, "-Xmx192m", "-XX:MaxDirectMemorySize=64m", "-jar", artifact_copy], settings)
 
+    # 查询指定回环端口的就绪状态。
     def ready(self, port): return self.http(f"http://127.0.0.1:{port}/readyz")[0] == 200
 
+    # 发送本地 JSON 请求，并仅对内部测试路径附加诊断凭据。
     def json_request(self, path, body=None, *, port=18082, headers=None, method=None):
         if path.startswith("/internal/foundation/"):
             headers = {"X-Lisops-Diagnostic-Token": self.runtime_environment["LISOPS_DIAGNOSTIC_TOKEN"], **(headers or {})}
         status, payload = self.http(f"http://127.0.0.1:{port}" + path, body, headers, method)
         return status, json.loads(payload)
 
+    # 启动合成 AI 与四类 Java 角色，要求两个控制面实例可发现并就绪。
     def start_runtime(self):
         self.start_process("ai-service", [self.ai_python, "-m", "lisops_ai.server"])
         self.wait_for(lambda: self.http("http://127.0.0.1:50052/readyz")[0] == 200, 30)
@@ -98,6 +108,7 @@ class RuntimeChecks:
         self.wait_for(lambda: self.discovery_count() == 2, 60)
         return {"javaProcesses": 5, "roles": 4, "controlPlaneInstances": 2, "aiCapability": "SYNTHETIC_ONLY"}
 
+    # 显式传入本次依赖信息执行集成测试，并拒绝失败或跳过的 JUnit 结果。
     def integration_junit(self):
         self.environment.update({"LISOPS_TEST_AI_TARGET": self.runtime_environment["LISOPS_AI_TARGET"],
             "LISOPS_TEST_AI_RUNTIME": "http://127.0.0.1:50052",
@@ -124,6 +135,7 @@ class RuntimeChecks:
         return report
 
 
+    # 读取内部发现结果，供等待两个控制面实例就绪使用。
     def discovery_count(self):
         status, response = self.json_request("/internal/foundation/discovery", {})
         require(status == 200, "DISCOVERY_HTTP_FAILED")
@@ -132,10 +144,12 @@ class RuntimeChecks:
 
 
 
+    # 查询本次数据库中指定事件的落库条数，验证消息幂等。
     def event_count(self, event_id):
         with self.database(self.database_name) as connection:
             return connection.execute("SELECT count(*) FROM lisops.foundation_events WHERE event_id=%s", (event_id,)).fetchone()[0]
 
+    # 被动读取本次环境死信队列的消息数，不创建新队列。
     def dead_message_count(self):
         import pika
         parameters = pika.ConnectionParameters("127.0.0.1", 15673, self.environment["RABBITMQ_DEFAULT_VHOST"],
@@ -143,6 +157,7 @@ class RuntimeChecks:
         with pika.BlockingConnection(parameters) as connection:
             return connection.channel().queue_declare("lisops." + self.fixture_environment + ".foundation.dead", passive=True).method.message_count
 
+    # 按本次环境查询合成指标值，尚未可见时返回空值。
     def _metric_value(self):
         expression = 'lisops_foundation_fixture{environment="' + self.fixture_environment + '"}'
         _, response = self.http("http://127.0.0.1:18428/api/v1/query?nocache=1&query=" + urllib.parse.quote(expression))
@@ -152,6 +167,7 @@ class RuntimeChecks:
 
 
 
+    # 使用诊断身份读取 Java 指标端点，拒绝未成功导出的结果。
     def prometheus(self, port):
         status, body = self.http(f"http://127.0.0.1:{port}/internal/actuator/prometheus",
             headers={"Authorization": "Bearer " + self.runtime_environment["LISOPS_DIAGNOSTIC_TOKEN"]})
@@ -160,6 +176,7 @@ class RuntimeChecks:
 
 
 
+    # 以默认本地模式启动独立网关，验证基础测试与未来能力路径未默认暴露。
     def default_routes(self):
         self.start_role("agent-gateway", 18086, "default-profile", {"SPRING_PROFILES_ACTIVE": "local"})
         try:
@@ -171,6 +188,7 @@ class RuntimeChecks:
         return {"testAndFutureRoutesReturned404": 5, "businessCapabilitiesClaimed": False}
 
 
+    # 检查本次报告中是否含已知环境秘密，仅报告文件名和命中数量。
     def secret_scan_foundation(self):
         credentials = {credential for name, credential in self.environment.items()
                        if credential and re.search("PASSWORD|PASS$|TOKEN|SECRET|ACCESS_KEY|IDENTITY_VALUE", name)}

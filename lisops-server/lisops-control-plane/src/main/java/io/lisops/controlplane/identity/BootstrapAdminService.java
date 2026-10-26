@@ -7,17 +7,21 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/** 在数据库锁内仅为尚无账户的平台创建首位管理员。 */
 @Service
 public class BootstrapAdminService {
     private final JdbcTemplate jdbc;
     private final PasswordHasher passwords;
     private final TrustedRecovery recovery;
     private final AuditWriter audit;
+    /** 注入身份持久化、密码派生、恢复权威和审计服务。 */
     public BootstrapAdminService(JdbcTemplate jdbc, PasswordHasher passwords, TrustedRecovery recovery, AuditWriter audit) {
         this.jdbc = jdbc; this.passwords = passwords; this.recovery = recovery; this.audit = audit;
     }
+    /** 仅当用户表完全为空时允许执行首次管理员初始化。 */
     public boolean requiresInitialization() { return Long.valueOf(0).equals(jdbc.queryForObject("SELECT count(*) FROM iam_users", Long.class)); }
 
+    /** 以事务级锁串行化初始化，防止多实例重复创建首位管理员或覆盖已有账户。 */
     @Transactional public boolean initialize(String username, String password) {
         jdbc.queryForObject("SELECT pg_advisory_xact_lock(64473133003)", Object.class);
         if (!requiresInitialization()) return false;

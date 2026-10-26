@@ -18,13 +18,17 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
+/** 覆盖匿名、普通账户和管理员的动作与主机资源组合授权。 */
 class PermissionMatrixTest {
     private static final UUID H1 = UUID.fromString("00000000-0000-0000-0000-000000000101");
     private static final UUID H2 = UUID.fromString("00000000-0000-0000-0000-000000000102");
     private static final UUID USER = UUID.fromString("00000000-0000-0000-0000-000000000201");
+    /** 组合认证状态、动作权限和资源范围，用于授权矩阵测试。 */
     record Identity(String name, Set<String> permissions, Set<UUID> hosts, boolean authenticated) {}
+    /** 组合测试身份、动作、资源及预期响应，覆盖授权矩阵。 */
     record Scenario(Identity identity, String action, UUID host, int expectedStatus) {}
 
+    /** 生成多种身份、动作及两台主机的笛卡尔组合，并计算预期授权状态。 */
     static Stream<Scenario> scenarios() {
         List<Identity> identities = List.of(new Identity("anonymous", Set.of(), Set.of(), false),
                 new Identity("no-role", Set.of(), Set.of(), true),
@@ -37,6 +41,7 @@ class PermissionMatrixTest {
                         !identity.authenticated() ? 401 : identity.permissions().contains(action) && identity.hosts().contains(host) ? 200 : 403))));
     }
 
+    /** 逐组合验证授权结果，拒绝路径不得触发受保护副作用。 */
     @ParameterizedTest @MethodSource("scenarios")
     void everyIdentityActionAndResourceCombinationGuardsTheSideEffect(Scenario scenario) {
         var access = accessFor(scenario.identity());
@@ -50,12 +55,15 @@ class PermissionMatrixTest {
             assertEquals(0, writes.get());
         }
     }
+    /** 解除测试线程的请求绑定，隔离矩阵用例身份。 */
     @AfterEach void detach() { RequestContextHolder.resetRequestAttributes(); }
+    /** 只有动作和资源两类校验均通过后才累计测试写入。 */
     private static void guardedMutation(SecurityAccess access, Scenario scenario, AtomicInteger writes) {
         access.requireAction(scenario.action());
         access.requireHost(scenario.host());
         writes.incrementAndGet();
     }
+    /** 为指定矩阵身份构造当前会话、动作与显式资源范围依赖。 */
     private static SecurityAccess accessFor(Identity identity) {
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest()));
         var sessions = mock(BrowserSessions.class);

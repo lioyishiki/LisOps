@@ -9,6 +9,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/** 以数据库单调序号隔离探针连接，防止旧连接覆盖新连接。 */
 @Service
 public class AgentEpochAllocator {
     private static final long MAX_EPOCH=9007199254740991L;
@@ -17,16 +18,20 @@ public class AgentEpochAllocator {
     private final TrustedRecovery recovery;
     private final AuditWriter audit;
 
+    /** 注入数据库、探针认证与恢复权威，确保代际分配使用统一事务。 */
     public AgentEpochAllocator(JdbcTemplate jdbc,AgentCredentialService credentials,TrustedRecovery recovery,AuditWriter audit) {
         this.jdbc=jdbc; this.credentials=credentials; this.recovery=recovery; this.audit=audit;
     }
 
+    /** 对请求标识加事务锁，幂等分配数据库代际后替换当前连接身份。 */
     @Transactional
     public AgentTypes.Allocated allocate(AgentTypes.Allocation request) {
+        // 同一请求先取事务锁，避免并发重试各自分配序号后才碰到唯一约束。
         jdbc.queryForObject("SELECT pg_advisory_xact_lock(?)",String.class,
                 request.requestId().getMostSignificantBits() ^ request.requestId().getLeastSignificantBits());
         var identity=credentials.authenticate(new AgentTypes.Authentication(request.agentId(),request.credential()));
         if (!identity.recoveryGeneration().equals(request.recoveryGeneration())) throw AgentCredentialService.rejected();
+        // 高水位来自已签名恢复权威；即使数据库回滚也不能从旧序号重新开始。
         long floor=trustedFloor(request.recoveryGeneration());
         List<Allocation> previous=jdbc.query("SELECT * FROM agent_epoch_allocations WHERE request_id=?",
                 (row,index)->new Allocation(row.getObject("agent_id",java.util.UUID.class),row.getString("gateway_id"),row.getString("connection_id"),row.getString("recovery_generation"),row.getLong("epoch")),request.requestId());
@@ -38,6 +43,7 @@ public class AgentEpochAllocator {
         return new AgentTypes.Allocated(request.agentId(),epoch,request.recoveryGeneration());
     }
 
+    /** 仅在业务已开放且签名高水位合法时允许分配，恢复信息异常时拒绝降级。 */
     private long trustedFloor(String generation) {
         var snapshot=recovery.snapshot();
         var high=snapshot.manifest().path("epochHighWaterH");
@@ -47,6 +53,7 @@ public class AgentEpochAllocator {
         return high.longValue();
     }
 
+    /** 锁定全局分配器并递增，确保新序号高于可信下界且不超出协议安全整数范围。 */
     private long nextEpoch(long floor) {
         Long high=jdbc.queryForObject("SELECT high_water FROM agent_epoch_allocator WHERE singleton_id=1 FOR UPDATE",Long.class);
         if (high==null || high<floor || high>=MAX_EPOCH) throw unavailable();
@@ -55,12 +62,14 @@ public class AgentEpochAllocator {
         return epoch;
     }
 
+    /** 仅重放仍属于当前连接且高于恢复下界的同一分配请求。 */
     private AgentTypes.Allocated replay(AgentTypes.Allocation request,Allocation previous,long floor) {
         Long current=jdbc.queryForObject("SELECT connection_epoch FROM agents WHERE id=?",Long.class,request.agentId());
         if (!previous.matches(request) || previous.epoch()<=floor || current==null || current!=previous.epoch()) throw conflict();
         return new AgentTypes.Allocated(request.agentId(),previous.epoch(),request.recoveryGeneration());
     }
 
+    /** 保存新连接栅栏并先标记离线，等待有效心跳确认上线。 */
     private void replaceConnection(AgentTypes.Allocation request,long epoch) {
         String oldStatus=jdbc.queryForObject("SELECT status FROM agents WHERE id=?",String.class,request.agentId());
         jdbc.update("""
@@ -75,12 +84,16 @@ public class AgentEpochAllocator {
         }
     }
 
+    /** 记录同一请求已分配的连接身份，用于幂等重试时逐项比对。 */
     private record Allocation(java.util.UUID agentId,String gatewayId,String connectionId,String generation,long epoch) {
+        /** 核对幂等请求的探针、网关、连接和恢复代际，拒绝复用请求标识改绑。 */
         boolean matches(AgentTypes.Allocation request) {
             return agentId.equals(request.agentId()) && gatewayId.equals(request.gatewayId())
                     && connectionId.equals(request.connectionId()) && generation.equals(request.recoveryGeneration());
         }
     }
+    /** 构造已失效或与原分配内容冲突的请求错误。 */
     private static ApiException conflict() { return new ApiException("AGENT_EPOCH_CONFLICT","连接分配请求已失效或冲突",HttpStatus.CONFLICT); }
+    /** 高水位或恢复权威不可信时中止分配，禁止退回本地序号。 */
     private static ApiException unavailable() { return new ApiException("AGENT_EPOCH_UNAVAILABLE","连接代际分配暂时不可用",HttpStatus.SERVICE_UNAVAILABLE); }
 }

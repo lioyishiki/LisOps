@@ -16,12 +16,15 @@ import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.HandlerMapping;
 
+/** 在控制器调用前验证规范路径、当前账户权限和写请求 CSRF。 */
 @Component
 public class AuthorizationInterceptor implements HandlerInterceptor {
     private final SecurityAccess access;
     private final BrowserSessions sessions;
+    /** 注入实时权威访问与浏览器会话校验依赖。 */
     public AuthorizationInterceptor(SecurityAccess access, BrowserSessions sessions) { this.access = access; this.sessions = sessions; }
 
+    /** 按规范路由验证认证、动作权限及写请求 CSRF，只有明确公开入口可以绕过登录。 */
     @Override public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
         if (!(handler instanceof HandlerMethod method)) return true;
         String path = ApiRequestPath.canonical(request);
@@ -35,10 +38,12 @@ public class AuthorizationInterceptor implements HandlerInterceptor {
         if (Set.of("POST", "PUT", "PATCH", "DELETE").contains(request.getMethod())) sessions.requireCsrf(request);
         return true;
     }
+    /** 优先读取方法权限，否则查找控制器合并后的类级权限声明。 */
     static RequiresAction permission(HandlerMethod method) {
         RequiresAction annotation = method.getMethodAnnotation(RequiresAction.class);
         return annotation == null ? AnnotatedElementUtils.findMergedAnnotation(method.getBeanType(), RequiresAction.class) : annotation;
     }
+    /** 识别 API 请求并拒绝原始路径与已匹配业务路由不一致的别名。 */
     private static boolean apiRequest(HttpServletRequest request, String path) {
         if (ApiRequestPath.isApi(path)) return true;
         Object mapping = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
@@ -47,6 +52,7 @@ public class AuthorizationInterceptor implements HandlerInterceptor {
         }
         return false;
     }
+    /** 仅为精确方法与路径的登录挑战、登录入口开放匿名访问。 */
     private static boolean publicLogin(HttpServletRequest request, String path) {
         return request.getMethod().equals("GET") && path.equals("/api/v1/auth/login-nonce")
                 || request.getMethod().equals("POST") && path.equals("/api/v1/auth/login");

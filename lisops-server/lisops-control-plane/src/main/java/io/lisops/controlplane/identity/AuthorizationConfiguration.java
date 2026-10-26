@@ -10,12 +10,16 @@ import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
+/** 注册授权拦截器，并在启动时拒绝缺少明确权限声明的业务接口。 */
 @Configuration(proxyBeanMethods = false)
 public class AuthorizationConfiguration implements WebMvcConfigurer {
     private final AuthorizationInterceptor interceptor;
+    /** 注入统一授权拦截器，供 MVC 注册及启动检查使用。 */
     public AuthorizationConfiguration(AuthorizationInterceptor interceptor) { this.interceptor = interceptor; }
+    /** 将统一授权拦截器注册到 Spring MVC 请求链。 */
     @Override public void addInterceptors(InterceptorRegistry registry) { registry.addInterceptor(interceptor); }
 
+    /** 启动时逐业务路由校验明确权限声明，遗漏声明直接阻止启动。 */
     @Bean
     public SmartInitializingSingleton verifyPermissionDeclarations(@Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping routes) {
         return () -> routes.getHandlerMethods().forEach((mapping, method) -> {

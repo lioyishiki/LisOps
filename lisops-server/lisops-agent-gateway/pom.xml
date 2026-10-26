@@ -12,6 +12,7 @@
     </parent>
 
     <artifactId>lisops-agent-gateway</artifactId>
+    <name>lisops-agent-gateway</name>
 
     <dependencies>
         <dependency>

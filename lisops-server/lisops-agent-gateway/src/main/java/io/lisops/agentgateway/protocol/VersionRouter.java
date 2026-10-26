@@ -11,6 +11,7 @@ import java.util.HashSet;
 import java.util.Set;
 import org.springframework.stereotype.Component;
 
+/** 严格解析协议版本及消息载荷，在进入连接业务前统一拒绝歧义和越界输入。 */
 @Component
 public final class VersionRouter {
     public static final long MAX_INTEGER = 9007199254740991L;
@@ -21,6 +22,7 @@ public final class VersionRouter {
     private final ObjectMapper json = new ObjectMapper(JsonFactory.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build());
 
+    /** 解析入站九字段信封并验证消息类型、关联关系、标识、序号及 UTC 时间。 */
     public AgentEnvelope incoming(String serialized) {
         JsonNode envelope = document(serialized);
         fields(envelope, ENVELOPE);
@@ -37,6 +39,7 @@ public final class VersionRouter {
                 correlation, type, timestamp(envelope, "sentAt"), envelope.get("payload"));
     }
 
+    /** 解析单个 JSON 文档，拒绝重复键、空文档和尾随内容。 */
     private JsonNode document(String serialized) {
         try (var parser = json.createParser(serialized)) {
             JsonNode decoded = json.readTree(parser);
@@ -45,6 +48,7 @@ public final class VersionRouter {
         } catch (IOException malformed) { throw new ProtocolFailure("INVALID_JSON"); }
     }
 
+    /** 按消息类型选择载荷契约；仅接受心跳与探测响应。 */
     private static void validatePayload(String type, JsonNode payload) {
         switch (type) {
             case "HEARTBEAT" -> { fields(payload, BASIC); basicInformation(payload); offeredCapabilities(payload); }
@@ -53,12 +57,14 @@ public final class VersionRouter {
         }
     }
 
+    /** 校验平台枚举及主机名、版本字符串的边界。 */
     private static void basicInformation(JsonNode payload) {
         if (!Set.of("linux-amd64", "windows-amd64").contains(text(payload, "platform", 64)))
             throw new ProtocolFailure("INVALID_PAYLOAD");
         text(payload, "hostname", 253); text(payload, "agentVersion", 64);
     }
 
+    /** 限制探测结果仅返回平台已启用的两种能力，并拒绝重复项。 */
     private static void effectiveCapabilities(JsonNode payload) {
         JsonNode capabilities = payload.get("capabilities");
         if (!capabilities.isArray() || capabilities.size() > 2) throw new ProtocolFailure("INVALID_PAYLOAD");
@@ -69,6 +75,7 @@ public final class VersionRouter {
         }
     }
 
+    /** 校验探针声明的能力名称及数量；未知名称允许声明但不会在此启用。 */
     private static void offeredCapabilities(JsonNode payload) {
         JsonNode capabilities = payload.get("capabilities");
         if (!capabilities.isArray() || capabilities.size() > 64) throw new ProtocolFailure("INVALID_PAYLOAD");
@@ -79,11 +86,13 @@ public final class VersionRouter {
         }
     }
 
+    /** 要求对象字段集合与契约完全一致，拒绝缺失和额外字段。 */
     private static void fields(JsonNode document, Set<String> expected) {
         if (document == null || !document.isObject() || document.size() != expected.size()) throw new ProtocolFailure("INVALID_FIELDS");
         for (String key : expected) if (!document.has(key)) throw new ProtocolFailure("INVALID_FIELDS");
     }
 
+    /** 读取非空文本，按 Unicode 码点限制长度并拒绝控制字符。 */
     private static String text(JsonNode document, String key, int maximum) {
         JsonNode field = document.get(key);
         if (field == null || !field.isTextual() || field.textValue().isBlank()
@@ -92,20 +101,24 @@ public final class VersionRouter {
         return field.textValue();
     }
 
+    /** 在文本约束之上限制标识字符，避免歧义和不可安全传递的标识。 */
     private static String identifier(JsonNode document, String key) {
         String identifier = text(document, key, 128);
         if (!identifier.matches("[A-Za-z0-9][A-Za-z0-9._:-]*")) throw new ProtocolFailure("INVALID_IDENTIFIER");
         return identifier;
     }
 
+    /** 校验探测随机挑战的长度和允许字符。 */
     private static void nonce(JsonNode payload) {
         if (!text(payload, "nonce", 128).matches("[A-Za-z0-9._:-]{1,128}")) throw new ProtocolFailure("INVALID_PAYLOAD");
     }
 
+    /** 读取可空关联标识，非空值必须符合标识契约。 */
     private static String correlation(JsonNode envelope) {
         return envelope.get("correlationId").isNull() ? null : identifier(envelope, "correlationId");
     }
 
+    /** 仅接受 1 到跨语言安全整数上限之间的整数，拒绝浮点舍入。 */
     private static long positiveInteger(JsonNode envelope, String key) {
         JsonNode integer = envelope.get(key);
         if (!integer.isIntegralNumber() || !integer.canConvertToLong() || integer.longValue() < 1
@@ -113,6 +126,7 @@ public final class VersionRouter {
         return integer.longValue();
     }
 
+    /** 要求可解析且采用 Z 结尾的 UTC 时间，保持各语言协议表示一致。 */
     private static String timestamp(JsonNode envelope, String key) {
         String timestamp = text(envelope, key, 64);
         try { Instant.parse(timestamp); }

@@ -9,18 +9,21 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+/** 在主机授权范围内维护注册凭证查询、过期标记和撤销状态。 */
 @Service
 public class RegistrationCredentialService {
     private final RegistrationCredentialRepository credentials;
     private final SecurityAccess access;
     private final AuditWriter audit;
 
+    /** 注入凭证存储、实时权限和审计，协调查询与撤销事务。 */
     public RegistrationCredentialService(RegistrationCredentialRepository credentials, SecurityAccess access, AuditWriter audit) {
         this.credentials = credentials;
         this.access = access;
         this.audit = audit;
     }
 
+    /** 验证主机授权和分页边界，归并过期状态后以可重复读事务查询分页。 */
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public RegistrationCredentialRepository.CredentialPage list(UUID hostId, int page, int size) {
         authorize(hostId, "credential:read");
@@ -31,6 +34,7 @@ public class RegistrationCredentialService {
         return credentials.list(hostId, page, size);
     }
 
+    /** 验证主机范围并归并过期状态，再返回凭证元数据。 */
     @Transactional
     public CredentialMetadata detail(UUID hostId, UUID id) {
         authorize(hostId, "credential:read");
@@ -38,6 +42,7 @@ public class RegistrationCredentialService {
         return credentials.metadata(id, hostId);
     }
 
+    /** 幂等处理已撤销凭证，只允许已签发状态转换，首次成功转换才记录审计。 */
     @Transactional
     public CredentialMetadata revoke(UUID hostId, UUID id) {
         authorize(hostId, "credential:revoke");
@@ -52,12 +57,14 @@ public class RegistrationCredentialService {
         return after;
     }
 
+    /** 同时验证动作、有效主机和资源授权，避免仅凭动作权限访问其他主机凭证。 */
     private void authorize(UUID hostId, String action) {
         access.requireAction(action);
         credentials.requireActiveHost(hostId);
         access.requireHost(hostId);
     }
 
+    /** 对已消费、已过期或发生并发变化的不可撤销凭证返回状态冲突。 */
     private static ApiException conflict() {
         return new ApiException("CREDENTIAL_STATE_CONFLICT", "注册凭证状态不允许撤销", HttpStatus.CONFLICT);
     }

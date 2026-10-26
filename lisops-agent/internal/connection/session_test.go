@@ -23,6 +23,7 @@ import (
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/protocol"
 )
 
+// TestRealWSSHeartbeatProbeCancellationAndCleanup 验证真实 WSS 鉴权、心跳与探测关联，以及取消后无重拨和连接泄漏。
 func TestRealWSSHeartbeatProbeCancellationAndCleanup(t *testing.T) {
 	enrolled := fixtureIdentity()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -89,6 +90,7 @@ func TestRealWSSHeartbeatProbeCancellationAndCleanup(t *testing.T) {
 	}
 }
 
+// TestFragmentedMessageSizeLimit 验证分片重组后的完整消息在上限处可接受，超出一字节即拒绝。
 func TestFragmentedMessageSizeLimit(t *testing.T) {
 	for _, size := range []int{protocol.MaxFrameBytes, protocol.MaxFrameBytes + 1} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
@@ -138,12 +140,14 @@ func TestFragmentedMessageSizeLimit(t *testing.T) {
 	}
 }
 
+// fixtureIdentity 构造格式自洽的测试身份，避免连接测试依赖真实注册服务。
 func fixtureIdentity() identity.Identity {
 	agentID := "00000000-0000-4000-8000-000000000001"
 	generation := strings.Repeat("A", 43)
 	return identity.Identity{AgentID: agentID, RecoveryGeneration: generation, Credential: "lisagent1." + generation + "." + agentID + "." + strings.Repeat("B", 43)}
 }
 
+// serverExchange 模拟服务端 READY、心跳确认与探测交互，并核对探针返回的序列和关联信息。
 func serverExchange(ctx context.Context, socket *websocket.Conn, enrolled identity.Identity) error {
 	ready := protocol.Envelope{ProtocolVersion: 1, MessageID: "ready", AgentID: enrolled.AgentID, ConnectionEpoch: 1, Sequence: 1, Type: "CONNECTION_READY", SentAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	ready.Payload, _ = json.Marshal(protocol.Ready{HeartbeatSeconds: 10, RecoveryGeneration: enrolled.RecoveryGeneration})

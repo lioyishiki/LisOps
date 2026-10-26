@@ -1,4 +1,4 @@
-"""Exercise real adapter serialization, failure bounds, idempotence and recovery."""
+"""验证真实适配器的序列化、失败时限、幂等与恢复。"""
 from __future__ import annotations
 
 import hashlib
@@ -8,12 +8,15 @@ import time
 from verify_infrastructure import VerificationFailure, write_json
 
 
+# 断言验收条件成立，否则抛出可公开记录的固定失败原因。
 def require(assertion, reason):
     if not assertion:
         raise VerificationFailure(reason)
 
 
+# 验证真实基础设施适配器的序列化、超时、幂等和故障恢复。
 class AdapterChecks:
+    # 汇总 Redis、对象存储、消息和数据库权限检查，并保存适配器报告。
     def client_checks(self):
         redis = self.redis_adapter_checks()
         storage = self.storage_adapter_checks()
@@ -24,6 +27,7 @@ class AdapterChecks:
         write_json(self.report_dir / "client-adapters-report.json", report)
         return report
 
+    # 验证两种 Redis 结构、TTL 和环境隔离，并通过本次代理检查断连失败上限与恢复。
     def redis_adapter_checks(self):
         import redis
         cache = redis.Redis(host="127.0.0.1", port=16379, password=self.environment["REDIS_PASSWORD"], socket_timeout=2)
@@ -58,6 +62,7 @@ class AdapterChecks:
         finally:
             cache.close()
 
+    # 在专属测试键写入畸形文档，验证 Java 解码边界拒绝未知格式和字段。
     def redis_bad_documents(self, cache):
         key = "lisops:" + self.fixture_environment + ":malformed"
         documents = ["invalid-json", json.dumps({"format": "unknown", "document": {"text": "safe", "revision": 1}}),
@@ -70,6 +75,7 @@ class AdapterChecks:
         cache.delete(key)
         return len(documents)
 
+    # 验证对象签名往返、危险路径拒绝和指标写入回查。
     def storage_adapter_checks(self):
         bucket = "lisops-" + self.fixture_environment
         payload = {"bucket": bucket, "path": "synthetic/fixture.bin", "text": "synthetic-object"}
@@ -86,12 +92,14 @@ class AdapterChecks:
         return {"s3Sha256": digest, "unsafePathsRejected": len(paths), "syntheticMetricReadback": 42,
                 "objectResourcesRemovedByFinally": True}
 
+    # 重复发布同一事件，等待数据库中只保留一条业务记录。
     def publish_and_expect_one(self, event_id):
         for _ in range(2):
             status, _ = self.json_request("/internal/foundation/event", {"eventId": event_id, "payload": "synthetic"})
             require(status == 200, "MQ_CONFIRMED_PUBLISH_FAILED")
         self.wait_for(lambda: self.event_count(event_id) == 1, 15)
 
+    # 验证重复消息、死信、消费者恢复及连接恢复后的幂等处理。
     def broker_adapter_checks(self):
         self.publish_and_expect_one("event-" + self.run_id)
         status, _ = self.json_request("/internal/foundation/invalid-event", {"eventId": "bad-" + self.run_id, "payload": "synthetic"})
@@ -116,6 +124,7 @@ class AdapterChecks:
         return {"sameIdRows": 1, "cancelledConsumerResubscribed": True, "resubscribedSameIdRows": 1,
                 "connectionRecoverySameIdRows": 1, "recoverySeconds": round(elapsed, 3), "deadLetterMessages": 1}
 
+    # 以运行账户执行禁止的建表、改表和迁移历史修改，验证权限边界。
     def runtime_database_permissions(self):
         import psycopg
         statements = ("CREATE TABLE lisops.forbidden(id integer)",

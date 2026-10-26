@@ -1,4 +1,5 @@
 <script setup lang="ts">
+// 一次性注册凭证入口：管理凭证元数据，并限制新签发原文的展示生命周期。
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { queryString, request } from '../api/client';
 import { useOperation } from '../composables/operation';
@@ -24,6 +25,7 @@ const basePath = computed(() => `/hosts/${props.host.id}/registration-credential
 let secretGeneration = 0;
 let mounted = false;
 
+/** 在具有读取权限时查询当前主机的凭证元数据，不查询秘密原文。 */
 async function loadCredentials(): Promise<void> {
   if (can('credential:read'))
     credentials.value = await request(
@@ -32,10 +34,12 @@ async function loadCredentials(): Promise<void> {
     );
 }
 
+/** 立即清除一次性凭证原文，并递增展示代次以拒绝迟到的签发响应。 */
 function forgetSecret(): void {
   secretGeneration += 1;
   issued.value = null;
 }
+/** 页面隐藏时撤去凭证原文，恢复可见后也不重新展示已清除的秘密。 */
 function forgetOnHidden(): void {
   if (document.hidden) forgetSecret();
 }
@@ -46,6 +50,7 @@ onMounted(() => {
   window.addEventListener('pagehide', forgetSecret);
   void execute(loadCredentials);
 });
+// 离开组件时清除秘密并解除监听，原文不能从后续异步响应恢复。
 onBeforeUnmount(() => {
   mounted = false;
   forgetSecret();
@@ -54,16 +59,19 @@ onBeforeUnmount(() => {
 });
 watch(() => props.host.id, forgetSecret, { flush: 'sync' });
 
+/** 签发一次性主机注册凭证，仅允许当前挂载且可见的展示代次接收原文。 */
 function issueCredential(): void {
   void execute(async () => {
     const issuanceGeneration = secretGeneration;
     const credential = await request(basePath.value, 'IssuedCredential', { method: 'POST', body: {} });
+    // 用户隐藏或关闭后即使请求成功，也不能恢复一次性凭证原文。
     if (!mounted || document.hidden || issuanceGeneration !== secretGeneration) return;
     issued.value = credential;
     await loadCredentials();
   });
 }
 
+/** 撤销指定注册凭证；若正在展示该凭证，立即清除其原文。 */
 function revokeCredential(credential: CredentialMetadata): void {
   void execute(async () => {
     await request(`${basePath.value}/${credential.id}`, 'CredentialMetadata', { method: 'DELETE' });
@@ -73,6 +81,7 @@ function revokeCredential(credential: CredentialMetadata): void {
   });
 }
 
+/** 切换列表页码，并按照当前筛选条件重新查询。 */
 function changePage(nextPage: number): void {
   page.value = nextPage;
   void execute(loadCredentials);

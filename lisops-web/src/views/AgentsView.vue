@@ -1,4 +1,5 @@
 <script setup lang="ts">
+// 探针列表入口：查询授权范围内的连接状态、有效能力和接收时间，并打开探针详情。
 import { reactive, ref, shallowRef } from 'vue';
 import { agentStatusLabels, disconnectLabel, receiveTime } from '../api/agent-display';
 import { queryString, request } from '../api/client';
@@ -14,6 +15,7 @@ const filters = reactive({ status: '', sort: 'name', order: 'asc', size: 20 });
 const detailId = ref<string | null>(null);
 const { pending, failure, stale, updatedAt, refresh } = useLiveRefresh(loadAgents);
 
+/** 查询探针分页；总数收缩导致页码越界时回到最后一个合法页。 */
 async function loadAgents(): Promise<void> {
   const nextPage = await request('/agents' + queryString({ ...filters, page: page.value }), 'AgentPage');
   agents.value = nextPage;
@@ -24,11 +26,13 @@ async function loadAgents(): Promise<void> {
   }
 }
 
+/** 应用当前筛选条件，并从第一页重新读取列表。 */
 function applyFilters(): void {
   page.value = 1;
   refresh();
 }
 
+/** 切换列表页码，并按照当前筛选条件重新查询。 */
 function changePage(nextPage: number): void {
   page.value = nextPage;
   refresh();

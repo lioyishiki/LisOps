@@ -1,4 +1,4 @@
-"""Correlate real HTTP/RPC logs and read exported application metrics back from VM."""
+"""关联真实 HTTP/RPC 日志，并从 VictoriaMetrics 回读应用指标。"""
 from __future__ import annotations
 
 from datetime import datetime
@@ -12,6 +12,7 @@ import urllib.request
 from verify_infrastructure import VerificationFailure, write_json
 
 
+# 断言验收条件成立，否则抛出可公开记录的固定失败原因。
 def require(assertion, reason):
     if not assertion:
         raise VerificationFailure(reason)
@@ -23,16 +24,20 @@ LOG_FIELDS = {"timestamp", "level", "service", "serviceVersion", "environment", 
               "traceId", "spanId", "requestId", "outcome", "durationMs"}
 
 
+# 过滤指标注释和空行，只保留实际样本行。
 def samples(exposition):
     return [line for line in exposition.splitlines() if line and not line.startswith("#")]
 
 
+# 按指标名及标签片段累计样本值，供调用前后增量对比。
 def measurement(exposition, name, *labels):
     return sum(float(line.split()[1]) for line in samples(exposition)
                if line.split("{", 1)[0] == name and all(label in line for label in labels))
 
 
+# 关联真实 HTTP/RPC 日志，并验证导出指标的增量、基数和落库回读。
 class ObservabilityChecks:
+    # 获取所有 Java 实例和 AI 服务的真实指标文本。
     def application_metrics(self):
         expositions = {name: self.prometheus(port) for name, port in JAVA_TARGETS.items()}
         status, encoded = self.http("http://127.0.0.1:50052/metrics")
@@ -40,6 +45,7 @@ class ObservabilityChecks:
         expositions["ai-service"] = encoded.decode()
         return expositions
 
+    # 发送带追踪的诊断，核对日志与指标后写入观测报告。
     def observability(self):
         before = self.application_metrics()
         traces = self.send_traced_diagnoses()
@@ -55,6 +61,7 @@ class ObservabilityChecks:
         write_json(self.report_dir / "observability-report.json", report)
         return report
 
+    # 发送二十次独立追踪的合成诊断，记录预期的请求和父 span 标识。
     def send_traced_diagnoses(self):
         traces = []
         for sequence in range(20):
@@ -68,6 +75,7 @@ class ObservabilityChecks:
             traces.append({"traceId": trace_id, "requestId": request_id, "parentSpan": parent_span})
         return traces
 
+    # 比较 HTTP、Java RPC 和 Python RPC 指标，要求成功调用次数准确递增。
     @staticmethod
     def assert_metric_increments(before, after):
         increments = {}
@@ -89,6 +97,7 @@ class ObservabilityChecks:
             increments[name] = change
         return increments
 
+    # 刷新当前进程日志流并解析 JSON 事件，供逐跳追踪关联。
     def structured_events(self, name):
         _, stream, path = self.processes[name]
         stream.flush()
@@ -98,6 +107,7 @@ class ObservabilityChecks:
                 events.append(json.loads(line))
         return events
 
+    # 要求每次请求只经过一个控制面实例，并检查各跳使用不同 span。
     def assert_trace_logs(self, traces):
         targets = ("api-gateway", "control-plane", "control-plane-b", "ai-service")
         events = {name: self.structured_events(name) for name in targets}
@@ -120,6 +130,7 @@ class ObservabilityChecks:
                                 "durationMs": [event["durationMs"] for event in hops]})
         return correlation
 
+    # 校验结构化日志必填字段、环境、请求关联、耗时和 UTC 时间。
     @staticmethod
     def assert_log_event(event, trace, expected_environment):
         require(LOG_FIELDS <= event.keys(), "STRUCTURED_LOG_REQUIRED_FIELDS_MISSING")
@@ -135,6 +146,7 @@ class ObservabilityChecks:
         require(all(event[field] for field in ("level", "service", "serviceVersion", "environment", "event")),
                 "STRUCTURED_LOG_EMPTY_REQUIRED_FIELD")
 
+    # 限制实例与全局时间序列基数，再加本次环境标签导入 VictoriaMetrics。
     def export_application_metrics(self, expositions):
         counts, exported = {}, []
         timestamp = int(time.time() * 1000) - 60000
@@ -156,12 +168,14 @@ class ObservabilityChecks:
             require(response.status in (200, 204), "APPLICATION_METRIC_EXPORT_FAILED")
         return counts
 
+    # 查询单一指标值，结果不是唯一序列时返回空值供等待逻辑判断。
     def vm_scalar(self, expression):
         status, body = self.http("http://127.0.0.1:18428/api/v1/query?nocache=1&query=" + urllib.parse.quote(expression))
         require(status == 200, "VM_APPLICATION_QUERY_FAILED")
         readings = json.loads(body)["data"]["result"]
         return float(readings[0]["value"][1]) if len(readings) == 1 else None
 
+    # 将数据库查询结果与应用原始指标对比，验证实际存储而非只验证导出文本。
     def assert_stored_metrics(self, expositions):
         readings = {}
         for metric, targets, label in (

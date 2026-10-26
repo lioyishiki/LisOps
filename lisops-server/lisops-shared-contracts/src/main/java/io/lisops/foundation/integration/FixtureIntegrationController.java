@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+/** 仅供控制面基础测试的对象存储、时序和服务发现联调入口。 */
 @RestController
 @Profile("foundation-test")
 @ConditionalOnProperty(name = "lisops.role", havingValue = "control-plane")
@@ -27,15 +28,18 @@ public class FixtureIntegrationController {
     private final TimeSeriesClient metrics;
     private final ServiceRegistry registry;
 
+    /** 绑定存储、时序和服务发现组件，仅在基础测试配置中暴露联调入口。 */
     public FixtureIntegrationController(ObjectStorage objects, TimeSeriesClient metrics, ServiceRegistry registry) {
         this.objects = objects;
         this.metrics = metrics;
         this.registry = registry;
     }
 
+    /** 独立桶、相对对象路径和文本夹具，所有字段受大小约束。 */
     public record ObjectFixture(@NotBlank @Size(max = 63) String bucket,
                                 @NotBlank @Size(max = 512) String path,
                                 @NotNull @Size(max = 65536) String text) {}
+    /** 写入并读回独立夹具对象，返回摘要及长度，并在成功或异常时清理对象与桶。 */
     @PostMapping("/object")
     public ApiResponse<?> object(@Valid @RequestBody ObjectFixture fixture) throws Exception {
         ObjectStorage.objectPath(fixture.path());
@@ -52,13 +56,16 @@ public class FixtureIntegrationController {
         }
     }
 
+    /** 时序联调使用的受限环境标签及样本值。 */
     public record MetricFixture(@NotBlank @Pattern(regexp = "[a-z0-9-]{1,40}") String environment, double measurement) {}
+    /** 写入合成环境样本后查询对应指标，验证时序链路。 */
     @PostMapping("/metric")
     public ApiResponse<?> metric(@Valid @RequestBody MetricFixture fixture) throws Exception {
         metrics.writeSynthetic(fixture.environment(), fixture.measurement());
         return ApiResponse.success(metrics.query("lisops_foundation_fixture{environment=\"" + fixture.environment() + "\"}"));
     }
 
+    /** 返回当前环境控制面健康实例的公开元数据。 */
     @PostMapping("/discovery")
     public ApiResponse<?> discovery() throws Exception {
         var instances = registry.instances("control-plane").stream().map(instance -> instance.getMetadata()).toList();

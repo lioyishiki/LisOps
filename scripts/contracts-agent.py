@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the Go WSS envelope model from the shared JSON schema."""
+"""探针合同生成入口：从共享 JSON Schema 生成 Go WebSocket 消息信封。"""
 
 import argparse
 import hashlib
@@ -14,6 +14,7 @@ TARGET = ROOT / "lisops-agent/internal/protocol/envelope_generated.go"
 GENERATOR_VERSION = "1.0.0"
 
 
+# 将信封字段的受支持 Schema 类型映射为 Go 类型。
 def go_type(property_schema: dict) -> str:
     schema_type = property_schema["type"]
     if schema_type == ["string", "null"]:
@@ -21,10 +22,12 @@ def go_type(property_schema: dict) -> str:
     return {"string": "string", "integer": "uint64", "object": "json.RawMessage"}[schema_type]
 
 
+# 生成导出的 Go 字段名，并保留 ID 的惯用大写写法。
 def go_field(property_name: str) -> str:
     return re.sub(r"Id$", "ID", property_name[0].upper() + property_name[1:])
 
 
+# 校验全部必填字段，生成带来源摘要的信封模型并交给 gofmt 格式化。
 def generated_source() -> str:
     schema_bytes = SCHEMA.read_text(encoding="utf-8").encode("utf-8")
     envelope_schema = json.loads(schema_bytes)
@@ -45,6 +48,7 @@ def generated_source() -> str:
     return subprocess.run(["gofmt"], input=source, text=True, capture_output=True, check=True).stdout
 
 
+# 生成模型或只读检查生成产物是否与当前合同一致。
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")

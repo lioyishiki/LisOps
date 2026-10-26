@@ -21,7 +21,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
+/** 通过真实 Redis 验证跨实例登出、会话期限和依赖故障拒绝行为。 */
 class BrowserSessionsIntegrationTest {
+    /** 验证独立客户端共享身份和登出，且空闲续期不能突破八小时绝对期限。 */
     @Test void independentClientsShareLogoutAndEnforceIdleAndAbsoluteExpiry() {
         String environment = "session-" + UUID.randomUUID().toString().replace("-", "");
         var clock = new AdjustableClock(Instant.parse("2030-01-01T00:00:00Z"));
@@ -49,6 +51,7 @@ class BrowserSessionsIntegrationTest {
         } finally { assertAll(() -> RedisTestNamespace.remove(environment), first::close, second::close); }
     }
 
+    /** 验证 Redis 不可用时不能依赖本地状态继续接受已有会话。 */
     @Test void unavailableRedisCannotReuseAnExistingSessionFromLocalState() throws Exception {
         String environment = "session-" + UUID.randomUUID().toString().replace("-", "");
         var clock = new AdjustableClock(Instant.parse("2030-01-01T00:00:00Z"));
@@ -65,14 +68,16 @@ class BrowserSessionsIntegrationTest {
         } finally { assertAll(() -> RedisTestNamespace.remove(environment), connected::close, disconnected::close); }
     }
 
+    /** 组装指定 Redis 与可调时钟的会话组件，隔离全局 Sa-Token DAO。 */
     private static BrowserSessions sessions(SecurityRedis redis, Clock clock) {
         SaTokenDao dao = new SaTokenRedisDao(redis, new ObjectMapper());
-        StpLogic logic = new StpLogic("lisops") { @Override public SaTokenDao getSaTokenDao() { return dao; } };
+        StpLogic logic = new StpLogic("lisops") { /** 为匿名登录逻辑显式返回该测试独立 DAO，避免全局状态干扰。 */ @Override public SaTokenDao getSaTokenDao() { return dao; } };
         logic.setConfig(new SaTokenConfig().setTimeout(28800).setActiveTimeout(-1).setIsLog(false).setIsPrint(false));
         var factory = new StaticListableBeanFactory(); factory.addBean("clock", clock);
         return new BrowserSessions(redis, logic, new BrowserSecurityProperties(List.of("https://console.example.test"),
                 false, "x".repeat(32), Path.of("."), "key", "key-id"), factory.getBeanProvider(Clock.class));
     }
+    /** 按独立环境创建真实 Redis 客户端，缺少必要配置时直接失败。 */
     private static SecurityRedis redis(String environment, int port) {
         String host = System.getenv("LISOPS_TEST_REDIS_HOST");
         String password = System.getenv("LISOPS_TEST_REDIS_PASSWORD");
@@ -81,16 +86,24 @@ class BrowserSessionsIntegrationTest {
         return new SecurityRedis(new RuntimeProperties("control-plane", "test", environment, null, null, null),
                 new DependencyProperties(null, settings, null, null, null, null));
     }
+    /** 读取外部提供的 Redis 测试端口。 */
     private static int redisPort() { return Integer.parseInt(System.getenv("LISOPS_TEST_REDIS_PORT")); }
 
+    /** 可跨时区视图共享时间进度的测试时钟，用于精确覆盖会话期限边界。 */
     private static final class AdjustableClock extends Clock {
         private final AtomicReference<Instant> instant;
         private final ZoneId zone;
+        /** 绑定合成时间和时区，默认以 UTC 视图开始。 */
         AdjustableClock(Instant instant) { this(new AtomicReference<>(instant), ZoneOffset.UTC); }
+        /** 绑定合成时间和时区，默认以 UTC 视图开始。 */
         private AdjustableClock(AtomicReference<Instant> instant, ZoneId zone) { this.instant = instant; this.zone = zone; }
+        /** 原子推进合成时间，避免测试依赖真实等待。 */
         void advance(Duration elapsed) { instant.updateAndGet(previous -> previous.plus(elapsed)); }
+        /** 返回当前时钟视图配置的时区。 */
         @Override public ZoneId getZone() { return zone; }
+        /** 创建共享同一时间进度的另一个时区视图。 */
         @Override public Clock withZone(ZoneId zone) { return new AdjustableClock(instant, zone); }
+        /** 返回当前原子时间值，供被测会话进行期限判断。 */
         @Override public Instant instant() { return instant.get(); }
     }
 }

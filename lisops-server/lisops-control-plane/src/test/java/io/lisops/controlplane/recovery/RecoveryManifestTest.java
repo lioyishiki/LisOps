@@ -20,11 +20,13 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+/** 验证恢复清单时效、严格数字类型、独立证明、历史防重放和签名发布。 */
 class RecoveryManifestTest {
     private static final Instant NOW = Instant.parse("2026-10-25T00:00:00Z");
     private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
     @TempDir Path directory;
 
+    /** 验证有效清单被接受，缺失元数据、过期、未来生效和非规范标识均拒绝。 */
     @Test void activationRequiresFreshCanonicalNonceAndStrictMonotonicMetadata() {
         ObjectNode valid = manifest();
         RecoveryManifest.validate(valid, null, CLOCK);
@@ -43,6 +45,7 @@ class RecoveryManifestTest {
         assertThatThrownBy(() -> RecoveryManifest.validate(floating, null, CLOCK)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    /** 验证水位与 schema 只接受范围内整数，字符串、浮点和溢出值不能被转换后放行。 */
     @Test void epochAndSchemaVersionsRejectCoercibleOrOverflowingNumbers() throws Exception {
         ObjectNode valid = manifest();
         for (String encoded : List.of("\"0\"", "0.5", "-1", "9007199254740991", "9223372036854775807", "9223372036854775808", "null")) {
@@ -58,6 +61,7 @@ class RecoveryManifestTest {
         RecoveryManifest.validate(valid.put("epochHighWaterH", 9007199254740990L), null, CLOCK);
     }
 
+    /** 验证首次激活不论闸门状态都要求账户、角色与授权证明范围为空。 */
     @Test void initialActivationRequiresAnEmptyProofScopeWhetherClosedOrOpen() {
         for (boolean open : List.of(false, true)) {
             ObjectNode valid = manifest().put("businessOpen", open);
@@ -76,6 +80,7 @@ class RecoveryManifestTest {
         }
     }
 
+    /** 验证恢复备份必须显式声明全部独立停流与高水位覆盖证明。 */
     @Test void restoredBackupRequiresSignedIndependentFreezeCoverageBeforeFloorRepair() {
         var previousManifest=manifest();
         var previous=new TrustedRecovery.Snapshot(new TrustedRecovery.Current(previousManifest.path("recoveryGeneration").asText(),1),previousManifest,"a".repeat(64));
@@ -90,6 +95,7 @@ class RecoveryManifestTest {
         }
     }
 
+    /** 构造真实签名历史，验证旧清单标识和旧代际不能重放。 */
     @Test void replayedNonceOrGenerationIsRejectedByRetainedHistory() throws Exception {
         var pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
         var properties = properties(pair.getPublic().getEncoded());
@@ -117,6 +123,7 @@ class RecoveryManifestTest {
         assertThat(RecoveryHistory.advance(properties, snapshot, fresh).manifestIds()).hasSize(3);
     }
 
+    /** 验证错配密钥被拒绝，并核对原子替换完整保留超过单次缓冲区的字节。 */
     @Test void wrongSigningKeyIsRejectedAndAtomicReplacementPreservesExactBytes() throws Exception {
         var first = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
         var second = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
@@ -131,11 +138,13 @@ class RecoveryManifestTest {
         assertThat(Files.readAllBytes(destination)).isEqualTo(payload);
     }
 
+    /** 构造绑定临时目录与指定公钥的恢复安全配置。 */
     private BrowserSecurityProperties properties(byte[] publicKey) {
         return new BrowserSecurityProperties(List.of("https://test.invalid"), false, SecuritySecrets.randomToken(), directory,
                 Base64.getEncoder().encodeToString(publicKey), "test-key");
     }
 
+    /** 构造五分钟有效、双人复核且证明范围为空的基准清单。 */
     private ObjectNode manifest() {
         ObjectNode manifest = RecoverySigning.JSON.createObjectNode();
         manifest.put("schemaVersion", 1).put("manifestId", UUID.randomUUID().toString())

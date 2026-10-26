@@ -1,3 +1,4 @@
+# 本地配置初始化入口：仅在文件不存在时生成随机凭据，已有文件只校验而不覆盖。
 [CmdletBinding()]
 param([string]$EnvFile = (Join-Path $PSScriptRoot '.env'), [switch]$Quiet)
 $ErrorActionPreference = 'Stop'
@@ -8,6 +9,7 @@ try {
     if (-not [IO.File]::Exists($path)) {
         $parent = [IO.Path]::GetDirectoryName($path)
         [void][IO.Directory]::CreateDirectory($parent)
+        # 使用密码学随机源生成本地服务凭据，不向控制台输出秘密。
         function New-HexSecret { [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24)).ToLowerInvariant() }
         $values = [ordered]@{
             POSTGRES_DB = 'lisops'; POSTGRES_USER = 'lisops'; POSTGRES_PASSWORD = (New-HexSecret)

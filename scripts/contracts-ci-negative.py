@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prove that the actual web type-check command rejects a TypeScript error."""
+"""类型检查负例入口：确认前端实际检查命令能拒绝 TypeScript 类型错误。"""
 
 import argparse
 import json
@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+# 创建唯一命名的错误夹具，运行真实类型检查并保证最后删除夹具。
 def typescript_negative() -> dict:
     fixture = ROOT / "lisops-web/src" / f"ci-negative-{uuid.uuid4().hex}.ts"
     npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
@@ -33,6 +34,7 @@ def typescript_negative() -> dict:
     }
 
 
+# 运行类型检查负例，保存证据并在未检出预期错误时失败退出。
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path, required=True)

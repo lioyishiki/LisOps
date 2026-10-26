@@ -6,9 +6,12 @@ import io.lettuce.core.ScanArgs;
 import io.lettuce.core.ScanCursor;
 import java.time.Duration;
 
+/** 只清理由完整随机标识圈定的 Redis 测试环境，避免误删共享数据。 */
 final class RedisTestNamespace {
+    /** 禁止实例化测试命名空间清理工具。 */
     private RedisTestNamespace() {}
 
+    /** 验证唯一测试环境标识后分批扫描删除其命名空间，始终关闭连接和客户端。 */
     static void remove(String environment) {
         if (environment == null || !environment.matches("(session|limit|identity)-[a-f0-9]{32}")) {
             throw new IllegalArgumentException("A complete unique Redis test environment is required");
@@ -32,6 +35,7 @@ final class RedisTestNamespace {
         }
     }
 
+    /** 读取必须提供的集成环境变量，缺失时立即失败且不回显内容。 */
     private static String required(String name) {
         String value = System.getenv(name);
         if (value == null || value.isBlank()) throw new IllegalStateException("Missing test configuration: " + name);

@@ -4,8 +4,10 @@ import java.time.Clock;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+/** 提供控制面业务统一使用的 UTC 时钟依赖。 */
 @Configuration(proxyBeanMethods = false)
 public class BusinessConfiguration {
+    /** 提供统一 UTC 时钟，使业务时限判断可替换和可验证。 */
     @Bean
     public Clock businessClock() {
         return Clock.systemUTC();

@@ -1,4 +1,4 @@
-"""Remove only this run's owned fixtures and independently inventory what remains."""
+"""仅删除本次自有测试资源，并独立盘点清理后的残留。"""
 from __future__ import annotations
 
 import base64
@@ -9,12 +9,15 @@ import urllib.parse
 from verify_infrastructure import VerificationFailure, write_json
 
 
+# 断言验收条件成立，否则抛出可公开记录的固定失败原因。
 def require(assertion, reason):
     if not assertion:
         raise VerificationFailure(reason)
 
 
+# 清理本次创建的测试资源，并独立盘点确认不影响既有容器与卷。
 class ResourceChecks:
+    # 记录目标 Compose 容器标识和挂载，用于检查复用基础设施没有被替换。
     def infrastructure_signature(self):
         references = self.compose("ps", "--all", "--quiet").splitlines()
         signature = {}
@@ -25,12 +28,14 @@ class ResourceChecks:
                                                      for mount in json.loads(mounts))
         return signature
 
+    # 使用运行时凭据调用 RabbitMQ 管理端点，不把认证值写入报告。
     def broker_admin(self, method, resource):
         credentials = self.environment["RABBITMQ_DEFAULT_USER"] + ":" + self.environment["RABBITMQ_DEFAULT_PASS"]
         authorization = "Basic " + base64.b64encode(credentials.encode()).decode()
         return self.http("http://127.0.0.1:15672/api/" + resource,
                          headers={"Authorization": authorization}, method=method)
 
+    # 只删除本次环境命名的主队列、死信队列与交换器，并重新查询确认不存在。
     def remove_broker_fixtures(self):
         vhost = urllib.parse.quote(self.environment["RABBITMQ_DEFAULT_VHOST"], safe="")
         topology = "lisops." + self.fixture_environment + ".foundation"
@@ -46,9 +51,11 @@ class ResourceChecks:
             require(status == 404, "MQ_FIXTURE_REMAINED_AFTER_DELETE")
         return {"queuesRemaining": 0, "exchangesRemaining": 0, "resourcesInspected": len(resources)}
 
+    # 只删除本次登记的数据库和角色，并查询系统目录确认无残留。
     def remove_database_fixtures(self):
         from psycopg import sql
         with self.database() as administration:
+            # 删除对象来自本次显式登记集合，并以 SQL 标识符编码，不按全库前缀模糊删除。
             for name in sorted(self.created_databases):
                 administration.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))
             for name in sorted(self.created_roles):
@@ -61,6 +68,7 @@ class ResourceChecks:
         return {"databasesRemoved": len(self.created_databases), "rolesRemoved": len(self.created_roles),
                 "databasesRemaining": len(databases), "rolesRemaining": len(roles)}
 
+    # 按本次及隔离对照环境命名空间删除 Redis 键，并确认目标键均已清除。
     def remove_redis_fixtures(self):
         import redis
         cache = redis.Redis(host="127.0.0.1", port=16379, password=self.environment["REDIS_PASSWORD"], socket_timeout=2)
@@ -78,6 +86,7 @@ class ResourceChecks:
         finally:
             cache.close()
 
+    # 只清空并删除本次专属对象桶，再检查桶确实不存在。
     def remove_object_fixtures(self):
         import boto3
         from botocore.exceptions import ClientError
@@ -105,6 +114,7 @@ class ResourceChecks:
         finally:
             storage.close()
 
+    # 带运行时认证查询本次环境的角色实例，验证查询结果结构。
     def nacos_instances(self, role):
         query = urllib.parse.urlencode({"serviceName": "lisops-" + self.fixture_environment + "-" + role,
                                        "groupName": "LISOPS", "accessToken": self.nacos_token})
@@ -114,6 +124,7 @@ class ResourceChecks:
         require(response.get("code") == 0 and isinstance(response.get("data"), list), "NACOS_FINAL_INVENTORY_INVALID")
         return response["data"]
 
+    # 停止自有进程与代理、清除登记资源并复查残留；复用模式保留原容器和卷。
     def cleanup(self):
         proxy_list = list(self.proxies.values())
         self.stop_processes()
@@ -131,6 +142,7 @@ class ResourceChecks:
         objects = self.remove_object_fixtures()
         roles = ("api-gateway", "control-plane", "agent-gateway", "task-worker")
         self.wait_for(lambda: all(not self.nacos_instances(role) for role in roles), 60)
+        # 复用模式只验证原容器与卷未变；仅自建隔离环境允许继续执行 Compose 重置。
         if self.existing:
             require(self.infrastructure_signature() == self.infrastructure_before, "EXISTING_CONTAINER_OR_VOLUME_CHANGED")
         else:

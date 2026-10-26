@@ -1,7 +1,9 @@
+// 浏览器 API 边界：统一携带会话与 CSRF 信息，验证响应合同并转换可展示的错误。
 import { identitySchemas, type IdentitySchemas } from '../generated/identity-hosts-api';
 import { matchesSchema } from './schema';
 
 let csrfToken = '';
+// 会话模块绑定前使用空回调，避免请求层初始化时依赖尚未建立的会话状态。
 let expireSession = () => {};
 
 const errorMessages: Record<number, string> = {
@@ -14,7 +16,9 @@ const errorMessages: Record<number, string> = {
   503: '服务暂不可用，请稍后重试。'
 };
 
+/** 业务请求失败：保留安全的状态码和关联 ID，不展示后端异常原文。 */
 export class ApiError extends Error {
+  /** 构造可供页面统一展示的错误，不保存凭据或原始服务异常。 */
   constructor(
     readonly status: number,
     readonly requestId = '',
@@ -24,30 +28,38 @@ export class ApiError extends Error {
   }
 }
 
+/** 连接或请求超时错误，用于页面区分网络问题与业务拒绝。 */
 export class TransportError extends Error {
+  /** 构造可供页面统一展示的错误，不保存凭据或原始服务异常。 */
   constructor() {
     super('无法连接服务，请检查连接后重试。');
   }
 }
 
+/** 响应结构不满足接口合同，防止页面静默使用不完整数据。 */
 export class ContractError extends Error {
+  /** 构造可供页面统一展示的错误，不保存凭据或原始服务异常。 */
   constructor() {
     super('服务响应格式不符合接口约定，请联系管理员。');
   }
 }
 
+/** 注册会话失效回调，使任何业务请求的未登录响应都能清理共享身份。 */
 export function bindSessionExpiry(callback: () => void): void {
   expireSession = callback;
 }
+/** 同步当前会话的 CSRF 令牌，供后续写请求携带。 */
 export function setCsrfToken(token: string): void {
   csrfToken = token;
 }
 
 type RequestOptions = { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; body?: unknown };
 
+/** 发送带 Cookie、超时和防缓存设置的业务请求，并将网络失败转换为安全错误。 */
 async function fetchResponse(path: string, options: RequestOptions): Promise<Response> {
   const method = options.method ?? 'GET';
   const headers: Record<string, string> = { Accept: 'application/json' };
+  // 写请求必须携带当前会话绑定的 CSRF 令牌，浏览器 Cookie 由 fetch 自动处理。
   if (method !== 'GET') headers['X-CSRF-Token'] = csrfToken;
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
   try {
@@ -67,6 +79,7 @@ async function fetchResponse(path: string, options: RequestOptions): Promise<Res
   }
 }
 
+/** 解析并校验统一响应信封，缺失关联字段或非对象响应均拒绝进入业务层。 */
 async function responseEnvelope(response: Response): Promise<Record<string, unknown>> {
   let envelope: unknown;
   try {
@@ -89,12 +102,14 @@ async function responseEnvelope(response: Response): Promise<Record<string, unkn
   return fields;
 }
 
+/** 执行业务请求，处理会话失效和 HTTP 错误，并按指定 schema 校验成功数据。 */
 export async function request<K extends keyof IdentitySchemas>(
   path: string,
   schema: K,
   options: RequestOptions = {}
 ): Promise<IdentitySchemas[K]> {
   const response = await fetchResponse(path, options);
+  // 未登录响应先清除共享身份，防止页面继续按过期权限显示操作入口。
   if (response.status === 401) expireSession();
   const envelope = await responseEnvelope(response);
   if (!response.ok)
@@ -103,6 +118,7 @@ export async function request<K extends keyof IdentitySchemas>(
   return envelope.data as IdentitySchemas[K];
 }
 
+/** 编码查询条件，省略未设置或空字符串字段，同时保留合法的数值零。 */
 export function queryString(
   parameters: Record<string, string | number | null | undefined>
 ): string {

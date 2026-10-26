@@ -1,3 +1,4 @@
+# 本地服务停止入口：按显式项目停止服务，可选移除容器，始终保留数据卷。
 [CmdletBinding()]
 param(
     [string]$ProjectName = 'lisops-local',

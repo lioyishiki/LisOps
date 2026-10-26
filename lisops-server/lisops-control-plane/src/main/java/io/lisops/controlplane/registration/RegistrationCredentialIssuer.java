@@ -12,6 +12,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/** 为已授权主机签发限时一次性凭证，持久化时只保留摘要。 */
 @Service
 public class RegistrationCredentialIssuer {
     private static final DefaultRedisScript<Long> RATE = new DefaultRedisScript<>("""
@@ -24,6 +25,7 @@ public class RegistrationCredentialIssuer {
     private final SecurityRedis redis;
     private final AuditWriter audit;
 
+    /** 注入主机授权、凭证存储、Redis 限流和事务审计依赖。 */
     public RegistrationCredentialIssuer(RegistrationCredentialRepository credentials, SecurityAccess access,
                                         SecurityRedis redis, AuditWriter audit) {
         this.credentials = credentials;
@@ -32,6 +34,7 @@ public class RegistrationCredentialIssuer {
         this.audit = audit;
     }
 
+    /** 验证动作与主机范围后生成随机凭证，数据库仅存摘要，明文仅本次返回。 */
     @Transactional
     public IssuedCredential issue(UUID hostId) {
         access.requireAction("credential:issue");
@@ -48,6 +51,7 @@ public class RegistrationCredentialIssuer {
         return new IssuedCredential(metadata, "lisreg1." + generation + "." + id + "." + secret);
     }
 
+    /** 以恢复代际和主机为维度限制每分钟签发次数，限流服务失效时拒绝签发。 */
     private void requireRate(UUID hostId, String generation) {
         Long attempts = redis.eval(RATE, List.of("credential-limit:" + generation + ":" + hostId));
         if (attempts == null) throw new ApiException("AUTH_UNAVAILABLE", "身份服务暂时不可用", HttpStatus.SERVICE_UNAVAILABLE);
@@ -57,7 +61,9 @@ public class RegistrationCredentialIssuer {
         }
     }
 
+    /** 仅在签发响应携带一次性明文，文本输出须隐藏秘密。 */
     public record IssuedCredential(CredentialMetadata metadata, String secret) {
+        /** 仅输出安全标识与脱敏占位，避免秘密被默认日志或调试文本泄露。 */
         @Override public String toString() { return "IssuedCredential[secret=REDACTED]"; }
     }
 }

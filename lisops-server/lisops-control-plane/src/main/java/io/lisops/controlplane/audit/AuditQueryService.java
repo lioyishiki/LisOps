@@ -8,14 +8,17 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+/** 在同一数据库快照中查询审计总数与经过白名单投影的分页事件。 */
 @Service
 public class AuditQueryService {
     private final JdbcTemplate jdbc;
 
+    /** 注入只用于审计读取的 JDBC 访问入口。 */
     public AuditQueryService(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
     }
 
+    /** 在可重复读快照中查询总数与当前页，只选择公开审计字段。 */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Page list(AuditQuery query) {
         List<Object> parameters = new ArrayList<>();
@@ -31,6 +34,7 @@ public class AuditQueryService {
         return new Page(events, total, query.page(), query.size());
     }
 
+    /** 组合有值的过滤条件，并用参数绑定保持查询结构固定。 */
     private static String conditions(AuditQuery query, List<Object> parameters) {
         List<String> clauses = new ArrayList<>();
         append(clauses, parameters, "trace_id", query.traceId());
@@ -40,6 +44,7 @@ public class AuditQueryService {
         return clauses.isEmpty() ? "" : " WHERE " + String.join(" AND ", clauses);
     }
 
+    /** 为已知列添加等值条件和对应参数，跳过未提供的筛选值。 */
     private static void append(List<String> clauses, List<Object> parameters, String column, Object filter) {
         if (filter != null) {
             clauses.add(column + "=?");
@@ -47,5 +52,6 @@ public class AuditQueryService {
         }
     }
 
+    /** 承载当前页记录、总数和分页边界。 */
     public record Page(List<AuditEvent> items, long total, int page, int size) {}
 }

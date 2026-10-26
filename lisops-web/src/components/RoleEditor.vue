@@ -1,4 +1,5 @@
 <script setup lang="ts">
+// 角色编辑入口：维护角色名称和明确选定的动作权限集合。
 import { reactive } from 'vue';
 import { request } from '../api/client';
 import { useOperation } from '../composables/operation';
@@ -15,6 +16,7 @@ const form = reactive({
   actions: [...(props.role?.actions ?? [])]
 });
 
+/** 创建角色或更新角色名称与动作集合，保存后通知身份页面刷新。 */
 function saveRole(): void {
   void execute(async () => {
     if (props.role)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate identity and asset TypeScript models and runtime schemas."""
+"""身份与资产合同生成入口：生成前端 TypeScript 模型及运行时校验 Schema。"""
 
 import argparse
 import hashlib
@@ -12,6 +12,7 @@ TARGET = ROOT / "lisops-web/src/generated/identity-hosts-api.ts"
 GENERATOR_VERSION = "1.0.0"
 
 
+# 递归验证所有模型引用均能解析到本地 Schema。
 def check_references(definition, schemas: dict) -> None:
     if isinstance(definition, dict):
         if "$ref" in definition:
@@ -25,6 +26,7 @@ def check_references(definition, schemas: dict) -> None:
             check_references(child, schemas)
 
 
+# 检查版本、操作唯一性、错误响应和写操作的 CSRF 合同。
 def check_document(document: dict) -> None:
     if document.get("openapi") != "3.1.0":
         raise ValueError("OpenAPI 3.1.0 is required")
@@ -43,6 +45,7 @@ def check_document(document: dict) -> None:
     check_references(document, document["components"]["schemas"])
 
 
+# 递归将引用、联合类型、枚举、对象和数组转换为 TypeScript 表达式。
 def type_expression(schema: dict) -> str:
     if "$ref" in schema:
         return schema["$ref"].rsplit("/", 1)[1]
@@ -59,6 +62,7 @@ def type_expression(schema: dict) -> str:
     return {"string": "string", "integer": "number", "number": "number", "boolean": "boolean", "null": "null"}[schema["type"]]
 
 
+# 校验身份资产合同，稳定生成类型映射、运行时 Schema 和来源摘要。
 def generated_source() -> str:
     source = SPEC.read_text(encoding="utf-8")
     document = json.loads(source)
@@ -79,6 +83,7 @@ def generated_source() -> str:
     ])
 
 
+# 写入生成模型或只读检查模型是否因合同变化而过期。
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")

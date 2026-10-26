@@ -9,18 +9,22 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+/** 持久化当前恢复代际的主机授权，并推进受影响账户的权限版本。 */
 @Repository
 class HostGrantRepository {
     private final NamedParameterJdbcTemplate jdbc;
 
+    /** 将 JDBC 封装为命名参数入口，绑定所有授权请求数据。 */
     HostGrantRepository(JdbcTemplate jdbc) { this.jdbc = new NamedParameterJdbcTemplate(jdbc); }
 
+    /** 按主机与恢复代际读取授权，避免恢复前的授权重新生效。 */
     List<HostTypes.Grant> list(UUID hostId, String generation) {
         return jdbc.query("SELECT id,host_id,user_id,role_id,created_by,created_at FROM host_grants"
                 + " WHERE host_id=:hostId AND recovery_generation=:generation ORDER BY created_at,id",
                 new MapSqlParameterSource("hostId", hostId).addValue("generation", generation), HostGrantRepository::grant);
     }
 
+    /** 保存用户或角色的主机授权及创建主体。 */
     void insert(HostTypes.Grant grant, String generation) {
         jdbc.update("INSERT INTO host_grants(id,host_id,user_id,role_id,recovery_generation,created_by)"
                 + " VALUES(:id,:hostId,:userId,:roleId,:generation,:actorId)",
@@ -29,12 +33,14 @@ class HostGrantRepository {
                         .addValue("generation", generation).addValue("actorId", grant.createdBy()));
     }
 
+    /** 按标识与恢复代际删除授权，未命中时返回未找到。 */
     void delete(UUID grantId, String generation) {
         int changed = jdbc.update("DELETE FROM host_grants WHERE id=:id AND recovery_generation=:generation",
                 new MapSqlParameterSource("id", grantId).addValue("generation", generation));
         if (changed != 1) throw HostValidation.missing();
     }
 
+    /** 要求用户与角色二选一，并校验目标账户可用或角色存在。 */
     void validateTarget(HostTypes.GrantCreate request, String generation) {
         if ((request.userId() == null) == (request.roleId() == null)) throw HostValidation.invalid();
         boolean userGrant = request.userId() != null;
@@ -45,6 +51,7 @@ class HostGrantRepository {
         if (jdbc.queryForObject(query, parameters, Long.class) != 1) throw HostValidation.missing();
     }
 
+    /** 推进直接获授权用户或角色成员的权限版本。 */
     void advancePermissions(HostTypes.Grant grant) {
         String where = grant.userId() != null ? "id=:id"
                 : "id IN (SELECT user_id FROM iam_user_roles WHERE role_id=:id)";
@@ -52,6 +59,7 @@ class HostGrantRepository {
                 new MapSqlParameterSource("id", grant.userId() != null ? grant.userId() : grant.roleId()));
     }
 
+    /** 将数据库授权行映射为公开授权记录。 */
     private static HostTypes.Grant grant(ResultSet row, int rowNumber) throws SQLException {
         return new HostTypes.Grant(row.getObject("id", UUID.class), row.getObject("host_id", UUID.class),
                 row.getObject("user_id", UUID.class), row.getObject("role_id", UUID.class),

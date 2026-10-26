@@ -19,22 +19,27 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+/** 仅在基础测试配置开放的合成诊断入口，用于验证 Java 到 Python 的真实 RPC 链路。 */
 @RestController
 @Profile("foundation-test")
 @ConditionalOnProperty(name = "lisops.role", havingValue = "control-plane")
 @RequestMapping("/foundation/ai")
 public final class SyntheticDiagnosticController {
+    /** 合成诊断的场景类型和受限测试延迟输入。 */
     public record SyntheticRequest(@NotBlank @Pattern(regexp = "CPU|MEMORY|DISK") String caseType,
                                    @Min(0) @Max(2000) int delayMs) {}
+    /** 合成链路结果及请求追踪信息，明确标记只支持合成能力。 */
     public record SyntheticResponse(String capability, String summary, String requestId,
                                     String traceId, int eventCount) {}
 
     private final AiDiagnosticClient client;
 
+    /** 注入 AI 客户端；此入口仅提供合成数据传输验证。 */
     public SyntheticDiagnosticController(AiDiagnosticClient client) {
         this.client = client;
     }
 
+    /** 生成固定合成证据请求，等待诊断流并返回合成结论及追踪信息。 */
     @PostMapping("/diagnose")
     public ApiResponse<SyntheticResponse> diagnose(@Valid @RequestBody SyntheticRequest input) {
         RequestContext context = RequestContext.current();
@@ -54,6 +59,7 @@ public final class SyntheticDiagnosticController {
         }
     }
 
+    /** 构造带独立运行标识和有限预算的合成诊断请求，不读取真实主机证据。 */
     public static DiagnoseRequest syntheticRequest(String caseType, String traceId) {
         return DiagnoseRequest.newBuilder().setDiagnosisId("synthetic-" + UUID.randomUUID())
                 .setRunId("run-" + UUID.randomUUID()).setHostId("synthetic-host")

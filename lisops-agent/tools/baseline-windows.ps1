@@ -1,3 +1,4 @@
+# Windows 探针基线入口：运行一个真实探针和十身份模拟器，采集资源并清理自有进程。
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$AgentExecutable,
@@ -24,6 +25,7 @@ try {
     $ownedProcesses += $realProcess
     $simulatorProcess = Start-Process -FilePath $simulatorPath -ArgumentList @('-configs', ('"' + $manifestPath + '"'), '-profile', $Profile, '-duration', ($DurationSeconds.ToString() + 's')) -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $outputPath 'simulator.statistics.jsonl') -RedirectStandardError (Join-Path $outputPath 'simulator.events.jsonl')
     $ownedProcesses += $simulatorProcess
+    # 仅采样本脚本启动的进程，资源计数不读取或停止其他服务。
     while (-not $simulatorProcess.HasExited) {
         if ($realProcess.HasExited) { throw 'Real Windows agent exited before the run completed.' }
         foreach ($ownedProcess in $ownedProcesses) {
@@ -39,6 +41,7 @@ try {
     $simulatorProcess.WaitForExit()
     if ($simulatorProcess.ExitCode -ne 0) { throw ('Simulator failed with exit code ' + $simulatorProcess.ExitCode) }
 } finally {
+    # 无论运行成功或异常都清理本次创建的进程，并记录进程和 socket 是否回到基线。
     foreach ($ownedProcess in $ownedProcesses) {
         $ownedProcess.Refresh()
         if (-not $ownedProcess.HasExited) { Stop-Process -Id $ownedProcess.Id; $ownedProcess.WaitForExit(10000) | Out-Null }

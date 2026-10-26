@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reject workstation details and concrete service configuration in public files."""
+"""公开配置扫描入口：拒绝本机路径、私网地址和写死的依赖服务配置。"""
 
 import argparse
 import ipaddress
@@ -25,6 +25,7 @@ ARTIFACT_HOSTS = {"pypi.org": "/pypi/", "files.pythonhosted.org": "/packages/",
                   "registry.npmjs.org": "/", "repo.maven.apache.org": "/maven2/"}
 
 
+# 仅允许锁定清单中的官方依赖下载或受限赞助链接，拒绝夹带认证信息。
 def official_artifact_reference(relative_path: str, assignment: str) -> bool:
     if relative_path not in ARTIFACT_LOCKS:
         return False
@@ -40,6 +41,7 @@ def official_artifact_reference(relative_path: str, assignment: str) -> bool:
             and not reference.password and not reference.query and not reference.fragment)
 
 
+# 解析文本中的 IPv4 地址，判断是否落入私有网络范围。
 def private_addresses(content: str) -> bool:
     for candidate in IPV4.findall(content):
         try:
@@ -51,6 +53,7 @@ def private_addresses(content: str) -> bool:
     return False
 
 
+# 按公开文件类型检查环境泄漏风险，仅返回原因代码。
 def inspect_configuration(relative_path: str, content: str) -> list[str]:
     reasons = []
     local_deployment = relative_path.startswith("deploy/local/")
@@ -68,6 +71,7 @@ def inspect_configuration(relative_path: str, content: str) -> list[str]:
     return reasons
 
 
+# 构造临时违规配置，确认实际扫描入口拒绝它并清理夹具。
 def negative_self_test() -> dict:
     fixture = ROOT / ".build/security-negative" / f"config-{uuid.uuid4().hex}.yaml"
     report_path = fixture.with_suffix(".report.json")
@@ -88,6 +92,7 @@ def negative_self_test() -> dict:
     return {"status": "PASS" if passed else "FAIL", "rejectedExitCode": completed.returncode, "detectedReasons": detected, "fixtureRemoved": not fixture.exists() and not report_path.exists()}
 
 
+# 选择待扫描文本，执行配置检查并将脱敏报告写入指定位置。
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()

@@ -15,7 +15,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.TextMessage;
 
+/** 验证控制面代次竞争、迟到连接和探测响应期间身份变化的拒绝路径。 */
 class AgentConnectionsTest {
+    /** 验证已过时分配不会登记路由或发送 READY，并立即关闭套接字。 */
     @Test void staleAllocationCannotRegisterRouteOrEmitReady() throws Exception {
         var control = mock(AgentControlClient.class); var routes = mock(RouteLeaseRepository.class);
         var connections = connections(control, routes); var socket = socket("stale");
@@ -28,6 +30,7 @@ class AgentConnectionsTest {
         } finally { connections.close(); }
     }
 
+    /** 验证路由登记期间控制面代次改变时释放路由且不发送 READY。 */
     @Test void epochChangingDuringRouteRegistrationFailsClosedBeforeReady() throws Exception {
         var control = mock(AgentControlClient.class); var routes = mock(RouteLeaseRepository.class);
         var connections = connections(control, routes); var socket = socket("raced");
@@ -41,6 +44,7 @@ class AgentConnectionsTest {
         } finally { connections.close(); }
     }
 
+    /** 验证迟到旧连接不会关闭已建立的较新本地会话。 */
     @Test void delayedOlderConnectionNeverClosesNewerLocalSession() throws Exception {
         var control = mock(AgentControlClient.class); var routes = mock(RouteLeaseRepository.class);
         var connections = connections(control, routes);
@@ -54,6 +58,7 @@ class AgentConnectionsTest {
         } finally { connections.close(); }
     }
 
+    /** 验证响应已到达但控制面身份失效时仍不返回探测成功。 */
     @Test void responseAfterPgEpochOrCredentialChangesCannotReturnProbeSuccess() throws Exception {
         var control = mock(AgentControlClient.class); var routes = mock(RouteLeaseRepository.class);
         var connections = connections(control, routes); var socket = socket("pending-probe");
@@ -77,13 +82,16 @@ class AgentConnectionsTest {
         } finally { connections.close(); }
     }
 
+    /** 组装使用模拟控制面及路由仓库的连接管理夹具。 */
     private static AgentConnections connections(AgentControlClient control, RouteLeaseRepository routes) {
         return new AgentConnections(control, routes, new ObjectMapper(), new GatewayMetrics(new SimpleMeterRegistry()));
     }
+    /** 生成指定代次和独立连接标识的已认证上下文。 */
     private static AuthenticatedConnection authentication(long epoch) {
         return new AuthenticatedConnection(new AgentRoute("agent-1", "gateway-a", UUID.randomUUID().toString(),
                 Long.toString(epoch), Instant.now().plusSeconds(30).toString(), "A".repeat(43)), "credential");
     }
+    /** 生成具有指定标识且初始打开的模拟套接字。 */
     private static WebSocketSession socket(String id) {
         var socket = mock(WebSocketSession.class); when(socket.getId()).thenReturn(id); when(socket.isOpen()).thenReturn(true);
         return socket;

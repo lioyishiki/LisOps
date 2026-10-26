@@ -21,17 +21,20 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
+/** 通过 Redis 原子脚本维护连接租约，保证旧连接不能续租、覆盖或删除新连接。 */
 @Component
 public final class RouteLeaseRepository {
     private static final String CURRENT = "local raw=redis.call('GET',KEYS[1]); if not raw then return 0 end; "
             + "local old=cjson.decode(raw); local new=cjson.decode(ARGV[1]); "
             + "if old.epoch~=new.epoch or old.connectionId~=new.connectionId or old.gatewayId~=new.gatewayId "
             + "or old.recoveryGeneration~=new.recoveryGeneration then return 0 end; ";
+    // 代次始终保留十进制字符串，按长度及字典序比较，避免 Lua/cjson 数值转换或重编码丢失精度。
     private static final DefaultRedisScript<Long> REGISTER = new DefaultRedisScript<>(
             "local raw=redis.call('GET',KEYS[1]); local new=cjson.decode(ARGV[1]); if raw then "
             + "local old=cjson.decode(raw); if string.len(old.epoch)>string.len(new.epoch) or "
             + "(string.len(old.epoch)==string.len(new.epoch) and old.epoch>=new.epoch) then return 0 end end; "
             + "redis.call('SET',KEYS[1],ARGV[1],'PX',30000); return 1", Long.class);
+    // 续租和删除都先核对完整连接身份，迟到的旧心跳或关闭回调不能改变新租约。
     private static final DefaultRedisScript<Long> RENEW = new DefaultRedisScript<>(
             CURRENT + "redis.call('SET',KEYS[1],ARGV[1],'PX',30000); return 1", Long.class);
     private static final DefaultRedisScript<Long> RELEASE = new DefaultRedisScript<>(
@@ -41,6 +44,7 @@ public final class RouteLeaseRepository {
     private final ObjectMapper json;
     private final String namespace;
 
+    /** 按运行环境创建路由命名空间及受连接和命令超时限制的 Redis 客户端。 */
     public RouteLeaseRepository(RuntimeProperties runtime, DependencyProperties dependencies, ObjectMapper json) {
         this.json = json;
         namespace = "lisops:" + runtime.environment() + ":agent-route:";
@@ -55,10 +59,14 @@ public final class RouteLeaseRepository {
         redis = new StringRedisTemplate(connection); redis.afterPropertiesSet();
     }
 
+    /** 仅允许更大代次原子登记新路由，并设置三十秒过期。 */
     public boolean register(AgentRoute route) { return compareAndSet(REGISTER, route); }
+    /** 仅当完整连接身份仍匹配时刷新租约，缺失路由不会被旧心跳重建。 */
     public boolean renew(AgentRoute route) { return compareAndSet(RENEW, route); }
+    /** 仅删除完整连接身份匹配的租约，避免旧关闭回调误删新连接。 */
     public boolean release(AgentRoute route) { return compareAndSet(RELEASE, route); }
 
+    /** 读取并验证未过期路由；无记录或已过期返回空值，损坏数据与依赖错误拒绝服务。 */
     public AgentRoute current(String agentId) {
         try {
             String serialized = redis.opsForValue().get(key(agentId));
@@ -70,6 +78,7 @@ public final class RouteLeaseRepository {
         } catch (DataAccessException | JsonProcessingException invalid) { throw unavailable(); }
     }
 
+    /** 检查给定连接与共享路由的网关、连接、代次及恢复世代是否完全一致。 */
     public boolean isCurrent(AgentRoute expected) {
         AgentRoute current = current(expected.agentId());
         return current != null && current.gatewayId().equals(expected.gatewayId())
@@ -77,17 +86,20 @@ public final class RouteLeaseRepository {
                 && current.recoveryGeneration().equals(expected.recoveryGeneration());
     }
 
+    /** 验证路由后执行指定原子操作，统一隐藏 Redis 与 JSON 内部错误。 */
     private boolean compareAndSet(DefaultRedisScript<Long> operation, AgentRoute route) {
         validate(route);
         try { return Long.valueOf(1).equals(redis.execute(operation, List.of(key(route.agentId())), json.writeValueAsString(route))); }
         catch (DataAccessException | JsonProcessingException unavailable) { throw unavailable(); }
     }
 
+    /** 校验探针标识并拼接环境隔离的路由键。 */
     private String key(String agentId) {
         if (agentId == null || !agentId.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")) throw unavailable();
         return namespace + agentId;
     }
 
+    /** 检查租约的代次、网关、连接、恢复世代和到期时间，拒绝损坏路由。 */
     private static void validate(AgentRoute route) {
         try {
             if (!route.epoch().matches("[1-9][0-9]{0,15}") || Long.parseLong(route.epoch()) > 9007199254740991L
@@ -98,6 +110,8 @@ public final class RouteLeaseRepository {
         } catch (IllegalArgumentException | NullPointerException | java.time.format.DateTimeParseException invalid) { throw unavailable(); }
     }
 
+    /** 创建统一路由不可用错误，不向外暴露 Redis 连接信息。 */
     private static ApiException unavailable() { return new ApiException("AGENT_ROUTE_UNAVAILABLE", "探针路由暂时不可用", HttpStatus.SERVICE_UNAVAILABLE); }
+    /** 关闭本仓库持有的 Redis 连接工厂。 */
     @PreDestroy public void close() { connection.destroy(); }
 }

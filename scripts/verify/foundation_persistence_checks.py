@@ -1,4 +1,4 @@
-"""Reproduce empty-schema equivalence, process migration races and bounded pool waits."""
+"""复现空库结构一致性、进程迁移竞争与有界连接池等待。"""
 from __future__ import annotations
 
 import hashlib
@@ -11,12 +11,15 @@ import zipfile
 from verify_infrastructure import ROOT, VerificationFailure, write_json
 
 
+# 断言验收条件成立，否则抛出可公开记录的固定失败原因。
 def require(assertion, reason):
     if not assertion:
         raise VerificationFailure(reason)
 
 
+# 验证空库迁移一致性、并发启动、校验和漂移拒绝及连接池等待上限。
 class PersistenceChecks:
+    # 创建并登记本次专属空数据库，再准备迁移与运行账户的 schema 权限。
     def create_empty_database(self, name):
         from psycopg import sql
         with self.database() as administration:
@@ -25,6 +28,7 @@ class PersistenceChecks:
             self.created_databases.add(name)
         self.prepare_application_schema(name)
 
+    # 读取列、约束和迁移历史，核对版本资源后生成可比较的数据库结构摘要。
     def schema_structure(self, name):
         with self.database(name) as connection:
             columns = connection.execute("""SELECT table_name,column_name,ordinal_position,column_default,
@@ -45,6 +49,7 @@ class PersistenceChecks:
                 "tables": len(set(column[0] for column in columns)), "successfulVersionRows": len(expected_versions),
                 "catalogStructure": structure}
 
+    # 在独立空库并发启动两个控制面，比较迁移结构并汇总重启和连接池检查。
     def persistence_runtime(self):
         database_name = self.database_name + "_parallel"
         self.create_empty_database(database_name)
@@ -72,6 +77,7 @@ class PersistenceChecks:
         write_json(self.report_dir / "migration-report.json", report)
         return report
 
+    # 重复启动控制面，验证已执行迁移不会再次增加成功历史行。
     def assert_repeat_startup_history(self):
         history = []
         for name in ("repeat-a", "repeat-b"):
@@ -84,6 +90,7 @@ class PersistenceChecks:
             self.wait_for(lambda: self.discovery_count() == 2, 60)
         return {"successfulVersionRowsAfterEachRestart": history}
 
+    # 只在工作目录复制并篡改 JAR 内迁移字节，构造校验和漂移负例。
     def tampered_migration_jar(self):
         from verify_infrastructure import ROOT
         source = ROOT / "lisops-server/lisops-control-plane/target/lisops-control-plane-0.1.0-SNAPSHOT.jar"
@@ -106,6 +113,7 @@ class PersistenceChecks:
         require(modified == 1, "MIGRATION_BYTE_DRIFT_FIXTURE_NOT_CREATED")
         return destination
 
+    # 验证漂移 JAR 在监听前失败，且原有业务行与迁移历史保持不变。
     def assert_tampered_startup_rejected(self):
         history_rows = self.schema_structure(self.database_name)["successfulVersionRows"]
         marker = "checksum-" + self.run_id
@@ -132,9 +140,10 @@ class PersistenceChecks:
                 "historyRows": history_rows, "elapsedSeconds": round(time.monotonic() - started, 3),
                 "tamperedArtifactSha256": hashlib.sha256(artifact.read_bytes()).hexdigest()}
 
+    # 仅断开测试客户端代理，验证数据库不可用时连接池按预算失败并能恢复。
     def assert_pool_deadline(self):
         self.proxies["database"].disconnect()
-        # Let Hikari's recent-connection validation bypass expire before measuring a pool wait.
+        # 等待 Hikari 的近期连接免校验窗口失效，再测量真实连接池等待时间。
         time.sleep(.6)
         started = time.monotonic()
         try:

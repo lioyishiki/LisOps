@@ -16,9 +16,12 @@ import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 
+/** 提供密钥生成、隔离激活、账户重新证明和中断恢复的命令行入口。 */
 public final class RecoveryTool {
+    /** 禁止实例化只提供静态规则与类型定义的工具容器。 */
     private RecoveryTool() {}
 
+    /** 分派受控恢复命令；异常只输出固定失败码，避免泄露 JDBC 或解析输入。 */
     public static void main(String[] arguments) {
         try {
             if (arguments.length != 2) throw new IllegalArgumentException("Expected command and manifest path or account identifier");
@@ -31,12 +34,13 @@ public final class RecoveryTool {
             }
             System.out.println("RECOVERY_OPERATION_COMPLETED");
         } catch (Exception failure) {
-            // JDBC and parsing exceptions can include sensitive input; this CLI exposes only a fixed failure code.
+            // JDBC 与解析异常可能包含敏感输入，命令行只公开固定失败码。
             System.err.println("RECOVERY_OPERATION_REJECTED");
             System.exit(1);
         }
     }
 
+    /** 生成 Ed25519 密钥对，先限制新私钥文件权限，再写私钥并输出公钥。 */
     private static void generateKey(Path destination) throws Exception {
         Path absolute = destination.toAbsolutePath().normalize();
         if (!Files.isDirectory(absolute.getParent(), LinkOption.NOFOLLOW_LINKS)) throw new IllegalArgumentException("Key directory must exist");
@@ -47,6 +51,7 @@ public final class RecoveryTool {
         System.out.println("LISOPS_RECOVERY_PUBLIC_KEY=" + Base64.getEncoder().encodeToString(pair.getPublic().getEncoded()));
     }
 
+    /** 在 POSIX 或 ACL 文件系统将签名私钥访问权限收紧到所有者。 */
     private static void restrictPrivateKey(Path privateKey) throws Exception {
         if (Files.getFileStore(privateKey).supportsFileAttributeView("posix")) {
             Files.setPosixFilePermissions(privateKey, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
@@ -59,6 +64,7 @@ public final class RecoveryTool {
         }
     }
 
+    /** 持有恢复目录文件锁后读取候选清单，验证当前权威及历史再执行激活。 */
     private static void activate(Path candidateFile) throws Exception {
         var properties = properties();
         Path directory = properties.recoveryDirectory();
@@ -78,11 +84,13 @@ public final class RecoveryTool {
         }
     }
 
+    /** 仅在已有权威文档时读取旧快照，缺失一半文档仍由快照校验拒绝。 */
     private static TrustedRecovery.Snapshot previousSnapshot(Path directory, TrustedRecovery recovery) {
         if (Files.exists(directory.resolve("current.json")) || Files.exists(directory.resolve("ledger.json"))) return recovery.snapshot();
         return null;
     }
 
+    /** 按关闸、隔离与高水位修复顺序激活清单；开放时先提交数据库再发布开放文档。 */
     private static void activateValidated(JsonNode candidate, TrustedRecovery.Snapshot previous,
                                            BrowserSecurityProperties properties, RecoveryHistory.History history) throws Exception {
         boolean open = candidate.path("businessOpen").booleanValue();
@@ -99,18 +107,21 @@ public final class RecoveryTool {
             if (previous == null || !sameGeneration) RecoveryDatabase.isolate(connection, RecoveryManifest.text(candidate, "recoveryGeneration"));
             if (!open || previous == null) RecoveryDatabase.repairEpochFloor(connection,candidate);
             if (open) RecoveryDatabase.requireEpochFloor(connection,candidate);
+            // 关闸先发布再提交隔离；开闸先提交数据库再发布，异常中断保持拒绝业务。
             if (!open) writeDocuments(candidate, properties, history);
             connection.commit();
             if (open) writeDocuments(candidate, properties, history);
         }
     }
 
+    /** 从隔离到开放时锁定证明和备份范围，防止借开放操作扩大权限。 */
     private static void requireUnchangedScope(JsonNode candidate, JsonNode closed) {
         for (String field : new String[]{"accounts", "hostGrants", "roles", "backupId", "backupSha256", "databaseInstanceId", "epochHighWaterH", "epochCoverage"}) {
             if (!candidate.path(field).equals(closed.path(field))) throw new IllegalArgumentException("Opening cannot alter the reproved recovery scope");
         }
     }
 
+    /** 签署清单与关联账本，先在待发布目录验证成对文件，再发布并重新核验。 */
     private static void writeDocuments(JsonNode candidate, BrowserSecurityProperties properties, RecoveryHistory.History history) throws Exception {
         var signing = new RecoverySigning(Path.of(environment("LISOPS_RECOVERY_SIGNING_KEY_FILE")), properties.recoveryPublicKey());
         byte[] current = signing.envelope(candidate);
@@ -131,11 +142,14 @@ public final class RecoveryTool {
         new TrustedRecovery(properties).snapshot();
     }
 
+    /** 逐个原子替换清单和账本，成对不一致期间由读取端拒绝业务。 */
     private static void publishPair(Path directory, byte[] current, byte[] ledger) throws Exception {
+        // 文件只能逐个原子替换；中间不一致时读取端必须拒绝，续接命令负责补齐。
         RecoverySigning.replace(directory.resolve("current.json"), current);
         RecoverySigning.replace(directory.resolve("ledger.json"), ledger);
     }
 
+    /** 只允许续接当前清单已替换而成对发布中断的待发布记录。 */
     private static void resume(UUID manifestId) throws Exception {
         var properties = properties();
         Path directory = properties.recoveryDirectory();
@@ -152,9 +166,10 @@ public final class RecoveryTool {
         }
     }
 
+    /** 重新确认签名私钥持有权和数据库恢复条件后提交，再完成成对文档发布。 */
     private static void resumeValidated(BrowserSecurityProperties properties, Path pending,
                                          TrustedRecovery.Snapshot snapshot) throws Exception {
-        // Possession of the signing key is required even though the retained pair is already signed.
+        // 即使待发布文件已签名，续接操作仍必须证明持有当前签名私钥。
         new RecoverySigning(Path.of(environment("LISOPS_RECOVERY_SIGNING_KEY_FILE")), properties.recoveryPublicKey());
         try (var connection = RecoveryDatabase.connect()) {
             if (snapshot.manifest().path("businessOpen").booleanValue()) RecoveryDatabase.requireReproved(connection, snapshot.manifest());
@@ -169,11 +184,13 @@ public final class RecoveryTool {
         }
     }
 
+    /** 复制恢复安全配置，仅将读取目录替换为待发布目录。 */
     private static BrowserSecurityProperties atDirectory(BrowserSecurityProperties properties, Path directory) {
         return new BrowserSecurityProperties(properties.allowedOrigins(), properties.localLoopbackHttp(), properties.serviceToken(),
                 directory, properties.recoveryPublicKey(), properties.recoveryKeyId());
     }
 
+    /** 持有恢复文件锁并要求业务关闭，在事务中重新证明指定账户。 */
     private static void reprove(UUID userId) throws Exception {
         var properties = properties();
         try (FileChannel lockFile = FileChannel.open(properties.recoveryDirectory().resolve("activation.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
@@ -187,18 +204,21 @@ public final class RecoveryTool {
         }
     }
 
+    /** 从必需环境输入构造命令行恢复配置，不授予 HTTP 服务身份。 */
     private static BrowserSecurityProperties properties() {
         return new BrowserSecurityProperties(List.of("https://recovery.invalid"), false,
                 "RECOVERY_CLI_HAS_NO_HTTP_SERVICE_IDENTITY", Path.of(environment("LISOPS_RECOVERY_DIRECTORY")).toAbsolutePath().normalize(),
                 environment("LISOPS_RECOVERY_PUBLIC_KEY"), environment("LISOPS_RECOVERY_KEY_ID"));
     }
 
+    /** 要求候选清单签名标识与配置的可信密钥标识相同。 */
     private static void requireKey(JsonNode candidate, BrowserSecurityProperties properties) {
         if (!properties.recoveryKeyId().equals(RecoveryManifest.text(candidate, "signingKeyId"))) {
             throw new IllegalArgumentException("Recovery signing key identity mismatch");
         }
     }
 
+    /** 读取必需且非空白的运行时输入，缺失时直接拒绝操作。 */
     static String environment(String name) {
         String configured = System.getenv(name);
         if (configured == null || configured.isBlank()) throw new IllegalArgumentException("Missing required runtime input");

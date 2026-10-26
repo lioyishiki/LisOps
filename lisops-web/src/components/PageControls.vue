@@ -1,4 +1,5 @@
 <script setup lang="ts">
+// 分页组件：根据总数和等待状态限制翻页，并向父页面发送目标页码。
 defineProps<{ page: number; size: number; total: number; pending: boolean }>();
 defineEmits<{ page: [page: number] }>();
 </script>

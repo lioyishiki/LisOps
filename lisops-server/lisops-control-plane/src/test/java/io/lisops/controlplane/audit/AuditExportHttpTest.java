@@ -53,6 +53,7 @@ import org.springframework.web.servlet.DispatcherServlet;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 
+/** 经真实 HTTP 路由验证审计导出的授权、分页、脱敏投影与响应头。 */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class AuditExportHttpTest {
     private static final String SERVICE_TOKEN = "s".repeat(32);
@@ -69,6 +70,7 @@ class AuditExportHttpTest {
     private IdentityRepository identities;
     private BrowserSessions sessions;
 
+    /** 启动仅回环监听的真实 Servlet 路由，并取得可控认证与数据库依赖。 */
     @BeforeAll void startRealHttpRouting() {
         context = new AnnotationConfigServletWebServerApplicationContext(HttpConfiguration.class);
         base = URI.create("http://127.0.0.1:" + context.getWebServer().getPort());
@@ -77,8 +79,10 @@ class AuditExportHttpTest {
         sessions = context.getBean(BrowserSessions.class);
     }
 
+    /** 关闭测试 HTTP 上下文和监听端口。 */
     @AfterAll void stopListener() { if (context != null) context.close(); }
 
+    /** 重置模拟依赖，建立有审计读取权限的会话及可追踪事件行。 */
     @BeforeEach void configureIdentityAndDatabaseBoundary() throws Exception {
         reset(jdbc, identities, sessions, context.getBean(AccessAudit.class));
         when(sessions.token(any())).thenAnswer(call -> BrowserSessions.cookie(call.getArgument(0), "lisops_local_session"));
@@ -96,6 +100,7 @@ class AuditExportHttpTest {
                 .thenAnswer(call -> List.of(call.<RowMapper<AuditEvent>>getArgument(1).mapRow(row, 0)));
     }
 
+    /** 验证导出使用安全下载头、当前页边界和白名单字段，不泄露密码标记或摘要。 */
     @Test void currentPageDownloadHasSafeHeadersAndOnlyWhitelistedEventFields() throws Exception {
         HttpResponse<String> download = get("/api/v1/audit-events/export?page=2&size=1&traceId=" + TRACE_ID
                 + "&action=host%3Aupdate&outcome=SUCCESS&actorId=" + USER, SESSION_TOKEN);
@@ -119,6 +124,7 @@ class AuditExportHttpTest {
         assertFilteredBoundedProjection();
     }
 
+    /** 验证列表与导出共享同一默认分页及响应内容。 */
     @Test void exportAndListShareTheSameValidatedDefaultPage() throws Exception {
         HttpResponse<String> listed = get("/api/v1/audit-events", SESSION_TOKEN);
         HttpResponse<String> exported = get("/api/v1/audit-events/export", SESSION_TOKEN);
@@ -129,6 +135,7 @@ class AuditExportHttpTest {
         assertEquals(20, listing.get("size").asInt());
     }
 
+    /** 验证有会话但无审计动作的请求被拒绝且不触达数据库。 */
     @Test void authenticatedUserWithoutAuditActionCannotExportOrReadDatabase() throws Exception {
         when(identities.permissions(USER)).thenReturn(Set.of("host:read"));
         HttpResponse<String> denied = get("/api/v1/audit-events/export", SESSION_TOKEN);
@@ -139,12 +146,14 @@ class AuditExportHttpTest {
         verify(context.getBean(AccessAudit.class)).denied(USER, "audit:read", "action");
     }
 
+    /** 验证匿名导出在数据库读取前返回未认证。 */
     @Test void anonymousRequestCannotExportOrReadDatabase() throws Exception {
         HttpResponse<String> denied = get("/api/v1/audit-events/export", null);
         assertEquals(401, denied.statusCode(), denied::body);
         verifyNoInteractions(jdbc);
     }
 
+    /** 逐项验证畸形过滤值在 SQL 执行前被转换为参数错误。 */
     @ParameterizedTest
     @ValueSource(strings = {"page=0", "page=100001", "page=2147483648", "page=text", "size=0", "size=101",
             "size=-1", "traceId=ABCDEF", "action=host%3Aupdate%27", "action=", "outcome=success", "actorId=invalid"})
@@ -155,6 +164,7 @@ class AuditExportHttpTest {
         verifyNoInteractions(jdbc);
     }
 
+    /** 验证允许的最小与最大分页边界均被接受。 */
     @ParameterizedTest
     @ValueSource(strings = {"page=1&size=1", "page=100000&size=100"})
     void inclusivePaginationBoundsRemainAccepted(String filter) throws Exception {
@@ -162,6 +172,7 @@ class AuditExportHttpTest {
         assertEquals(200, exported.statusCode(), exported::body);
     }
 
+    /** 验证超出结果范围的空页仍保留总数与请求分页信息。 */
     @Test void emptyRequestedPageRetainsTotalAndRangeMetadata() throws Exception {
         when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<AuditEvent>>any(), any(Object[].class)))
                 .thenReturn(List.of());
@@ -174,6 +185,7 @@ class AuditExportHttpTest {
         assertEquals(100, payload.get("size").asInt());
     }
 
+    /** 捕获 SQL 与绑定参数，核对白名单投影、组合过滤和分页上限。 */
     private void assertFilteredBoundedProjection() {
         var sql = ArgumentCaptor.forClass(String.class);
         var parameters = ArgumentCaptor.forClass(Object[].class);
@@ -185,6 +197,7 @@ class AuditExportHttpTest {
                 eq(Long.class), eq(new Object[] {TRACE_ID, "host:update", "SUCCESS", USER.toString()}));
     }
 
+    /** 构造含敏感标记的数据库事件行，检查映射不会公开内部摘要。 */
     private static ResultSet eventRow() throws Exception {
         ResultSet row = mock(ResultSet.class);
         when(row.getObject("id", UUID.class)).thenReturn(EVENT);
@@ -199,6 +212,7 @@ class AuditExportHttpTest {
         return row;
     }
 
+    /** 构造具备内部服务身份及可选会话 Cookie 的真实 GET 请求。 */
     private HttpResponse<String> get(String path, String token) throws Exception {
         var request = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(5))
                 .header("X-Lisops-Service-Token", SERVICE_TOKEN);
@@ -206,40 +220,54 @@ class AuditExportHttpTest {
         return client.send(request.GET().build(), HttpResponse.BodyHandlers.ofString());
     }
 
+    /** 提取 JSON 对象字段集合，用于精确检查公开契约。 */
     private static Set<String> fields(JsonNode object) {
         Set<String> names = new HashSet<>();
         object.fieldNames().forEachRemaining(names::add);
         return names;
     }
 
+    /** 构造仅监听回环地址的真实 HTTP 测试容器与可控业务依赖。 */
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
     @Import({AuditController.class, AuditQueryService.class, AuthorizationConfiguration.class,
             AuthorizationInterceptor.class, SecurityAccess.class, ApiExceptionHandler.class})
     static class HttpConfiguration {
+        /** 创建仅监听回环地址的随机端口 Tomcat 测试服务。 */
         @Bean TomcatServletWebServerFactory server() {
             var factory = new TomcatServletWebServerFactory(0);
             factory.setAddress(java.net.InetAddress.getLoopbackAddress());
             return factory;
         }
+        /** 提供真实 Spring MVC 请求分派器。 */
         @Bean DispatcherServlet dispatcherServlet() { return new DispatcherServlet(); }
+        /** 将真实分派器挂载根路径并要求启动时初始化。 */
         @Bean ServletRegistrationBean<DispatcherServlet> dispatcherRegistration(DispatcherServlet dispatcher) {
             var registration = new ServletRegistrationBean<>(dispatcher, "/");
             registration.setLoadOnStartup(1);
             return registration;
         }
+        /** 提供控制面测试运行身份，隔离测试路由与运行环境。 */
         @Bean RuntimeProperties runtime() { return new RuntimeProperties("control-plane", "test", "test", null, null, null); }
+        /** 注册真实追踪过滤器，验证经过完整请求链的导出行为。 */
         @Bean TraceFilter trace(RuntimeProperties runtime) { return new TraceFilter(runtime, new SimpleMeterRegistry()); }
+        /** 启用真实浏览器边界校验，并显式允许本地测试回环传输。 */
         @Bean BrowserBoundaryFilter browserBoundary(RuntimeProperties runtime, HandlerExceptionResolver resolver) {
             var properties = new BrowserSecurityProperties(List.of("http://localhost:5173"), true, SERVICE_TOKEN,
                     Path.of("."), "key", "key-id");
             return new BrowserBoundaryFilter(properties, runtime, resolver);
         }
+        /** 提供可捕获查询语句和参数的模拟 JDBC 边界。 */
         @Bean JdbcTemplate jdbcTemplate() { return mock(JdbcTemplate.class); }
+        /** 提供可逐用例调整的数据库认证权威替身。 */
         @Bean IdentityRepository identityRepository() { return mock(IdentityRepository.class); }
+        /** 提供可验证 Cookie 读取与会话行为的测试替身。 */
         @Bean BrowserSessions browserSessions() { return mock(BrowserSessions.class); }
+        /** 提供可断言权限拒绝审计调用的测试替身。 */
         @Bean AccessAudit accessAudit() { return mock(AccessAudit.class); }
+        /** 为真实授权链提供 UTC 时钟。 */
         @Bean Clock clock() { return Clock.systemUTC(); }
+        /** 提供当前恢复代际，供授权链核对会话归属。 */
         @Bean TrustedRecovery trustedRecovery() {
             var recovery = mock(TrustedRecovery.class);
             when(recovery.current()).thenReturn(new TrustedRecovery.Current("current", 1));

@@ -1,4 +1,5 @@
 #Requires -Version 7.0
+# 基础设施验证命令入口：核对 Python 与锁定依赖，将明确的运行参数交给验证器。
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$ReportDirectory,

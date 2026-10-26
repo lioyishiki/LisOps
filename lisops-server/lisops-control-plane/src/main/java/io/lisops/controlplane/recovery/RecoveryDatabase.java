@@ -15,9 +15,12 @@ import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 
+/** 在停流恢复事务中隔离旧身份、修复连接高水位并核对重新证明范围。 */
 final class RecoveryDatabase {
+    /** 禁止实例化只提供静态规则与类型定义的工具容器。 */
     private RecoveryDatabase() {}
 
+    /** 使用迁移身份建立限定 schema 的非自动提交 PostgreSQL 连接，初始化失败及时关闭。 */
     static Connection connect() throws SQLException {
         String url = RecoveryTool.environment("LISOPS_DB_URL");
         String schema = RecoveryTool.environment("LISOPS_DB_SCHEMA");
@@ -34,6 +37,7 @@ final class RecoveryDatabase {
         }
     }
 
+    /** 禁用旧恢复代际账户并撤销其探针，防止备份中的身份重新获得权威。 */
     static void isolate(Connection connection, String generation) {
         jdbc(connection).update("""
                 UPDATE iam_users SET enabled=false,authentication_version=authentication_version+1,
@@ -45,6 +49,7 @@ final class RecoveryDatabase {
                 """,generation);
     }
 
+    /** 锁定分配器并消耗一个高于可信高水位的序号，修复与审计共享恢复事务。 */
     static void repairEpochFloor(Connection connection, JsonNode manifest) throws SQLException {
         requireTransaction(connection);
         long highWater=manifest.path("epochHighWaterH").longValue();
@@ -59,16 +64,19 @@ final class RecoveryDatabase {
         audit(jdbc).event("recovery-operator","agent:epoch-floor-repair",manifest.path("manifestId").textValue(),"SUCCESS");
     }
 
+    /** 要求持久化分配器已严格超过清单高水位，禁止未修复时开放业务。 */
     static void requireEpochFloor(Connection connection, JsonNode manifest) throws SQLException {
         requireTransaction(connection);
         Long current=jdbc(connection).queryForObject("SELECT high_water FROM agent_epoch_allocator WHERE singleton_id=1 FOR UPDATE",Long.class);
         if (current==null || current<=manifest.path("epochHighWaterH").longValue()) throw invalid();
     }
 
+    /** 首次激活仅允许用户表为空，避免对现有身份套用首次初始化。 */
     static void requireEmpty(Connection connection) {
         if (jdbc(connection).queryForObject("SELECT count(*) FROM iam_users", Long.class) != 0) throw invalid();
     }
 
+    /** 按签名范围重置账户密码和代际，恢复明确证明的角色与主机授权。 */
     static void reproveAccount(Connection connection, JsonNode manifest, UUID userId) throws SQLException {
         requireTransaction(connection);
         RecoveryProofs proofs = RecoveryProofs.parse(manifest);
@@ -82,6 +90,7 @@ final class RecoveryDatabase {
         audit(jdbc).event("recovery-operator", "identity:reprove", manifestTarget(manifest, userId), "SUCCESS");
     }
 
+    /** 开放业务前逐项比对实际账户、动作和主机授权，范围必须与签名证明完全一致。 */
     static void requireReproved(Connection connection, JsonNode manifest) throws SQLException {
         requireTransaction(connection);
         RecoveryProofs proofs = RecoveryProofs.parse(manifest);
@@ -91,6 +100,7 @@ final class RecoveryDatabase {
         requireGrantProofs(jdbc, proofs);
     }
 
+    /** 仅为存在且未删除的账户设置新密码、代际和认证版本。 */
     private static void updateAccount(JdbcTemplate jdbc, UUID userId, String generation, String hash) {
         int changed = jdbc.update("""
                 UPDATE iam_users SET password_hash=?,recovery_generation=?,enabled=true,
@@ -100,6 +110,7 @@ final class RecoveryDatabase {
         if (changed != 1) throw invalid();
     }
 
+    /** 按证明重建账户角色与角色动作，每个角色重证均记录审计。 */
     private static void replaceRoles(JdbcTemplate jdbc, RecoveryProofs.Account account,
                                      Map<String, UUID> roles, RecoveryProofs proofs) {
         jdbc.update("DELETE FROM iam_user_roles WHERE user_id=?", account.userId());
@@ -113,6 +124,7 @@ final class RecoveryDatabase {
         }
     }
 
+    /** 只恢复该账户直接持有或经已证明角色持有的签名授权。 */
     private static void restoreGrants(JdbcTemplate jdbc, RecoveryProofs proofs, RecoveryProofs.Account account,
                                       Map<String, UUID> roles) {
         Set<UUID> selectedRoles = Set.copyOf(roles.values());
@@ -123,6 +135,7 @@ final class RecoveryDatabase {
         }
     }
 
+    /** 核对有效主机后推进授权代际，无法更新时要求已有记录精确匹配。 */
     private static void restoreGrant(JdbcTemplate jdbc, RecoveryProofs.Grant grant, String generation) {
         requireActiveHost(jdbc, grant.hostId());
         int changed = jdbc.update("UPDATE host_grants SET recovery_generation=? WHERE id=? AND host_id=? AND "
@@ -132,6 +145,7 @@ final class RecoveryDatabase {
         else requireCurrentGrant(jdbc, grant, generation);
     }
 
+    /** 核对已恢复授权的标识、目标类型、主机与代际，防止相同标识被改绑。 */
     private static void requireCurrentGrant(JdbcTemplate jdbc, RecoveryProofs.Grant grant, String generation) {
         Long matching = jdbc.queryForObject("SELECT count(*) FROM host_grants WHERE id=? AND host_id=? AND "
                 + targetPredicate(grant) + " AND recovery_generation=?", Long.class, grant.grantId(), grant.hostId(),
@@ -139,6 +153,7 @@ final class RecoveryDatabase {
         if (matching != 1) throw invalid();
     }
 
+    /** 要求全部启用账户恰好等于清单范围，且均属于当前恢复代际。 */
     private static void requireAccountScope(JdbcTemplate jdbc, RecoveryProofs proofs) {
         Set<UUID> enabled = new HashSet<>(jdbc.query("""
                 SELECT id,recovery_generation FROM iam_users WHERE enabled=true AND deleted_at IS NULL
@@ -149,6 +164,7 @@ final class RecoveryDatabase {
         if (!enabled.equals(proofs.accounts().keySet())) throw invalid();
     }
 
+    /** 逐项比对账户角色和角色动作集合，拒绝多授予或少恢复。 */
     private static void requireAccountProof(JdbcTemplate jdbc, RecoveryProofs.Account account, RecoveryProofs proofs) {
         Set<String> actualRoles = new HashSet<>(jdbc.queryForList("""
                 SELECT r.code FROM iam_user_roles ur JOIN iam_roles r ON r.id=ur.role_id WHERE ur.user_id=?
@@ -162,6 +178,7 @@ final class RecoveryDatabase {
         }
     }
 
+    /** 要求当前代际全部主机授权与证明一致，且角色授权有已恢复账户承接。 */
     private static void requireGrantProofs(JdbcTemplate jdbc, RecoveryProofs proofs) {
         if (!currentGrants(jdbc, proofs.generation()).equals(proofs.grants())) throw invalid();
         Set<UUID> selectedRoles = assignedRoleIds(jdbc, proofs.accounts().keySet());
@@ -171,18 +188,21 @@ final class RecoveryDatabase {
         }
     }
 
+    /** 读取当前恢复代际的全部主机授权，供集合等价核对。 */
     private static Set<RecoveryProofs.Grant> currentGrants(JdbcTemplate jdbc, String generation) {
         return new HashSet<>(jdbc.query("SELECT id,host_id,user_id,role_id FROM host_grants WHERE recovery_generation=?",
                 (row, index) -> new RecoveryProofs.Grant(row.getObject("id", UUID.class), row.getObject("host_id", UUID.class),
                         row.getObject("user_id", UUID.class), row.getObject("role_id", UUID.class)), generation));
     }
 
+    /** 汇总已证明账户当前实际持有的角色标识。 */
     private static Set<UUID> assignedRoleIds(JdbcTemplate jdbc, Set<UUID> users) {
         Set<UUID> roleIds = new HashSet<>();
         for (UUID userId : users) roleIds.addAll(jdbc.queryForList("SELECT role_id FROM iam_user_roles WHERE user_id=?", UUID.class, userId));
         return roleIds;
     }
 
+    /** 锁定并解析角色编码，要求每个证明角色在数据库中唯一存在。 */
     private static Map<String, UUID> roleIds(JdbcTemplate jdbc, Set<String> codes) {
         Map<String, UUID> roles = new HashMap<>();
         for (String code : codes) {
@@ -193,20 +213,27 @@ final class RecoveryDatabase {
         return roles;
     }
 
+    /** 锁住仍有效的主机记录，防止恢复授权与主机删除交错。 */
     private static void requireActiveHost(JdbcTemplate jdbc, UUID hostId) {
         if (jdbc.queryForList("SELECT id FROM hosts WHERE id=? AND deleted_at IS NULL FOR SHARE", UUID.class, hostId).size() != 1) throw invalid();
     }
 
+    /** 拒绝自动提交连接，确保恢复步骤具备统一回滚边界。 */
     private static void requireTransaction(Connection connection) throws SQLException {
         if (connection.getAutoCommit()) throw invalid();
     }
 
+    /** 按用户或角色授权选择固定 SQL 条件，保证另一目标字段为空。 */
     private static String targetPredicate(RecoveryProofs.Grant grant) {
         return grant.userId() != null ? "user_id=? AND role_id IS NULL" : "role_id=? AND user_id IS NULL";
     }
 
+    /** 将现有恢复连接包装为 JDBC 模板，保持所有操作使用同一事务连接。 */
     private static JdbcTemplate jdbc(Connection connection) { return new JdbcTemplate(new SingleConnectionDataSource(connection, true)); }
+    /** 为当前恢复连接创建 UTC 审计写入器，审计随恢复事务一起提交。 */
     private static AuditWriter audit(JdbcTemplate jdbc) { return new AuditWriter(jdbc, Clock.systemUTC()); }
+    /** 组合清单与账户标识，使重新证明审计可关联到签名恢复范围。 */
     private static String manifestTarget(JsonNode manifest, UUID userId) { return RecoveryManifest.text(manifest, "manifestId") + "/" + userId; }
+    /** 对证明与隔离数据库范围不一致返回固定拒绝错误。 */
     private static IllegalArgumentException invalid() { return new IllegalArgumentException("Recovery proof does not match the isolated database scope"); }
 }

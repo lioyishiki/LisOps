@@ -1,3 +1,4 @@
+# 本地环境前置检查入口：校验工具、资源、镜像、映射及端口归属，不启动服务。
 [CmdletBinding()]
 param(
     [string]$ProjectName = 'lisops-local',
@@ -8,6 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'LisOps.Local.psm1') -Force -DisableNameChecking
 $checks = [Collections.Generic.List[object]]::new()
+# 向结构化报告追加检查名称、通过状态与允许展示的证据。
 function Add-Check([string]$Name, [bool]$Passed, [object]$Details) {
     $checks.Add([pscustomobject]@{ check = $Name; status = $(if ($Passed) { 'PASS' } else { 'FAIL' }); details = $Details })
 }
