@@ -41,7 +41,7 @@ public final class FoundationSecurityFixture {
         String metadata = "\"schemaVersion\":1,\"signingKeyId\":\"foundation-fixture\","
                 + "\"manifestId\":\"" + UUID.randomUUID() + "\","
                 + "\"recoveryGeneration\":\"" + URL_ENCODER.encodeToString(entropy) + "\",\"revision\":1";
-        byte[] current = signed("{" + metadata + ",\"businessOpen\":true}", keys.getPrivate());
+        byte[] current = signed("{" + metadata + ",\"businessOpen\":true,\"epochHighWaterH\":0}", keys.getPrivate());
         String currentDigest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(current));
         byte[] ledger = signed("{" + metadata + ",\"currentSha256\":\"" + currentDigest + "\"}", keys.getPrivate());
         Files.write(directory.resolve("current.json"), current, StandardOpenOption.CREATE_NEW);

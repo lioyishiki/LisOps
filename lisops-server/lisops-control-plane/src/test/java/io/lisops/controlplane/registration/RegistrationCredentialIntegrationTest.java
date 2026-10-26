@@ -193,6 +193,9 @@ class RegistrationCredentialIntegrationTest {
         jdbc.update("INSERT INTO iam_users(id,username,password_hash,recovery_generation) VALUES (?,'testuser',?,?)",
                 userId, "$argon2id$v=19$SYNTHETIC_HASH_NOT_USED_FOR_LOGIN", generation);
         jdbc.update("INSERT INTO hosts(id,identifier,name,address,platform) VALUES (?,'test-host','测试主机','test.invalid','LINUX')", hostId);
+        jdbc.update("INSERT INTO iam_user_roles(user_id,role_id) VALUES (?, '00000000-0000-0000-0000-000000000002')",userId);
+        jdbc.update("INSERT INTO host_grants(id,host_id,user_id,recovery_generation,created_by) VALUES (?,?,?,?,?)",
+                UUID.randomUUID(),hostId,userId,generation,userId);
     }
 
     private HikariDataSource runtimePool() {

@@ -8,6 +8,7 @@ spring:
       - classpath:application-ai-tls.yaml
       - classpath:application-database.yaml
       - classpath:application-logging.yaml
+      - classpath:application-agent.properties
       - optional:classpath:foundation-dependencies.properties
 lisops:
   role: agent-gateway

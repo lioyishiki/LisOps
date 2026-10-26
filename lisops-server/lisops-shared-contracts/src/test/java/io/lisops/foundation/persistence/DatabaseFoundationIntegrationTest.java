@@ -58,13 +58,13 @@ class DatabaseFoundationIntegrationTest {
     @Test void emptyMigrationIsRepeatableAndRuntimeCannotPerformDdl() throws SQLException {
         try (HikariDataSource migrations = migrations()) {
             SchemaMigrator migrator = new SchemaMigrator(database);
-            assertThat(migrator.migrate(migrations)).isEqualTo(2);
+            assertThat(migrator.migrate(migrations)).isEqualTo(3);
             assertThat(migrator.migrate(migrations)).isZero();
         }
         try (Connection runtime = runtimeConnection(); var statement = runtime.createStatement()) {
             statement.execute("SET search_path TO " + schema);
             try (var rows = statement.executeQuery("SELECT count(*) FROM flyway_schema_history WHERE success")) {
-                rows.next(); assertThat(rows.getInt(1)).isEqualTo(2);
+                rows.next(); assertThat(rows.getInt(1)).isEqualTo(3);
             }
             assertThatThrownBy(() -> statement.execute("CREATE TABLE forbidden (id integer)"))
                     .isInstanceOf(SQLException.class).extracting(failure -> ((SQLException) failure).getSQLState()).isEqualTo("42501");
@@ -77,9 +77,9 @@ class DatabaseFoundationIntegrationTest {
         try (HikariDataSource migrations = migrations(); var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             var first = executor.submit(() -> new SchemaMigrator(database).migrate(migrations));
             var second = executor.submit(() -> new SchemaMigrator(database).migrate(migrations));
-            assertThat(first.get(15, TimeUnit.SECONDS) + second.get(15, TimeUnit.SECONDS)).isEqualTo(2);
+            assertThat(first.get(15, TimeUnit.SECONDS) + second.get(15, TimeUnit.SECONDS)).isEqualTo(3);
             JdbcTemplate jdbc = new JdbcTemplate(migrations);
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM " + schema + ".flyway_schema_history WHERE success", Integer.class)).isEqualTo(2);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM " + schema + ".flyway_schema_history WHERE success", Integer.class)).isEqualTo(3);
         }
     }
 
@@ -136,7 +136,7 @@ class DatabaseFoundationIntegrationTest {
                     FoundationRecord updated = service.page(new FoundationRecordService.PageRequest(1, 1, "id")).records().getFirst();
                     assertThat(updated.getLabel()).isEqualTo("first-wins");
                     assertThat(updated.getVersion()).isEqualTo(original.getVersion() + 1);
-                    assertThat(context.getBean(SchemaVersionRepository.class).currentVersion()).isEqualTo("2");
+                    assertThat(context.getBean(SchemaVersionRepository.class).currentVersion()).isEqualTo("3");
                 });
     }
 

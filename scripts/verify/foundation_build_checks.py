@@ -76,8 +76,8 @@ class BuildContractChecks:
         self.command(["go", "-C", "lisops-agent", "test", "-count=1", "./..."], timeout=180)
         executable = self.workspace / ("lisops-agent.exe" if os.name == "nt" else "lisops-agent")
         self.command(["go", "-C", "lisops-agent", "build", "-o", str(executable), "./cmd/lisops-agent"], timeout=180)
-        identity = json.loads(self.command([str(executable)]))
-        require(identity.get("protocolVersion") == 1 and identity.get("transport") == "NOT_IMPLEMENTED", "GO_ENTRYPOINT_MISREPRESENTS_TRANSPORT")
+        identity = json.loads(self.command([str(executable), "-version"]))
+        require(identity.get("protocolVersion") == 1 and identity.get("transport") == "WSS", "GO_ENTRYPOINT_MISREPRESENTS_TRANSPORT")
         return self.update_build_report("webGo", {"status": "PASS", "versions": versions, "cleanNpmCache": True, "cleanGoCache": True, "agentIdentity": identity, "agentExecutableSha256": hashlib.sha256(executable.read_bytes()).hexdigest()})
 
     def contracts(self) -> dict:

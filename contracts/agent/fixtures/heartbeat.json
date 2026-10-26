@@ -1,0 +1,19 @@
+{
+  "protocolVersion": 1,
+  "messageId": "fixture-2",
+  "agentId": "00000000-0000-4000-8000-000000000001",
+  "connectionEpoch": 1,
+  "sequence": 2,
+  "correlationId": null,
+  "type": "HEARTBEAT",
+  "sentAt": "2026-10-23T01:00:00Z",
+  "payload": {
+    "platform": "linux-amd64",
+    "hostname": "example.invalid",
+    "agentVersion": "0.1.0",
+    "capabilities": [
+      "BASIC_INFO",
+      "HEARTBEAT"
+    ]
+  }
+}

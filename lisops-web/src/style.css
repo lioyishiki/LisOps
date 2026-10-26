@@ -576,6 +576,13 @@ td .mono {
         min-width: 190px;
     }
 }
+.stale-notice {
+    padding: 12px 16px;
+    border: 1px solid #c48b32;
+    background: #fff8e8;
+    color: #6b4617;
+    border-radius: 8px;
+}
 @media (max-width: 720px) {
     .workspace {
         display: block;

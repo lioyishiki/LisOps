@@ -39,6 +39,30 @@ final class RecoveryDatabase {
                 UPDATE iam_users SET enabled=false,authentication_version=authentication_version+1,
                 permission_version=permission_version+1,updated_at=clock_timestamp() WHERE recovery_generation<>?
                 """, generation);
+        jdbc(connection).update("""
+                UPDATE agents SET status='REVOKED',revoked_at=COALESCE(revoked_at,clock_timestamp()),
+                disconnect_reason='RECOVERY_ISOLATED',updated_at=clock_timestamp() WHERE recovery_generation<>?
+                """,generation);
+    }
+
+    static void repairEpochFloor(Connection connection, JsonNode manifest) throws SQLException {
+        requireTransaction(connection);
+        long highWater=manifest.path("epochHighWaterH").longValue();
+        JdbcTemplate jdbc=jdbc(connection);
+        Long current=jdbc.queryForObject("SELECT high_water FROM agent_epoch_allocator WHERE singleton_id=1 FOR UPDATE",Long.class);
+        if (current==null || highWater<0 || highWater>=9007199254740991L) throw invalid();
+        long repaired=Math.max(current,highWater);
+        if (repaired>=9007199254740991L) throw invalid();
+        long firstNewToken=repaired+1;
+        jdbc.update("UPDATE agent_epoch_allocator SET high_water=? WHERE singleton_id=1",firstNewToken);
+        if (firstNewToken<=highWater) throw invalid();
+        audit(jdbc).event("recovery-operator","agent:epoch-floor-repair",manifest.path("manifestId").textValue(),"SUCCESS");
+    }
+
+    static void requireEpochFloor(Connection connection, JsonNode manifest) throws SQLException {
+        requireTransaction(connection);
+        Long current=jdbc(connection).queryForObject("SELECT high_water FROM agent_epoch_allocator WHERE singleton_id=1 FOR UPDATE",Long.class);
+        if (current==null || current<=manifest.path("epochHighWaterH").longValue()) throw invalid();
     }
 
     static void requireEmpty(Connection connection) {

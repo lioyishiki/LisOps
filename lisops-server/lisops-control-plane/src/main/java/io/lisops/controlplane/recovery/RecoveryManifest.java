@@ -16,10 +16,18 @@ final class RecoveryManifest {
         validateIdentity(candidate);
         validateWindow(candidate, clock);
         validateAttestations(candidate);
+        validateRecoveryFences(candidate,previous);
         RecoveryProofs.parse(candidate);
         if (previous == null && (!candidate.path("accounts").isEmpty() || !candidate.path("roles").isEmpty()
                 || !candidate.path("hostGrants").isEmpty())) invalid();
         validateChain(candidate, previous);
+    }
+
+    private static void validateRecoveryFences(JsonNode candidate,TrustedRecovery.Snapshot previous) {
+        if (previous==null || candidate.path("businessOpen").booleanValue()) return;
+        for (String field:new String[]{"trafficClosed","writersFenced","highWaterIndependent","epochCoverageComplete"}) {
+            if (!candidate.path(field).isBoolean() || !candidate.path(field).booleanValue()) invalid();
+        }
     }
 
     private static void validateChain(JsonNode candidate, TrustedRecovery.Snapshot previous) {
@@ -58,6 +66,7 @@ final class RecoveryManifest {
         if (!text(candidate, "backupSha256").matches("[0-9a-f]{64}")
                 || !candidate.path("epochHighWaterH").isIntegralNumber()
                 || !candidate.path("epochHighWaterH").canConvertToLong() || candidate.path("epochHighWaterH").longValue() < 0
+                || candidate.path("epochHighWaterH").longValue() >= 9007199254740991L
                 || text(candidate, "operator").equals(text(candidate, "reviewer"))) invalid();
     }
 

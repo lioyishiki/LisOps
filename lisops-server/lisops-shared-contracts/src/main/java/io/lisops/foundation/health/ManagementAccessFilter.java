@@ -25,6 +25,9 @@ public class ManagementAccessFilter extends OncePerRequestFilter {
     }
 
     @Override protected boolean shouldNotFilter(HttpServletRequest request) {
+        // Probe services enforce their own identity boundary; diagnostic credentials must not grant service access.
+        String path = request.getRequestURI().substring(request.getContextPath().length());
+        if (path.startsWith("/internal/agent/v1/")) return true;
         return !request.getServletPath().startsWith("/internal/")
                 && !request.getRequestURI().startsWith("/internal/");
     }

@@ -40,6 +40,11 @@ public class RegistrationCredentialRepository {
         if (active.isEmpty()) throw missing();
     }
 
+    public void lockRegistrationHost(UUID hostId) {
+        List<UUID> active=jdbc.queryForList("SELECT id FROM hosts WHERE id=? AND deleted_at IS NULL FOR UPDATE",UUID.class,hostId);
+        if (active.isEmpty()) throw missing();
+    }
+
     public CredentialMetadata metadata(UUID id, UUID hostId) {
         List<CredentialMetadata> credentials = jdbc.query("SELECT " + METADATA_COLUMNS
                 + " FROM registration_credentials WHERE id=? AND host_id=?", this::metadataRow, id, hostId);
@@ -71,9 +76,16 @@ public class RegistrationCredentialRepository {
 
     public boolean consume(Consumption consumption) {
         return jdbc.update("""
-                UPDATE registration_credentials SET status='CONSUMED',consumed_at=clock_timestamp()
-                WHERE id=? AND host_id=? AND recovery_generation=? AND secret_digest=? AND status='ISSUED'
-                    AND expires_at>clock_timestamp() AND issued_at<=clock_timestamp()
+                UPDATE registration_credentials c SET status='CONSUMED',consumed_at=clock_timestamp()
+                WHERE c.id=? AND c.host_id=? AND c.recovery_generation=? AND c.secret_digest=? AND c.status='ISSUED'
+                    AND c.expires_at>clock_timestamp() AND c.issued_at<=clock_timestamp()
+                    AND EXISTS (SELECT 1 FROM iam_users u WHERE u.id=c.issued_by AND u.enabled=true
+                        AND u.deleted_at IS NULL AND u.recovery_generation=c.recovery_generation)
+                    AND EXISTS (SELECT 1 FROM iam_user_roles ur JOIN iam_role_actions a ON a.role_id=ur.role_id
+                        WHERE ur.user_id=c.issued_by AND a.action='credential:issue')
+                    AND EXISTS (SELECT 1 FROM host_grants g WHERE g.host_id=c.host_id
+                        AND g.recovery_generation=c.recovery_generation AND (g.user_id=c.issued_by OR g.role_id IN
+                            (SELECT role_id FROM iam_user_roles WHERE user_id=c.issued_by)))
                 """, consumption.id(), consumption.hostId(), consumption.generation(), consumption.digest()) == 1;
     }
 

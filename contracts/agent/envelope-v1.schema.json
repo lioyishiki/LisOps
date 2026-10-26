@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://lisops.invalid/contracts/agent/envelope-v1.schema.json",
-  "title": "LisOps Agent WSS envelope v1 — draft",
-  "description": "Design-only schema, not a running or verified protocol implementation. Exactly nine top-level fields. Workload identity and recoveryGeneration are in authenticated session/authorization context, never added to this envelope.",
+  "title": "LisOps Agent WSS envelope v1",
+  "description": "Exactly nine fields. Workload identity and recovery generation belong to authenticated context. Only implemented basic information and liveness messages are accepted.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -55,26 +55,35 @@
       ],
       "minLength": 1,
       "maxLength": 128,
-      "description": "References a related request/message, or null for unsolicited heartbeat/data. It is not an execution permit."
+      "description": "References a related request/message, or null for unsolicited heartbeat/data. It is not an execution permit.",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
     },
     "type": {
       "type": "string",
       "minLength": 1,
       "maxLength": 64,
       "pattern": "^[A-Z][A-Z0-9_]*$",
-      "description": "Must belong to implemented typed payload registry. This envelope schema does not permit unknown message types to run; runtime rejects unknown type before dispatch."
+      "description": "Must belong to implemented typed payload registry. This envelope schema does not permit unknown message types to run; runtime rejects unknown type before dispatch.",
+      "enum": [
+        "CONNECTION_READY",
+        "HEARTBEAT",
+        "HEARTBEAT_ACK",
+        "PROBE_REQUEST",
+        "PROBE_RESPONSE"
+      ]
     },
     "sentAt": {
       "type": "string",
       "format": "date-time",
-      "description": "UTC RFC3339 timestamp. Receiver enforces time/skew policy per typed contract; sender time never overrides database-authoritative expiry."
+      "description": "UTC RFC3339 timestamp. Receiver enforces time/skew policy per typed contract; sender time never overrides database-authoritative expiry.",
+      "pattern": "Z$"
     },
     "payload": {
       "type": "object",
       "description": "Typed payload validated by version+type before use. No arbitrary shell/SQL/URL dispatch. Envelope validation alone is insufficient."
     }
   },
-  "$comment": "Contract draft. Validation must enable date-time format checks, lossless integer parsing, exact nine-field enforcement and version/type dispatch. Existing heartbeat=10s, missed3=30s, scan/UI offline<=45s, reconnect1..60s+jitter, metrics15s, displayP95<=30s. No real WSS session was created.",
+  "$comment": "Runtime also rejects duplicate JSON keys and non-integral or out-of-range integer lexemes before dispatch. Maximum complete UTF-8 message is 262144 bytes including fragments. Sender time never renews presence. Sequence is strictly increasing independently in each direction; messageId deduplication lasts for the connection's most recent 1024 messages.",
   "examples": [
     {
       "protocolVersion": 1,
@@ -85,7 +94,236 @@
       "correlationId": null,
       "type": "HEARTBEAT",
       "sentAt": "2026-10-23T01:00:00Z",
-      "payload": {}
+      "payload": {
+        "platform": "linux-amd64",
+        "hostname": "example.invalid",
+        "agentVersion": "0.1.0",
+        "capabilities": [
+          "BASIC_INFO",
+          "HEARTBEAT"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "CONNECTION_READY": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "heartbeatSeconds",
+        "recoveryGeneration"
+      ],
+      "properties": {
+        "heartbeatSeconds": {
+          "type": "integer",
+          "const": 10
+        },
+        "recoveryGeneration": {
+          "type": "string",
+          "minLength": 43,
+          "maxLength": 43,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        }
+      }
+    },
+    "HEARTBEAT": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "platform",
+        "hostname",
+        "agentVersion",
+        "capabilities"
+      ],
+      "properties": {
+        "platform": {
+          "type": "string",
+          "enum": [
+            "linux-amd64",
+            "windows-amd64"
+          ]
+        },
+        "hostname": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253
+        },
+        "agentVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "capabilities": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Z][A-Z0-9_]*$"
+          }
+        }
+      }
+    },
+    "HEARTBEAT_ACK": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "receivedAt"
+      ],
+      "properties": {
+        "receivedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        }
+      }
+    },
+    "PROBE_REQUEST": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "nonce"
+      ],
+      "properties": {
+        "nonce": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        }
+      }
+    },
+    "PROBE_RESPONSE": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "platform",
+        "hostname",
+        "agentVersion",
+        "capabilities",
+        "nonce"
+      ],
+      "properties": {
+        "platform": {
+          "type": "string",
+          "enum": [
+            "linux-amd64",
+            "windows-amd64"
+          ]
+        },
+        "hostname": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253
+        },
+        "agentVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "capabilities": {
+          "type": "array",
+          "maxItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "BASIC_INFO",
+              "HEARTBEAT"
+            ]
+          }
+        },
+        "nonce": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "CONNECTION_READY"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/CONNECTION_READY"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "HEARTBEAT"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/HEARTBEAT"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "HEARTBEAT_ACK"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/HEARTBEAT_ACK"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "PROBE_REQUEST"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/PROBE_REQUEST"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "PROBE_RESPONSE"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/PROBE_RESPONSE"
+          }
+        }
+      }
     }
   ]
 }

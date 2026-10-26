@@ -24,7 +24,7 @@ public class RegistrationCredentialConsumer {
         String generation = recovery.current().generation();
         var parsed = RegistrationCredentialParser.parse(submittedCredential);
         if (!SecuritySecrets.equal(generation, parsed.recoveryGeneration())) throw RegistrationCredentialParser.invalid();
-        credentials.requireActiveHost(hostId);
+        credentials.lockRegistrationHost(hostId);
         String submittedDigest = SecuritySecrets.sha256(parsed.secret());
         if (!SecuritySecrets.equal(credentials.digest(parsed.id(), hostId), submittedDigest)) throw RegistrationCredentialParser.invalid();
         var consumption = new RegistrationCredentialRepository.Consumption(parsed.id(), hostId, generation, submittedDigest);

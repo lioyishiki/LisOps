@@ -1,0 +1,14 @@
+{
+  "protocolVersion": 1,
+  "messageId": "fixture-1",
+  "agentId": "00000000-0000-4000-8000-000000000001",
+  "connectionEpoch": 1,
+  "sequence": 1,
+  "correlationId": null,
+  "type": "CONNECTION_READY",
+  "sentAt": "2026-10-23T01:00:00Z",
+  "payload": {
+    "heartbeatSeconds": 10,
+    "recoveryGeneration": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  }
+}

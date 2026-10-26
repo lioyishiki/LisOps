@@ -1,0 +1,13 @@
+{
+  "protocolVersion": 1,
+  "messageId": "fixture-4",
+  "agentId": "00000000-0000-4000-8000-000000000001",
+  "connectionEpoch": 1,
+  "sequence": 4,
+  "correlationId": null,
+  "type": "PROBE_REQUEST",
+  "sentAt": "2026-10-23T01:00:00Z",
+  "payload": {
+    "nonce": "fixture-nonce"
+  }
+}

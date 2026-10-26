@@ -35,7 +35,7 @@ public class BusinessApiProxy {
     }
 
     @RequestMapping({"/api/v1/auth/**", "/api/v1/users/**", "/api/v1/roles/**", "/api/v1/permissions",
-            "/api/v1/hosts/**", "/api/v1/host-groups/**", "/api/v1/audit-events/**"})
+            "/api/v1/hosts/**", "/api/v1/host-groups/**", "/api/v1/audit-events/**", "/api/v1/agents/**"})
     public void forward(HttpServletRequest incoming, HttpServletResponse outgoing) throws IOException {
         byte[] content = incoming.getInputStream().readNBytes(65537);
         if (content.length > 65536) throw new ApiException("INVALID_ARGUMENT", "请求超过大小限制", HttpStatus.BAD_REQUEST);

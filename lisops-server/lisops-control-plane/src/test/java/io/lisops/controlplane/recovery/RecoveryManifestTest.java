@@ -45,7 +45,7 @@ class RecoveryManifestTest {
 
     @Test void epochAndSchemaVersionsRejectCoercibleOrOverflowingNumbers() throws Exception {
         ObjectNode valid = manifest();
-        for (String encoded : List.of("\"0\"", "0.5", "-1", "9223372036854775808", "null")) {
+        for (String encoded : List.of("\"0\"", "0.5", "-1", "9007199254740991", "9223372036854775807", "9223372036854775808", "null")) {
             ObjectNode changed = valid.deepCopy();
             changed.set("epochHighWaterH", RecoverySigning.JSON.readTree(encoded));
             assertThatThrownBy(() -> RecoveryManifest.validate(changed, null, CLOCK)).isInstanceOf(IllegalArgumentException.class);
@@ -55,7 +55,7 @@ class RecoveryManifestTest {
             changed.set("schemaVersion", RecoverySigning.JSON.readTree(encoded));
             assertThatThrownBy(() -> RecoveryManifest.validate(changed, null, CLOCK)).isInstanceOf(IllegalArgumentException.class);
         }
-        RecoveryManifest.validate(valid.put("epochHighWaterH", Long.MAX_VALUE), null, CLOCK);
+        RecoveryManifest.validate(valid.put("epochHighWaterH", 9007199254740990L), null, CLOCK);
     }
 
     @Test void initialActivationRequiresAnEmptyProofScopeWhetherClosedOrOpen() {
@@ -73,6 +73,20 @@ class RecoveryManifestTest {
             withGrant.withArray("hostGrants").addObject().put("grantId", UUID.randomUUID().toString())
                     .put("hostId", UUID.randomUUID().toString()).put("roleId", UUID.randomUUID().toString()).put("evidenceSha256", "a".repeat(64));
             assertThatThrownBy(() -> RecoveryManifest.validate(withGrant, null, CLOCK)).isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    @Test void restoredBackupRequiresSignedIndependentFreezeCoverageBeforeFloorRepair() {
+        var previousManifest=manifest();
+        var previous=new TrustedRecovery.Snapshot(new TrustedRecovery.Current(previousManifest.path("recoveryGeneration").asText(),1),previousManifest,"a".repeat(64));
+        var candidate=manifest().put("revision",2).put("previousManifestSha256","a".repeat(64));
+        for (String field:List.of("trafficClosed","writersFenced","highWaterIndependent","epochCoverageComplete")) candidate.put(field,true);
+        RecoveryManifest.validate(candidate,previous,CLOCK);
+        for (String field:List.of("trafficClosed","writersFenced","highWaterIndependent","epochCoverageComplete")) {
+            var missing=candidate.deepCopy();missing.remove(field);
+            assertThatThrownBy(()->RecoveryManifest.validate(missing,previous,CLOCK)).isInstanceOf(IllegalArgumentException.class);
+            var denied=candidate.deepCopy().put(field,false);
+            assertThatThrownBy(()->RecoveryManifest.validate(denied,previous,CLOCK)).isInstanceOf(IllegalArgumentException.class);
         }
     }
 

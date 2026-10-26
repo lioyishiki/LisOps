@@ -97,6 +97,8 @@ public final class RecoveryTool {
             if (previous == null) RecoveryDatabase.requireEmpty(connection);
             if (open && previous != null) RecoveryDatabase.requireReproved(connection, previous.manifest());
             if (previous == null || !sameGeneration) RecoveryDatabase.isolate(connection, RecoveryManifest.text(candidate, "recoveryGeneration"));
+            if (!open || previous == null) RecoveryDatabase.repairEpochFloor(connection,candidate);
+            if (open) RecoveryDatabase.requireEpochFloor(connection,candidate);
             if (!open) writeDocuments(candidate, properties, history);
             connection.commit();
             if (open) writeDocuments(candidate, properties, history);
@@ -156,7 +158,11 @@ public final class RecoveryTool {
         new RecoverySigning(Path.of(environment("LISOPS_RECOVERY_SIGNING_KEY_FILE")), properties.recoveryPublicKey());
         try (var connection = RecoveryDatabase.connect()) {
             if (snapshot.manifest().path("businessOpen").booleanValue()) RecoveryDatabase.requireReproved(connection, snapshot.manifest());
-            else RecoveryDatabase.isolate(connection, snapshot.current().generation());
+            else {
+                RecoveryDatabase.isolate(connection, snapshot.current().generation());
+                RecoveryDatabase.repairEpochFloor(connection,snapshot.manifest());
+            }
+            RecoveryDatabase.requireEpochFloor(connection,snapshot.manifest());
             connection.commit();
             publishPair(properties.recoveryDirectory(), Files.readAllBytes(pending.resolve("current.json")),
                     Files.readAllBytes(pending.resolve("ledger.json")));
