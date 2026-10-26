@@ -6,6 +6,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
+import org.springframework.validation.BindException;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
@@ -37,6 +40,22 @@ public class ApiExceptionHandler {
     @ExceptionHandler({HttpMessageNotReadableException.class, HandlerMethodValidationException.class})
     public ResponseEntity<ApiResponse<Void>> invalidPayload(Exception failure) {
         return ResponseEntity.badRequest().body(ApiResponse.failure("INVALID_ARGUMENT", "请求参数格式错误"));
+    }
+
+    @ExceptionHandler(BindException.class)
+    public ResponseEntity<ApiResponse<Void>> queryBinding(BindException failure) {
+        return ResponseEntity.badRequest().body(ApiResponse.failure("INVALID_ARGUMENT", "查询参数不符合约束"));
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiResponse<Void>> dataConflict(DataIntegrityViolationException failure) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(ApiResponse.failure("DATA_CONFLICT", "数据状态发生冲突"));
+    }
+
+    @ExceptionHandler(DataAccessException.class)
+    public ResponseEntity<ApiResponse<Void>> dataUnavailable(DataAccessException failure) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(ApiResponse.failure("PERSISTENCE_UNAVAILABLE", "数据服务暂时不可用"));
     }
 
     @ExceptionHandler({IllegalArgumentException.class, MethodArgumentTypeMismatchException.class,

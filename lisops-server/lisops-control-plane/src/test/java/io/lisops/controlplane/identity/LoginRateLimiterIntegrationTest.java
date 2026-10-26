@@ -1,0 +1,45 @@
+package io.lisops.controlplane.identity;
+
+import static org.junit.jupiter.api.Assertions.*;
+import io.lisops.foundation.config.RuntimeProperties;
+import io.lisops.foundation.http.ApiException;
+import io.lisops.foundation.integration.DependencyProperties;
+import io.lisops.foundation.security.SecurityRedis;
+import java.time.Duration;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+
+class LoginRateLimiterIntegrationTest {
+    @Test void atomicAccountAndSourceReservationsCapConcurrentFailuresAtFive() throws Exception {
+        String host = System.getenv("LISOPS_TEST_REDIS_HOST");
+        String password = System.getenv("LISOPS_TEST_REDIS_PASSWORD");
+        int port = Integer.parseInt(System.getenv("LISOPS_TEST_REDIS_PORT"));
+        if (host == null || password == null) throw new IllegalStateException("Real Redis test configuration required");
+        var settings = new DependencyProperties.Redis(host, port, password, Duration.ofMillis(300));
+        String environment = "limit-" + UUID.randomUUID().toString().replace("-", "");
+        var runtime = new RuntimeProperties("control-plane", "test", environment, null, null, null);
+        var redis = new SecurityRedis(runtime, new DependencyProperties(null, settings, null, null, null, null));
+        try (var executor = Executors.newFixedThreadPool(10)) {
+            var limiter = new LoginRateLimiter(redis);
+            var start = new CountDownLatch(1);
+            var accepted = new AtomicInteger();
+            var rejected = new AtomicInteger();
+            var tasks = java.util.stream.IntStream.range(0, 10).mapToObj(index -> executor.submit(() -> {
+                start.await();
+                try { limiter.failed(limiter.reserve("synthetic-account", "synthetic-source")); accepted.incrementAndGet(); }
+                catch (ApiException limit) { assertEquals(429, limit.status().value()); rejected.incrementAndGet(); }
+                return null;
+            })).toList();
+            start.countDown();
+            for (var task : tasks) task.get();
+            assertEquals(5, accepted.get()); assertEquals(5, rejected.get());
+            assertEquals("AUTH_RATE_LIMITED", assertThrows(ApiException.class,
+                    () -> limiter.reserve("synthetic-account", "different-source")).code());
+            assertEquals("AUTH_RATE_LIMITED", assertThrows(ApiException.class,
+                    () -> limiter.reserve("different-account", "synthetic-source")).code());
+        } finally { assertAll(() -> RedisTestNamespace.remove(environment), redis::close); }
+    }
+}

@@ -1,0 +1,327 @@
+package io.lisops.controlplane.identity;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.*;
+import cn.dev33.satoken.config.SaTokenConfig;
+import cn.dev33.satoken.dao.SaTokenDao;
+import cn.dev33.satoken.stp.StpLogic;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
+import io.lisops.controlplane.audit.AuditWriter;
+import io.lisops.foundation.config.RuntimeProperties;
+import io.lisops.foundation.http.ApiException;
+import io.lisops.foundation.integration.DependencyProperties;
+import io.lisops.foundation.security.BrowserSecurityProperties;
+import io.lisops.foundation.security.BrowserSessions;
+import io.lisops.foundation.security.SaTokenRedisDao;
+import io.lisops.foundation.security.SecurityRedis;
+import io.lisops.foundation.security.SecuritySecrets;
+import io.lisops.foundation.security.TrustedRecovery;
+import jakarta.servlet.http.Cookie;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.dao.DataAccessException;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.EnableTransactionManagement;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+
+class IdentityPersistenceIntegrationTest {
+    private static final String PASSWORD = "SYNTHETIC-password-1234";
+    private static final UUID ADMIN_ROLE = UUID.fromString("00000000-0000-0000-0000-000000000001");
+    private static final UUID OPERATOR_ROLE = UUID.fromString("00000000-0000-0000-0000-000000000002");
+    private static final UUID VIEWER_ROLE = UUID.fromString("00000000-0000-0000-0000-000000000003");
+    private final String generation = SecuritySecrets.randomToken();
+    private final String redisEnvironment = "identity-" + UUID.randomUUID().toString().replace("-", "");
+    private final AdjustableClock clock = new AdjustableClock(Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS));
+    private final Set<String> issuedTokens = new HashSet<>();
+    private String schema;
+    private HikariDataSource runtime;
+    private JdbcTemplate jdbc;
+    private SecurityRedis redis;
+    private BrowserSessions sessions;
+    private TrustedRecovery recovery;
+    private AnnotationConfigApplicationContext context;
+
+    @BeforeEach void configureIsolatedDatabaseAndRealRedis() throws Exception {
+        schema = "identity_" + UUID.randomUUID().toString().replace("-", "");
+        try (var connection = migrationConnection(); var statement = connection.createStatement()) {
+            statement.execute("CREATE SCHEMA " + schema);
+            statement.execute("GRANT USAGE ON SCHEMA " + schema + " TO " + runtimeUsername());
+            statement.execute("ALTER DEFAULT PRIVILEGES IN SCHEMA " + schema + " GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO " + runtimeUsername());
+        }
+        Flyway.configure().dataSource(required("LISOPS_TEST_DB_URL"), required("LISOPS_TEST_DB_MIGRATION_USERNAME"),
+                required("LISOPS_TEST_DB_MIGRATION_PASSWORD")).schemas(schema).defaultSchema(schema).load().migrate();
+        runtime = runtimePool();
+        jdbc = new JdbcTemplate(runtime);
+        configureContext();
+    }
+
+    @AfterEach void removeOnlyThisTestSchemaAndTokens() {
+        RequestContextHolder.resetRequestAttributes();
+        assertAll(
+                () -> {
+                    if (sessions != null) {
+                        doCallRealMethod().when(sessions).revoke(anyString());
+                        for (String token : issuedTokens) sessions.revoke(token);
+                    }
+                },
+                () -> { if (redis != null) RedisTestNamespace.remove(redisEnvironment); },
+                () -> { if (context != null) context.close(); },
+                () -> { if (redis != null) redis.close(); },
+                () -> { if (runtime != null) runtime.close(); },
+                () -> {
+                    if (schema != null) try (var connection = migrationConnection(); var statement = connection.createStatement()) {
+                        statement.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+                    }
+                });
+    }
+
+    @Test void bootstrapIsConditionalAndNeverOverwritesAnExistingAdministrator() {
+        var bootstrap = context.getBean(BootstrapAdminService.class);
+        assertTrue(bootstrap.initialize("admin", PASSWORD));
+        String original = jdbc.queryForObject("SELECT password_hash FROM iam_users WHERE username='admin'", String.class);
+        assertFalse(bootstrap.initialize("anotheradmin", "SYNTHETIC-new-password"));
+        assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM iam_users", Long.class));
+        assertEquals(original, jdbc.queryForObject("SELECT password_hash FROM iam_users", String.class));
+        assertTrue(context.getBean(PasswordHasher.class).matches(PASSWORD, original));
+        assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM iam_user_roles WHERE role_id=?", Long.class, ADMIN_ROLE));
+        assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM audit_events WHERE action='identity:bootstrap'", Long.class));
+    }
+
+    @Test void bootstrapFileDeletionFailureRollsBackAdministratorAndAudit() throws Exception {
+        Path file = java.nio.file.Files.createTempFile("bootstrap-", ".fixture");
+        try {
+            restrictFixture(file);
+            java.nio.file.Files.writeString(file, PASSWORD);
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("bootstrap-file", java.util.Map.of(
+                    "lisops.security.bootstrap-password-file", file.toString(), "lisops.security.bootstrap-username", "admin")));
+            assertTrue(java.nio.file.Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS));
+            try (var files = mockStatic(java.nio.file.Files.class, invocation -> {
+                if (invocation.getMethod().getName().equals("delete") && file.equals(invocation.getArgument(0))) {
+                    throw new java.io.IOException("INJECTED_DELETE_FAILURE");
+                }
+                return invocation.callRealMethod();
+            })) {
+                assertThrows(java.io.IOException.class, () -> context.getBean(org.springframework.boot.ApplicationRunner.class).run(null));
+                assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM iam_users", Long.class));
+                assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM iam_user_roles", Long.class));
+                assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM audit_events", Long.class));
+            }
+            assertTrue(java.nio.file.Files.exists(file));
+        } finally {
+            java.nio.file.Files.deleteIfExists(file);
+        }
+    }
+
+    private static void restrictFixture(Path file) throws Exception {
+        if (java.nio.file.Files.getFileStore(file).supportsFileAttributeView("posix")) {
+            java.nio.file.Files.setPosixFilePermissions(file, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
+        } else {
+            var acl = java.nio.file.Files.getFileAttributeView(file, java.nio.file.attribute.AclFileAttributeView.class);
+            acl.setAcl(List.of(java.nio.file.attribute.AclEntry.newBuilder().setType(java.nio.file.attribute.AclEntryType.ALLOW)
+                    .setPrincipal(acl.getOwner()).setPermissions(java.nio.file.attribute.AclEntryPermission.values()).build()));
+        }
+    }
+
+    @Test void databaseFiveFailureLockSurvivesTheRateWindowAndUnlocksAtExactlyFifteenMinutes() {
+        bootstrap();
+        var authentication = context.getBean(AuthenticationService.class);
+        for (int failure = 0; failure < 5; failure++) {
+            assertThrows(AuthenticationService.LoginRejected.class, () -> authentication.login(request("admin", "SYNTHETIC-wrong-password", "source")));
+        }
+        assertEquals(5, jdbc.queryForObject("SELECT login_failures FROM iam_users", Integer.class));
+        assertEquals(clock.instant().plusSeconds(900), jdbc.queryForObject("SELECT locked_until FROM iam_users", java.sql.Timestamp.class).toInstant());
+        clearLoginWindow("admin", "source");
+        clock.advance(Duration.ofSeconds(899).plusMillis(999));
+        assertThrows(AuthenticationService.LoginRejected.class, () -> authentication.login(request("admin", PASSWORD, "source")));
+        clock.advance(Duration.ofMillis(1));
+        assertNotNull(authentication.login(request("admin", PASSWORD, "source")).session());
+        assertEquals(0, jdbc.queryForObject("SELECT login_failures FROM iam_users", Integer.class));
+        assertNull(jdbc.queryForObject("SELECT locked_until FROM iam_users", java.sql.Timestamp.class));
+    }
+
+    @Test void independentAuthorityReadersSeeRoleRemovalDisableAndReenableWithoutRevivingOldCookies() {
+        bootstrap();
+        var administrator = login("admin");
+        attach(administrator.session().token());
+        var management = context.getBean(IdentityManagementService.class);
+        var user = management.createUser(new IdentityDtos.CreateUser("reader", PASSWORD, Set.of(VIEWER_ROLE)));
+        var reader = login("reader");
+        attach(reader.session().token());
+        var first = context.getBean(SecurityAccess.class);
+        var second = new SecurityAccess(sessions, new IdentityRepository(jdbc), recovery, context.getBean(AccessAudit.class), clock);
+        assertDoesNotThrow(() -> first.requireAction("host:read"));
+        assertDoesNotThrow(() -> second.requireAction("host:read"));
+        attach(administrator.session().token());
+        management.updateUser(user.id(), new IdentityDtos.UpdateUser(true, Set.of()));
+        attach(reader.session().token());
+        assertEquals(403, assertThrows(ApiException.class, () -> first.requireAction("host:read")).status().value());
+        assertEquals(403, assertThrows(ApiException.class, () -> second.requireAction("host:read")).status().value());
+        attach(administrator.session().token());
+        management.updateUser(user.id(), new IdentityDtos.UpdateUser(false, Set.of(OPERATOR_ROLE)));
+        attach(reader.session().token());
+        assertEquals(401, assertThrows(ApiException.class, second::current).status().value());
+        attach(administrator.session().token());
+        management.updateUser(user.id(), new IdentityDtos.UpdateUser(true, Set.of(OPERATOR_ROLE)));
+        attach(reader.session().token());
+        assertEquals(401, assertThrows(ApiException.class, first::current).status().value());
+        attach(login("reader").session().token());
+        assertDoesNotThrow(() -> second.requireAction("host:write"));
+    }
+
+    @Test void disablingOrDeletingTheFinalEffectiveAdministratorRollsBackWithConflict() {
+        bootstrap();
+        var administrator = login("admin");
+        attach(administrator.session().token());
+        UUID userId = administrator.principal().userId();
+        var management = context.getBean(IdentityManagementService.class);
+        assertEquals(409, assertThrows(ApiException.class, () -> management.updateUser(userId,
+                new IdentityDtos.UpdateUser(false, Set.of(ADMIN_ROLE)))).status().value());
+        assertEquals(409, assertThrows(ApiException.class, () -> management.deleteUser(userId)).status().value());
+        assertTrue(jdbc.queryForObject("SELECT enabled FROM iam_users WHERE id=?", Boolean.class, userId));
+        assertNull(jdbc.queryForObject("SELECT deleted_at FROM iam_users WHERE id=?", java.sql.Timestamp.class, userId));
+        assertEquals(0L, jdbc.queryForObject("SELECT authentication_version FROM iam_users WHERE id=?", Long.class, userId));
+        assertDoesNotThrow(() -> context.getBean(SecurityAccess.class).requireAction("identity:manage"));
+    }
+
+    @Test void unknownWrongAndDisabledCredentialsHaveIdenticalPublicFailureAndNoSession() {
+        bootstrap();
+        UUID disabled = UUID.randomUUID();
+        jdbc.update("INSERT INTO iam_users(id,username,password_hash,recovery_generation,enabled) VALUES (?,?,?,?,false)",
+                disabled, "disabled", context.getBean(PasswordHasher.class).hash(PASSWORD), generation);
+        var authentication = context.getBean(AuthenticationService.class);
+        String message = null;
+        for (var submitted : List.of(request("missing", PASSWORD, "unknown"), request("admin", "SYNTHETIC-wrong-password", "wrong"),
+                request("disabled", PASSWORD, "disabled"))) {
+            var rejection = assertThrows(AuthenticationService.LoginRejected.class, () -> authentication.login(submitted));
+            assertEquals("AUTH_FAILED", rejection.code());
+            if (message == null) message = rejection.getMessage();
+            else assertEquals(message, rejection.getMessage());
+        }
+        assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM iam_sessions", Long.class));
+    }
+
+    @Test void auditRollbackAndFailedRedisCleanupCannotMakeAnUncommittedSessionAuthoritative() throws Exception {
+        bootstrap();
+        try (var connection = migrationConnection(); var statement = connection.createStatement()) {
+            statement.execute("ALTER TABLE " + schema + ".audit_events ADD CONSTRAINT injected_login_audit_failure CHECK(action <> 'auth:login') NOT VALID");
+        }
+        doThrow(new ApiException("AUTH_UNAVAILABLE", "身份服务暂时不可用", HttpStatus.SERVICE_UNAVAILABLE)).when(sessions).revoke(anyString());
+        assertThrows(DataAccessException.class, () -> login("admin"));
+        assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM iam_sessions", Long.class));
+        assertEquals(1, issuedTokens.size());
+        String uncommitted = issuedTokens.iterator().next();
+        assertNotNull(sessions.subject(uncommitted));
+        attach(uncommitted);
+        assertEquals(401, assertThrows(ApiException.class, () -> context.getBean(SecurityAccess.class).current()).status().value());
+    }
+
+    private void configureContext() {
+        context = new AnnotationConfigApplicationContext();
+        context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("role", java.util.Map.of("lisops.role", "control-plane")));
+        context.register(TransactionConfiguration.class);
+        context.registerBean(JdbcTemplate.class, () -> jdbc);
+        context.registerBean(Clock.class, () -> clock);
+        recovery = mock(TrustedRecovery.class);
+        when(recovery.current()).thenReturn(new TrustedRecovery.Current(generation, 1));
+        context.registerBean(TrustedRecovery.class, () -> recovery);
+        redis = realRedis();
+        context.registerBean(SecurityRedis.class, () -> redis);
+        context.registerBean(BrowserSessions.class, this::trackedSessions);
+        context.register(AuditWriter.class, PasswordHasher.class, IdentityRepository.class, LoginRateLimiter.class,
+                LoginDependencies.class, AuthenticationService.class, BootstrapAdminService.class, BootstrapAdminRunner.class, AccessAudit.class,
+                SecurityAccess.class, IdentityManagementRepository.class, IdentityManagementService.class);
+        context.refresh();
+    }
+    private BrowserSessions trackedSessions() {
+        SaTokenDao dao = new SaTokenRedisDao(redis, new ObjectMapper());
+        StpLogic logic = new StpLogic("lisops") { @Override public SaTokenDao getSaTokenDao() { return dao; } };
+        logic.setConfig(new SaTokenConfig().setTimeout(28800).setActiveTimeout(-1).setIsPrint(false).setIsLog(false));
+        sessions = spy(new BrowserSessions(redis, logic, new BrowserSecurityProperties(List.of("http://localhost:5173"), true,
+                "x".repeat(32), Path.of("."), "key", "key-id"), context.getBeanProvider(Clock.class)));
+        doAnswer(invocation -> {
+            BrowserSessions.Issued issued = (BrowserSessions.Issued) invocation.callRealMethod();
+            issuedTokens.add(issued.token());
+            return issued;
+        }).when(sessions).issue(any(), anyString(), anyLong());
+        return sessions;
+    }
+    private SecurityRedis realRedis() {
+        var settings = new DependencyProperties.Redis(required("LISOPS_TEST_REDIS_HOST"),
+                Integer.parseInt(required("LISOPS_TEST_REDIS_PORT")), required("LISOPS_TEST_REDIS_PASSWORD"), Duration.ofMillis(500));
+        return new SecurityRedis(new RuntimeProperties("control-plane", "test", redisEnvironment, null, null, null),
+                new DependencyProperties(null, settings, null, null, null, null));
+    }
+    private void bootstrap() { assertTrue(context.getBean(BootstrapAdminService.class).initialize("admin", PASSWORD)); }
+    private AuthenticationService.LoginResult login(String username) { return context.getBean(AuthenticationService.class).login(request(username, PASSWORD, username)); }
+    private static AuthenticationService.LoginIdentity request(String username, String password, String source) { return new AuthenticationService.LoginIdentity(username, password, source); }
+    private static void attach(String token) {
+        var request = new MockHttpServletRequest();
+        request.setCookies(new Cookie("lisops_local_session", token));
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+    }
+    private void clearLoginWindow(String username, String source) {
+        redis.delete("login-limit:account:" + SecuritySecrets.sha256(username));
+        redis.delete("login-limit:source:" + SecuritySecrets.sha256(source));
+    }
+    private HikariDataSource runtimePool() {
+        HikariConfig configuration = new HikariConfig();
+        configuration.setJdbcUrl(required("LISOPS_TEST_DB_URL")); configuration.setUsername(runtimeUsername());
+        configuration.setPassword(required("LISOPS_TEST_DB_PASSWORD")); configuration.setSchema(schema);
+        configuration.setMaximumPoolSize(6); configuration.setMinimumIdle(0);
+        return new HikariDataSource(configuration);
+    }
+    private static Connection migrationConnection() throws Exception {
+        return DriverManager.getConnection(required("LISOPS_TEST_DB_URL"), required("LISOPS_TEST_DB_MIGRATION_USERNAME"), required("LISOPS_TEST_DB_MIGRATION_PASSWORD"));
+    }
+    private static String runtimeUsername() {
+        String username = required("LISOPS_TEST_DB_USERNAME");
+        if (!username.matches("[a-z_][a-z0-9_]{0,62}")) throw new IllegalArgumentException("runtime test database username invalid");
+        return username;
+    }
+    private static String required(String key) {
+        String configured = System.getenv(key);
+        if (configured == null || configured.isBlank()) throw new IllegalStateException("Missing test configuration: " + key);
+        return configured;
+    }
+    @Configuration(proxyBeanMethods = false) @EnableTransactionManagement
+    static class TransactionConfiguration {
+        @Bean PlatformTransactionManager transactionManager(JdbcTemplate jdbc) { return new DataSourceTransactionManager(jdbc.getDataSource()); }
+    }
+    private static final class AdjustableClock extends Clock {
+        private final AtomicReference<Instant> instant;
+        private final ZoneId zone;
+        AdjustableClock(Instant instant) { this(new AtomicReference<>(instant), ZoneOffset.UTC); }
+        private AdjustableClock(AtomicReference<Instant> instant, ZoneId zone) { this.instant = instant; this.zone = zone; }
+        void advance(Duration duration) { instant.updateAndGet(previous -> previous.plus(duration)); }
+        @Override public ZoneId getZone() { return zone; }
+        @Override public Clock withZone(ZoneId zone) { return new AdjustableClock(instant, zone); }
+        @Override public Instant instant() { return instant.get(); }
+    }
+}

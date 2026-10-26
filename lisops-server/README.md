@@ -1,6 +1,6 @@
 # lisops-server
 
-Java 21、Maven Wrapper 3.9.11后端工程。四个角色分别打包、运行和停止，当前提供运行基础；主机管理、用户登录、调度和真实探针接入尚未实现。
+Java 21、Maven Wrapper 3.9.11 后端工程。四个角色分别打包、运行和停止；control-plane 已提供人员登录、用户角色、动作与主机资源授权、资产分组、审计及一次性注册凭证，API gateway 提供受控业务转发。任务调度与真实探针接入尚未实现。
 
 ```shell
 ./mvnw clean verify
@@ -8,7 +8,7 @@ Java 21、Maven Wrapper 3.9.11后端工程。四个角色分别打包、运行�
 
 Windows使用 `mvnw.cmd`。集成验证使用 `./mvnw -Pintegration verify`，必须准备独立基础设施并注入所有测试环境变量，缺项会失败。
 
-每个角色通过 `java -jar lisops-<role>/target/lisops-<role>-0.1.0-SNAPSHOT.jar` 启动。配置按运行、数据库、AI与日志职责拆分存放，共享设置由每个角色的 `application.yaml` 导入。仓库中只有环境变量引用；实际端点和秘密由运行环境注入。
+每个角色通过 `java -jar lisops-<role>/target/lisops-<role>-0.1.0-SNAPSHOT.jar` 启动。配置按运行、数据库、AI、日志、浏览器、恢复信任和首次管理员职责拆分存放，共享设置由每个角色的 `application.yaml` 导入。仓库中只有环境变量引用；实际端点和秘密由运行环境注入。
 
 | 环境变量 | 用途 |
 | --- | --- |
@@ -32,10 +32,12 @@ Windows使用 `mvnw.cmd`。集成验证使用 `./mvnw -Pintegration verify`，�
 | `LISOPS_VM_ENDPOINT` | 时序指标写入和查询 |
 | `LISOPS_DIAGNOSTIC_TOKEN` | 受限诊断和指标导出凭据 |
 
-初始化数据库及迁移账户后，先启动 Python 服务，再启动 control-plane 完成迁移，最后分别启动两个 gateway 和 task-worker。每个 Java 进程使用独立的监听端口及实例 ID；通过各自的 `/readyz` 确认依赖可用。生产环境还需按 `application-ai-tls.yaml` 配置客户端证书、私钥和信任 CA；本地明文验证须明确选择 `local` profile。
+初始化数据库及迁移账户后，先启动 Python 服务，再启动 control-plane 完成迁移，最后分别启动两个 gateway 和 task-worker。每个 Java 进程使用独立的监听端口及实例 ID；通过各自的 `/readyz` 确认依赖可用。control-plane 和 API gateway 还必须配置登记的浏览器 Origin、服务间凭据及数据库备份之外的恢复信任目录；首次管理员使用一次性受限密码文件，详见 [身份与资产服务说明](lisops-control-plane/README.md)。生产浏览器入口与 gateway 到 control-plane 使用 HTTPS，按部署方式配置 `server.ssl.*`；生产 AI RPC 按 `application-ai-tls.yaml` 配置客户端证书、私钥和信任 CA。回环 HTTP 必须显式启用 `LISOPS_BROWSER_LOCAL_LOOPBACK_HTTP`，其他环境不允许该例外。
 
-API gateway与agent gateway不建立数据库连接；control-plane执行Flyway迁移；task-worker只使用运行账户。运行账户需要业务schema的USAGE、表的SELECT/INSERT/UPDATE/DELETE及序列的USAGE/SELECT，不授予CREATE或表所有权。迁移账户应预先为运行账户设置默认表/序列权限。
+API gateway 与 agent gateway 不建立数据库连接；control-plane 执行 Flyway 迁移；task-worker 使用运行账户。迁移账户应预先为运行账户设置业务 schema 的 USAGE、普通业务表的 SELECT/INSERT/UPDATE/DELETE 及序列的 USAGE/SELECT；不授予 CREATE 或表所有权。审计表只允许应用 SELECT/INSERT，迁移会撤销其 UPDATE/DELETE/TRUNCATE，并以数据库触发器保护。
 
-公开入口为 `/api/v1/identity`、`/livez`、`/readyz` 与 `/openapi.json`。HTTP返回统一包含 `code`、`message`、`data`、`requestId`、`traceId`。W3C `traceparent` 优先，服务生成新的span并向RPC传播。明文AI连接仅允许显式 `local` 或 `foundation-test` profile下的loopback目标；其他环境使用TLS。
+公开基础入口为 `/api/v1/identity`、`/livez`、`/readyz` 与 `/openapi.json`；身份和资产合同从 `/openapi/identity-hosts.json` 导出。业务入口 `/api/v1/auth`、`/users`、`/roles`、`/hosts`、`/host-groups` 和 `/audit-events` 使用独立的浏览器身份与服务端授权。HTTP 返回统一包含 `code`、`message`、`data`、`requestId`、`traceId`。W3C `traceparent` 优先，服务生成新的 span 并向 RPC 传播。明文 AI 连接仅允许显式 `local` 或 `foundation-test` profile 下的 loopback 目标；其他环境使用 TLS。
+
+拥有 `audit:read` 权限的用户可通过 `GET /api/v1/audit-events/export` 下载当前页审计 JSON。导出与查询共用 `traceId`、`action`、`outcome`、`actorId` 过滤条件及 `page`、`size` 分页；`page` 为 1–100000，`size` 为 1–100，默认分别为 1、20。响应 `data` 包含 `items`、`total`、`page`、`size`，明确标明当前页范围；如需其他页，应分别请求，连续请求不保证跨页快照一致。每条记录仅含 `id`、`occurredAt`、`actorId`、`action`、`target`、`outcome`、`traceId`、`requestId`，下载响应禁止缓存。
 
 `foundation-test` profile只用于隔离验证，会额外装载合成RPC、基础实体与受控异常路由。它们不代表已实现诊断、任务或探针业务。

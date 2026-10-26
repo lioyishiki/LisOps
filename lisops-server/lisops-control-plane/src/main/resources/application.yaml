@@ -8,6 +8,9 @@ spring:
       - classpath:application-ai-tls.yaml
       - classpath:application-database.yaml
       - classpath:application-logging.yaml
+      - classpath:application-browser.properties
+      - classpath:application-recovery.properties
+      - classpath:application-bootstrap.properties
       - optional:classpath:foundation-dependencies.properties
 lisops:
   role: control-plane

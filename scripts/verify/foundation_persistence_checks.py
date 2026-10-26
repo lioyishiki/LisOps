@@ -8,7 +8,7 @@ import subprocess
 import time
 import zipfile
 
-from verify_infrastructure import VerificationFailure, write_json
+from verify_infrastructure import ROOT, VerificationFailure, write_json
 
 
 def require(assertion, reason):
@@ -23,14 +23,7 @@ class PersistenceChecks:
             administration.execute(sql.SQL("CREATE DATABASE {} OWNER {}")
                                    .format(sql.Identifier(name), sql.Identifier(self.migrator_name)))
             self.created_databases.add(name)
-        with self.database(name) as administration:
-            administration.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
-            administration.execute(sql.SQL("CREATE SCHEMA lisops AUTHORIZATION {}")
-                                   .format(sql.Identifier(self.migrator_name)))
-            administration.execute(sql.SQL("GRANT USAGE ON SCHEMA lisops TO {}")
-                                   .format(sql.Identifier(self.runtime_name)))
-            administration.execute(sql.SQL("ALTER DEFAULT PRIVILEGES FOR ROLE {} IN SCHEMA lisops GRANT SELECT ON TABLES TO {}")
-                                   .format(sql.Identifier(self.migrator_name), sql.Identifier(self.runtime_name)))
+        self.prepare_application_schema(name)
 
     def schema_structure(self, name):
         with self.database(name) as connection:
@@ -42,11 +35,14 @@ class PersistenceChecks:
                 FROM pg_constraint rule JOIN pg_class relation ON relation.oid=rule.conrelid
                 JOIN pg_namespace area ON area.oid=relation.relnamespace
                 WHERE area.nspname='lisops' ORDER BY relation.relname,pg_get_constraintdef(rule.oid)""").fetchall()
-            versions = connection.execute("SELECT version,success,count(*) FROM lisops.flyway_schema_history GROUP BY version,success").fetchall()
-        require(versions == [("1", True, 1)], "MIGRATION_HISTORY_NOT_EXACTLY_ONE_SUCCESSFUL_VERSION")
+            versions = connection.execute("SELECT version,success,count(*) FROM lisops.flyway_schema_history GROUP BY version,success ORDER BY version,success").fetchall()
+        migration_root = ROOT / "lisops-server/lisops-shared-contracts/src/main/resources/db/migration"
+        expected_versions = sorted(path.name[1:].split("__", 1)[0] for path in migration_root.glob("V*__*.sql"))
+        require(bool(expected_versions) and versions == [(version, True, 1) for version in expected_versions],
+                "MIGRATION_HISTORY_DOES_NOT_MATCH_VERSIONED_RESOURCES")
         structure = {"columns": columns, "constraints": constraints}
         return {"sha256": hashlib.sha256(json.dumps(structure, sort_keys=True).encode()).hexdigest(),
-                "tables": len(set(column[0] for column in columns)), "successfulVersionRows": 1,
+                "tables": len(set(column[0] for column in columns)), "successfulVersionRows": len(expected_versions),
                 "catalogStructure": structure}
 
     def persistence_runtime(self):
@@ -111,6 +107,7 @@ class PersistenceChecks:
         return destination
 
     def assert_tampered_startup_rejected(self):
+        history_rows = self.schema_structure(self.database_name)["successfulVersionRows"]
         marker = "checksum-" + self.run_id
         with self.database(self.database_name) as connection:
             row = connection.execute("INSERT INTO lisops.foundation_records(label) VALUES (%s) RETURNING id", (marker,)).fetchone()[0]
@@ -130,9 +127,9 @@ class PersistenceChecks:
             retained = connection.execute("SELECT label FROM lisops.foundation_records WHERE id=%s", (row,)).fetchone()
             require(retained == (marker,), "MIGRATION_DRIFT_REMOVED_EXISTING_DATA")
             connection.execute("DELETE FROM lisops.foundation_records WHERE id=%s", (row,))
-        require(self.schema_structure(self.database_name)["successfulVersionRows"] == 1, "MIGRATION_DRIFT_CHANGED_HISTORY")
+        require(self.schema_structure(self.database_name)["successfulVersionRows"] == history_rows, "MIGRATION_DRIFT_CHANGED_HISTORY")
         return {"exitCode": code, "listened": listened, "existingDataPreserved": True,
-                "historyRows": 1, "elapsedSeconds": round(time.monotonic() - started, 3),
+                "historyRows": history_rows, "elapsedSeconds": round(time.monotonic() - started, 3),
                 "tamperedArtifactSha256": hashlib.sha256(artifact.read_bytes()).hexdigest()}
 
     def assert_pool_deadline(self):
@@ -143,7 +140,7 @@ class PersistenceChecks:
         try:
             status, response = self.json_request("/foundation/persistence/schema")
             elapsed = time.monotonic() - started
-            require(status == 500 and response["code"] == "INTERNAL_ERROR", "DATABASE_FAILURE_NOT_STABLE_ERROR")
+            require(status == 503 and response["code"] == "PERSISTENCE_UNAVAILABLE", "DATABASE_FAILURE_NOT_STABLE_ERROR")
             require(1.5 <= elapsed <= 3.25, "DATABASE_POOL_WAIT_EXCEEDED_CONFIGURED_BUDGET")
         finally:
             self.proxies["database"].reconnect()

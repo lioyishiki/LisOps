@@ -1,17 +1,81 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue';
+import OperationFeedback from './components/OperationFeedback.vue';
+import { useOperation } from './composables/operation';
+import { useSession } from './composables/session';
+import AuditView from './views/AuditView.vue';
+import GroupsView from './views/GroupsView.vue';
+import HostsView from './views/HostsView.vue';
+import IdentityView from './views/IdentityView.vue';
+import LoginView from './views/LoginView.vue';
+
+const { session, restoring, restoreSession, logout, can } = useSession();
+const { pending, failure, execute } = useOperation();
+const activeTab = ref('hosts');
+const sections = computed(() =>
+  [
+    { id: 'hosts', label: '主机资产', action: 'host:read' },
+    { id: 'groups', label: '主机分组', action: 'group:read' },
+    { id: 'identity', label: '用户与角色', action: 'identity:manage' },
+    { id: 'audit', label: '审计记录', action: 'audit:read' }
+  ].filter((section) => can(section.action))
+);
+
+watch(sections, (available) => {
+  if (!available.some((section) => section.id === activeTab.value))
+    activeTab.value = available[0]?.id ?? '';
+});
+onMounted(() => execute(restoreSession));
+</script>
+
 <template>
-  <main class="shell">
-    <header>
-      <span class="wordmark">LisOps</span>
-      <span class="stage">工程基础</span>
-    </header>
-    <section aria-labelledby="welcome-title">
-      <p class="eyebrow">运维工作台</p>
-      <h1 id="welcome-title">从可靠的连接开始。</h1>
-      <p class="intro">管理界面已建立。主机、任务与 AI 诊断功能正在开发。</p>
-      <div class="notice" role="note">
-        当前页面仅提供工程入口，尚未连接主机数据，也未提供登录与操作入口。
-      </div>
-    </section>
-    <footer>LisOps · 服务、探针与 AI 协同的运维平台</footer>
-  </main>
+  <div v-if="restoring" class="loading-screen" role="status">正在恢复登录状态…</div>
+  <template v-else-if="!session">
+    <LoginView />
+    <div class="login-system-feedback"><OperationFeedback :failure="failure" /></div>
+  </template>
+  <div v-else class="workspace">
+    <aside class="sidebar">
+      <a class="wordmark" href="#" @click.prevent="activeTab = sections[0]?.id ?? ''"
+        >Lis<span>Ops</span></a
+      >
+      <p class="sidebar-caption">运维管理工作台</p>
+      <nav aria-label="工作台导航">
+        <button
+          v-for="section in sections"
+          :key="section.id"
+          type="button"
+          :class="{ active: activeTab === section.id }"
+          :aria-current="activeTab === section.id ? 'page' : undefined"
+          @click="activeTab = section.id"
+        >
+          {{ section.label }}
+        </button>
+      </nav>
+      <div class="sidebar-note">资产登记与权限管理<br />探针连接将在后续版本提供</div>
+    </aside>
+    <div class="workspace-body">
+      <header class="topbar">
+        <span class="environment-badge">管理控制台</span>
+        <div class="button-row">
+          <span>{{ session.username }}</span>
+          <button type="button" :disabled="pending" @click="execute(restoreSession)">
+            刷新身份
+          </button>
+          <button type="button" :disabled="pending" @click="execute(logout)">退出登录</button>
+        </div>
+      </header>
+      <main class="content">
+        <OperationFeedback :failure="failure" />
+        <HostsView v-if="activeTab === 'hosts'" />
+        <GroupsView v-else-if="activeTab === 'groups'" />
+        <IdentityView v-else-if="activeTab === 'identity'" />
+        <AuditView v-else-if="activeTab === 'audit'" />
+        <section v-else class="empty-state">
+          <h1>暂未分配功能权限</h1>
+          <p>请联系管理员为当前账户分配角色与主机范围。</p>
+        </section>
+      </main>
+    </div>
+  </div>
 </template>

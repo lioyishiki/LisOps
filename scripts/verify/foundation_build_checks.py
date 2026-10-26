@@ -71,6 +71,7 @@ class BuildContractChecks:
         require(versions["node"] == "v24.15.0" and versions["npm"] == "11.12.1" and versions["go"].split()[2] == "go1.27.3", "WEB_GO_TOOLCHAIN_LOCK_MISMATCH")
         self.command([npm, "--prefix", "lisops-web", "ci", "--ignore-scripts", "--cache", str(self.workspace / "npm-cache")], timeout=600)
         self.command([npm, "--prefix", "lisops-web", "run", "build"], timeout=180)
+        self.command([npm, "--prefix", "lisops-web", "test"], timeout=180)
         self.environment.update({"GOTOOLCHAIN": "local", "GOSUMDB": "sum.golang.org", "GOCACHE": str(self.workspace / "go-build-cache"), "GOMODCACHE": str(self.workspace / "go-module-cache")})
         self.command(["go", "-C", "lisops-agent", "test", "-count=1", "./..."], timeout=180)
         executable = self.workspace / ("lisops-agent.exe" if os.name == "nt" else "lisops-agent")
@@ -84,7 +85,7 @@ class BuildContractChecks:
         check_document(document)
         tests = self.command([str(self.ai_python), "-m", "unittest", "discover", "-s", "tests/integration/foundation", "-p", "contracts_test.py", "-v"])
         require("Ran 8 tests" in tests and "skipped=" not in tests, "OPENAPI_CONTRACT_TESTS_MISSING_OR_SKIPPED")
-        for generator in ("generate-openapi.py", "contracts-agent.py", "generate-proto.py"):
+        for generator in ("generate-openapi.py", "generate-identity-hosts-openapi.py", "contracts-agent.py", "generate-proto.py"):
             self.command([str(self.ai_python), "scripts/" + generator, "--check"], timeout=120)
         compatibility = json.loads(self.command([str(self.ai_python), "scripts/check-proto-compatibility.py", "--self-test"], timeout=120))
         require(len(compatibility) >= 5 and set(compatibility.values()) == {"PASS"}, "PROTO_COMPATIBILITY_CASES_INCOMPLETE")
