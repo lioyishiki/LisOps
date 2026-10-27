@@ -53,7 +53,8 @@ before(async () => {
     './components/OperationFeedback.vue': { default: feedback },
     './views/LoginView.vue': { default: login }, './views/AgentsView.vue': { default: agents },
     './views/AuditView.vue': unusedView, './views/GroupsView.vue': unusedView,
-    './views/HostsView.vue': unusedView, './views/IdentityView.vue': unusedView
+    './views/HostsView.vue': unusedView, './views/IdentityView.vue': unusedView,
+    './views/MetricsView.vue': unusedView, './views/AlertsView.vue': unusedView, './views/EvidenceView.vue': unusedView
   }, true);
 });
 

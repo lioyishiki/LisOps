@@ -15,7 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** 将一次性注册凭证兑换为探针身份，并验证身份摘要与恢复代际。 */
 @Service
 public class AgentCredentialService {
-    private static final Set<String> POLICY = Set.of("BASIC_INFO","HEARTBEAT");
+    private static final Set<String> POLICY = Set.of("BASIC_INFO","HEARTBEAT","METRICS","PROCESS_SNAPSHOT","LOG_WINDOW");
     private final AgentRepository agents;
     private final RegistrationCredentialConsumer bootstrap;
     private final TrustedRecovery recovery;
@@ -73,10 +73,10 @@ public class AgentCredentialService {
     }
 
     /**
-     * 仅启用当前策略允许的基础信息与心跳能力，保留声明能力供单独存储。
+     * 仅启用已实现的基础信息、心跳、指标与类型化只读证据能力。
      *
      * @param declared 探针声明的能力列表，可能包含尚未开放的能力
-     * @return 去重并排序后的 BASIC_INFO 与 HEARTBEAT 有效能力；没有允许能力时为空列表
+     * @return 去重排序的有效能力，未知能力不会自动获得执行权限
      */
     static List<String> effective(List<String> declared) { return declared.stream().filter(POLICY::contains).distinct().sorted().toList(); }
     /**

@@ -10,7 +10,9 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/config"
+	"github.com/lioyishiki/LisOps/lisops-agent/internal/evidence"
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/identity"
+	"github.com/lioyishiki/LisOps/lisops-agent/internal/metrics"
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/protocol"
 )
 
@@ -25,6 +27,9 @@ type Client struct {
 	Logger     *slog.Logger
 	Statistics Statistics
 	lastEpoch  uint64
+	HostID     string
+	Metrics    *metrics.Runtime
+	Evidence   *evidence.Dispatcher
 }
 
 // Run 以正式十秒心跳周期运行探针，直至调用方取消。
@@ -32,14 +37,38 @@ type Client struct {
 // ctx 取消时返回 nil；端点或身份不合法时返回错误。
 // 会话故障在内部记录脱敏错误并退避重连，不作为单次连接错误直接返回。
 func (client *Client) Run(ctx context.Context) error {
-	return client.run(ctx, 10*time.Second)
+	return client.runWithCollection(ctx, 10*time.Second)
 }
 
 // RunStress 仅供独立模拟器的显式压测模式使用，以一秒心跳验证连接负载。
 //
 // 取消与错误返回约定和 Run 相同；生产探针入口应使用 Run 的正式心跳周期。
 func (client *Client) RunStress(ctx context.Context) error {
-	return client.run(ctx, time.Second)
+	return client.runWithCollection(ctx, time.Second)
+}
+
+// runWithCollection 将离线采样和网络重连分开，持久化故障终止采集并返回明确错误。
+func (client *Client) runWithCollection(ctx context.Context, interval time.Duration) error {
+	if client.Metrics == nil {
+		return client.run(ctx, interval)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	finished := make(chan error, 1)
+	go func() {
+		err := client.Metrics.Run(ctx)
+		finished <- err
+		if err != nil {
+			cancel()
+		}
+	}()
+	connectionErr := client.run(ctx, interval)
+	cancel()
+	collectionErr := <-finished
+	if collectionErr != nil {
+		return collectionErr
+	}
+	return connectionErr
 }
 
 // run 校验连接身份后持续建立会话，失败时记录脱敏原因并执行可取消的退避。

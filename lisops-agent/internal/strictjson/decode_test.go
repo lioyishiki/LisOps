@@ -13,3 +13,25 @@ func TestRejectsAmbiguousJSON(t *testing.T) {
 		t.Fatal("valid nested JSON rejected")
 	}
 }
+
+// TestRejectsNestedCaseAndUnknownProperties 验证结构、数组及 map 内对象的属性大小写均精确匹配。
+func TestRejectsNestedCaseAndUnknownProperties(t *testing.T) {
+	type child struct {
+		Name string `json:"name"`
+	}
+	type document struct {
+		Child    child            `json:"child"`
+		Children []child          `json:"children"`
+		Entries  map[string]child `json:"entries"`
+	}
+	for _, encoded := range []string{`{"child":{"Name":"wrong-case"}}`, `{"children":[{"extra":"unknown"}]}`, `{"entries":{"approved":{"NAME":"wrong-case"}}}`} {
+		var value document
+		if Decode([]byte(encoded), &value) == nil {
+			t.Fatal("nested invalid property accepted", encoded)
+		}
+	}
+	var value document
+	if err := Decode([]byte(`{"child":{"name":"ok"},"children":[{"name":"ok"}],"entries":{"approved":{"name":"ok"}}}`), &value); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -22,16 +22,23 @@ const MaxFrameBytes = 262144
 const MaxSafeInteger uint64 = 9007199254740991
 
 var identifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+var canonicalUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 var generation = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 var nonce = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 var capabilityName = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 var timestampPattern = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?Z$`)
 var payloadValidators = map[string]func(Envelope) error{
-	"CONNECTION_READY": validateReady,
-	"HEARTBEAT":        validateHeartbeat,
-	"HEARTBEAT_ACK":    validateAck,
-	"PROBE_REQUEST":    validateProbeRequest,
-	"PROBE_RESPONSE":   validateProbeResponse,
+	"CONNECTION_READY":    validateReady,
+	"HEARTBEAT":           validateHeartbeat,
+	"HEARTBEAT_ACK":       validateAck,
+	"PROBE_REQUEST":       validateProbeRequest,
+	"PROBE_RESPONSE":      validateProbeResponse,
+	"METRICS_BATCH":       validateMetricBatch,
+	"METRICS_ACK":         validateMetricAck,
+	"METRICS_DISCARD":     validateDiscard,
+	"METRICS_DISCARD_ACK": validateDiscardAck,
+	"EVIDENCE_REQUEST":    validateEvidenceRequest,
+	"EVIDENCE_RESPONSE":   validateEvidenceResponse,
 }
 
 // Ready 承载网关为当前连接确认的正式心跳周期和恢复代际。
@@ -106,6 +113,9 @@ func Validate(envelope Envelope) error {
 
 // ValidID 判断消息、探针或关联标识是否满足协议允许的字符与长度。
 func ValidID(candidate string) bool { return identifier.MatchString(candidate) }
+
+// ValidUUID 只接受小写连字符形式，确保本地持久键与服务端 UUID.toString 的字节一致。
+func ValidUUID(candidate string) bool { return canonicalUUID.MatchString(candidate) }
 
 // ValidUTC 同时校验真实日期时间与 Z 结尾格式，拒绝非 UTC 或非约定精度的时间。
 func ValidUTC(candidate string) bool {
@@ -202,13 +212,13 @@ func validBasic(basic BasicInfo) bool {
 // ValidGeneration 判断恢复代际是否为固定长度的 URL 安全标识。
 func ValidGeneration(candidate string) bool { return generation.MatchString(candidate) }
 
-// effectiveCapabilities 限制探测响应只携带当前实现的两类有效能力。
+// effectiveCapabilities 限制探测响应只携带当前实现的只读能力。
 func effectiveCapabilities(capabilities []string) bool {
-	if len(capabilities) > 2 {
+	if len(capabilities) > 5 {
 		return false
 	}
 	for _, capability := range capabilities {
-		if capability != "BASIC_INFO" && capability != "HEARTBEAT" {
+		if capability != "BASIC_INFO" && capability != "HEARTBEAT" && capability != "METRICS" && capability != "PROCESS_SNAPSHOT" && capability != "LOG_WINDOW" {
 			return false
 		}
 	}

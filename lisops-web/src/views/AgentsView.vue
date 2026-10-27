@@ -45,7 +45,7 @@ function changePage(nextPage: number): void {
       <div>
         <p class="eyebrow">AGENT CONNECTIONS</p>
         <h1>探针连接</h1>
-        <p class="muted">查看授权主机的在线状态、平台和基础采集能力。每 10 秒刷新。</p>
+        <p class="muted">查看授权主机的在线状态、平台和有效采集能力。每 10 秒刷新。</p>
       </div>
       <button type="button" :disabled="pending" @click="refresh">刷新状态</button>
     </header>
@@ -76,7 +76,7 @@ function changePage(nextPage: number): void {
               <td>{{ agent.platform === 'linux-amd64' ? 'Linux amd64' : 'Windows amd64' }}</td>
               <td><span class="status-pill" :class="{ disabled: stale || agent.status !== 'ONLINE' }">{{ stale ? '待确认' : agentStatusLabels[agent.status] }}</span></td>
               <td>{{ receiveTime(agent.lastValidHeartbeatAt) }}</td>
-              <td>{{ agent.capabilities.includes('BASIC_INFO') ? '基础信息' : '—' }}{{ agent.capabilities.includes('HEARTBEAT') ? ' · 心跳' : '' }}</td>
+              <td>{{ agent.capabilities.join(' · ') || '—' }}</td>
               <td>{{ disconnectLabel(agent.disconnectReason) }}</td>
             </tr>
             <tr v-if="!pending && !failure && !agents.items.length"><td colspan="6" class="empty-cell">当前授权范围内暂无探针，请先在主机资产中签发注册凭证并启动探针。</td></tr>

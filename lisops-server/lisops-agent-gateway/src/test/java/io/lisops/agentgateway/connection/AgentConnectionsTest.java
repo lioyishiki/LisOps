@@ -11,12 +11,46 @@ import io.lisops.foundation.http.ApiException;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.TextMessage;
 
 /** 验证控制面代次竞争、迟到连接和探测响应期间身份变化的拒绝路径。 */
 class AgentConnectionsTest {
+    /**
+     * VM转发阻塞期间心跳仍能在独立接收路径完成，不将入队当成存储成功。
+     * @throws Exception 模拟连接和异步线程等待失败
+     */
+    @Test void blockedMetricTransferDoesNotBlockHeartbeatOrAcknowledgeStorage() throws Exception {
+        var control = mock(AgentControlClient.class); var routes = mock(RouteLeaseRepository.class);
+        var connections = connections(control, routes); var socket = socket("metrics"); var authentication = authentication(1);
+        var json = new ObjectMapper(); var entered = new CountDownLatch(1); var release = new CountDownLatch(1);
+        var heartbeatAck = new CountDownLatch(1); var metricAck = new CountDownLatch(1);
+        when(control.valid(any(), anyString())).thenReturn(true); when(routes.register(any())).thenReturn(true);
+        when(routes.isCurrent(any())).thenReturn(true); when(routes.renew(any())).thenReturn(true);
+        when(control.heartbeat(any(), any(), anyString())).thenReturn(json.readTree("{\"accepted\":true,\"lastValidHeartbeatAt\":\"2026-10-27T00:00:00Z\"}"));
+        when(control.metricBatch(any(), anyString(), any(), anyString())).thenAnswer(invocation -> {
+            entered.countDown(); release.await(5, TimeUnit.SECONDS); return json.readTree("{\"points\":[]}");
+        });
+        doAnswer(invocation -> {
+            String type = json.readTree(((TextMessage) invocation.getArgument(0)).getPayload()).path("type").asText();
+            if ("HEARTBEAT_ACK".equals(type)) heartbeatAck.countDown();
+            if ("METRICS_ACK".equals(type)) metricAck.countDown();
+            return null;
+        }).when(socket).sendMessage(any());
+        try {
+            connections.open(socket, authentication);
+            var batch = new AgentEnvelope(1,"batch","agent-1",1,1,null,"METRICS_BATCH",Instant.now().toString(),json.createObjectNode());
+            connections.receive("metrics",batch,json.writeValueAsString(batch)); assertTrue(entered.await(2,TimeUnit.SECONDS));
+            var heartbeat = new AgentEnvelope(1,"heartbeat","agent-1",1,2,null,"HEARTBEAT",Instant.now().toString(),json.createObjectNode());
+            assertTimeoutPreemptively(Duration.ofSeconds(1), () -> connections.receive("metrics",heartbeat,json.writeValueAsString(heartbeat)));
+            assertEquals(0,heartbeatAck.getCount()); assertEquals(1,metricAck.getCount());
+            release.countDown(); assertTrue(metricAck.await(2,TimeUnit.SECONDS));
+        } finally { release.countDown(); connections.close(); }
+    }
     /**
      * 验证已过时分配不会登记路由或发送 READY，并立即关闭套接字。
      *

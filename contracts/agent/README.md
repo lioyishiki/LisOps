@@ -1,8 +1,8 @@
 # contracts/agent
 
-Go 探针与 Java 探针网关之间的 WSS JSON 消息契约。当前只实现基础信息、心跳和无副作用连通探测。
+Go 探针与 Java 探针网关之间的 WSS JSON 消息契约，覆盖基础信息、心跳、连通探测、主机指标和类型化只读诊断。
 
-探针先通过 HTTPS `POST /agent/v1/register` 提交 `{hostId, bootstrapToken, name, platform, capabilities}`。`platform` 为 `linux-amd64` 或 `windows-amd64`，能力声明是最多 64 个大写标识符；平台只启用 `BASIC_INFO`、`HEARTBEAT` 交集。一次性注册凭证由主机管理 API 签发，有效期 600 秒；消费时再次检查签发者权限和主机授权。成功返回 `{agentId, credential, recoveryGeneration}`，原文仅返回一次。
+探针先通过 HTTPS `POST /agent/v1/register` 提交 `{hostId, bootstrapToken, name, platform, capabilities}`。`platform` 为 `linux-amd64` 或 `windows-amd64`，能力声明是最多 64 个大写标识符；平台启用已实现的 `BASIC_INFO`、`HEARTBEAT`、`METRICS`、`PROCESS_SNAPSHOT`、`LOG_WINDOW` 交集，日志还需要本地来源配置。一次性注册凭证由主机管理 API 签发，有效期 600 秒；消费时再次检查签发者权限和主机授权。成功返回 `{agentId, credential, recoveryGeneration}`，原文仅返回一次。
 
 探针主动连接 WSS `/agent/v1/connect`，通过 `Authorization: Bearer <credential>` 与 `X-Lisops-Agent-Id` 握手。身份不放在 URL。所有外部连接验证可信 CA、证书有效期与主机名，无跳过校验选项。
 
@@ -29,6 +29,16 @@ epoch 和 sequence 上限均为 `9007199254740991`。拒绝浮点、溢出、重
 | 网关 → 探针 `HEARTBEAT_ACK` | `{receivedAt}`，关联心跳消息 |
 | 网关 → 探针 `PROBE_REQUEST` | `{nonce}` |
 | 探针 → 网关 `PROBE_RESPONSE` | `{nonce, platform, hostname, agentVersion, capabilities}`，关联探测请求 |
+| 探针 → 网关 `METRICS_BATCH` | `{samples}`，固定目录、明确维度、稳定 sampleId 与整数毫秒 |
+| 网关 → 探针 `METRICS_ACK` | `{points:[{sampleId,status,reason}]}`，只有 STORED 代表已提交确认 |
+| 探针 → 网关 `METRICS_DISCARD` | 精确点清单、持久 spoolGeneration/lossSeq、原因和不完整状态 |
+| 网关 → 探针 `METRICS_DISCARD_ACK` | `{spoolGeneration,lossSeq}`，只确认摘要接收 |
+| 网关 → 探针 `EVIDENCE_REQUEST` | 可信 host/agent/epoch、类型、十秒内 deadline、授权快照及有限参数 |
+| 探针 → 网关 `EVIDENCE_RESPONSE` | 来源、状态、时间、质量与受限内容，关联当前请求 |
+
+指标载荷见 [metrics-v1.schema.json](metrics-v1.schema.json)，只读诊断见 [evidence-v1.schema.json](evidence-v1.schema.json)。点身份使用可信 canonical labels 和 UTC 毫秒，sampleId、单位及连接序号不成为时序标签。心跳与指标存储等待隔离。进程只采集批准的七个字段，日志只读已登记文件；无任意命令或路径入口。`fixtures/` 是合成协议样例，不代表真实主机证据或运行结果。
+
+Schema 描述合法生产消息。缺失或额外字段、歧义 JSON、非法类型及传输预算越界会整帧拒绝；结构完整且名称有界的指标点，由控制面逐点校验目录、维度归属、登记映射、数值域及时间。业务非法点独立返回 REJECTED，其他点继续处理；存储暂不可确认的点返回 RETRY，批次可以部分成功。
 
 协议 schema 为 [envelope-v1.schema.json](envelope-v1.schema.json)，其中 `$defs` 定义每种 payload；[fixtures](fixtures/) 提供各类型示例。正式心跳间隔固定 10 秒，1 Hz 仅用于独立模拟器压测。握手、ping/pong、重复或无效心跳都不确认在线或续租；在线状态以平台收到有效心跳的时间为准。
 

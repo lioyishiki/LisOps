@@ -1,6 +1,7 @@
 package io.lisops.controlplane.hosts;
 
 import io.lisops.controlplane.audit.AuditWriter;
+import io.lisops.controlplane.audit.HostOperationChangeWriter;
 import io.lisops.controlplane.identity.SecurityAccess;
 import java.util.HashSet;
 import java.util.List;
@@ -17,6 +18,7 @@ public class HostService {
     private final HostGrantRepository grants;
     private final SecurityAccess access;
     private final AuditWriter audit;
+    private final HostOperationChangeWriter changes;
 
     // 这些构造依赖用于把资产创建、分组锁定和创建者授权放在同一事务中；
     // 若资产创建拆为独立用例，再重新审视构造依赖数量。
@@ -28,14 +30,16 @@ public class HostService {
      * @param grants 持久化显式主机授权并推进权限版本的仓储
      * @param access 逐请求读取权威状态的动作与主机资源授权组件
      * @param audit 写入固定标识符事件的事务审计服务
+     * @param changes 在相同事务保存真实主机变更的诊断来源
      */
     public HostService(HostRepository hosts, HostGroupRepository groups, HostGrantRepository grants,
-            SecurityAccess access, AuditWriter audit) {
+            SecurityAccess access, AuditWriter audit, HostOperationChangeWriter changes) {
         this.hosts = hosts;
         this.groups = groups;
         this.grants = grants;
         this.access = access;
         this.audit = audit;
+        this.changes = changes;
     }
 
     /**
@@ -80,7 +84,7 @@ public class HostService {
         try { hosts.insert(hostId, request); }
         catch (DuplicateKeyException duplicate) { throw HostValidation.conflict(); }
         grantCreator(hostId);
-        audit.event(actor(), "host:create", hostId.toString(), "SUCCESS");
+        changes.record(hostId,"host:create",hostId,java.util.Map.of("hostId",hostId.toString()));
         return hosts.find(hostId);
     }
 
@@ -101,7 +105,7 @@ public class HostService {
         lockGroup(request.groupId());
         try { hosts.update(hostId, request); }
         catch (DuplicateKeyException duplicate) { throw HostValidation.conflict(); }
-        audit.event(actor(), "host:update", hostId.toString(), "SUCCESS");
+        changes.record(hostId,"host:update",hostId,java.util.Map.of("version",request.version()+1));
         return hosts.find(hostId);
     }
 
@@ -117,7 +121,7 @@ public class HostService {
         hosts.find(hostId);
         access.requireHost(hostId);
         hosts.delete(hostId, version);
-        audit.event(actor(), "host:delete", hostId.toString(), "SUCCESS");
+        changes.record(hostId,"host:delete",hostId,java.util.Map.of("version",version+1));
     }
 
     /**
@@ -137,7 +141,7 @@ public class HostService {
         // 必须完整验证整批资源范围后才开始写入，不能部分成功或泄露成功审计。
         access.requireHosts(hostIds);
         for (HostTypes.HostVersion host : request.hosts()) hosts.assignGroup(host, request.groupId());
-        for (UUID hostId : hostIds) audit.event(actor(), "host:group", hostId.toString(), "SUCCESS");
+        for (UUID hostId : hostIds) changes.record(hostId,"host:group",hostId,java.util.Map.of());
     }
 
     /**

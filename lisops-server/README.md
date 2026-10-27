@@ -1,6 +1,6 @@
 # lisops-server
 
-Java 21、Maven Wrapper 3.9.11 后端工程。四个角色分别打包、运行和停止；control-plane 已提供人员登录、用户角色、动作与主机资源授权、资产分组、审计及一次性注册凭证，API gateway 提供受控业务转发。任务调度与真实探针接入尚未实现。
+Java 21、Maven Wrapper 3.9.11 后端工程。四个角色分别打包、运行和停止；control-plane 提供身份授权、资产分组、审计、探针身份和在线状态、指标确认查询、阈值告警和只读证据归档；agent gateway 负责受身份和代次保护的 WSS，API gateway 提供受控浏览器转发。任务调度尚未实现。
 
 ```shell
 ./mvnw clean verify
@@ -28,6 +28,7 @@ Windows使用 `mvnw.cmd`。集成验证使用 `./mvnw -Pintegration verify`，�
 | `LISOPS_NACOS_HOST`, `LISOPS_NACOS_PORT`, `LISOPS_NACOS_USERNAME`, `LISOPS_NACOS_PASSWORD` | 带鉴权的服务注册与发现 |
 | `LISOPS_REDIS_HOST`, `LISOPS_REDIS_PORT`, `LISOPS_REDIS_PASSWORD` | 具有项目及环境命名空间的缓存 |
 | `LISOPS_MQ_HOST`, `LISOPS_MQ_PORT`, `LISOPS_MQ_USERNAME`, `LISOPS_MQ_PASSWORD`, `LISOPS_MQ_VHOST` | 基础合成事件通道 |
+| `LISOPS_MQ_MANAGEMENT_ENDPOINT` | 可选的 RabbitMQ management origin，告警通道核验实际拓扑和禁用 alternate exchange |
 | `LISOPS_S3_ENDPOINT`, `LISOPS_S3_ACCESS_KEY`, `LISOPS_S3_SECRET_KEY` | S3 对象存储 |
 | `LISOPS_VM_ENDPOINT` | 时序指标写入和查询 |
 | `LISOPS_DIAGNOSTIC_TOKEN` | 受限诊断和指标导出凭据 |

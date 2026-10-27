@@ -1,0 +1,208 @@
+package io.lisops.controlplane.alerts;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import io.lisops.controlplane.evidence.*;
+import io.lisops.controlplane.audit.AuditWriter;
+import io.lisops.controlplane.audit.HostOperationChangeWriter;
+import io.lisops.controlplane.identity.SecurityAccess;
+import io.lisops.foundation.http.ApiException;
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.transaction.interceptor.TransactionInterceptor;
+
+/** 真实PG隔离schema验证事务、attempt fence、inbox、TTL和双维配额；VM/MQ/MinIO不在本类范围。 */
+@EnabledIfEnvironmentVariable(named="LISOPS_TEST_DB_URL",matches=".+")
+class AlertEvidencePersistenceIntegrationTest {
+    private final UUID user=UUID.randomUUID(),host=UUID.randomUUID(),agent=UUID.randomUUID();
+    private final String generation="g".repeat(43),schema="p05_alerts_"+UUID.randomUUID().toString().replace("-","");
+    private final Instant now=Instant.now().truncatedTo(ChronoUnit.MICROS);
+    private final ObjectMapper json=new ObjectMapper().findAndRegisterModules().disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+    private JdbcTemplate jdbc;
+    private TransactionTemplate transactions;
+    private AlertRuleRepository rules;
+    private AlertStateRepository states;
+    private Clock clock;
+    private SecurityAccess access;
+
+    /** 创建随机schema并执行真实V1..V6迁移，全部种子明确为测试数据。 */
+    @BeforeEach void setUp() {
+        String url=required("LISOPS_TEST_DB_URL"),username=required("LISOPS_TEST_DB_MIGRATION_USERNAME"),password=required("LISOPS_TEST_DB_MIGRATION_PASSWORD");
+        Flyway.configure().dataSource(url,username,password).schemas(schema).defaultSchema(schema).load().migrate();
+        var source=new DriverManagerDataSource(url+(url.contains("?")?"&":"?")+"currentSchema="+schema,username,password);
+        jdbc=new JdbcTemplate(source); transactions=new TransactionTemplate(new DataSourceTransactionManager(source));
+        clock=Clock.fixed(now,ZoneOffset.UTC); rules=new AlertRuleRepository(jdbc,json); states=new AlertStateRepository(jdbc,json);
+        access=mock(SecurityAccess.class); when(access.current()).thenReturn(new SecurityAccess.Principal(user,"synthetic-user",Set.of("evidence:read"),generation));
+        seed();
+    }
+    /** 只删除本测试自己生成的随机schema。 */
+    @AfterEach void tearDown() { if (jdbc!=null) jdbc.execute("DROP SCHEMA "+schema+" CASCADE"); }
+    /** 状态与outbox同事务回滚；生命周期及inbox反复消费只产生一份逻辑通知。 */
+    @Test void lifecycleOutboxAndInboxRemainAtomicAndIdempotent() {
+        var rule=createRule();
+        assertThatThrownBy(()->transactions.executeWithoutResult(status->{ states.trigger(rule,AlertTypes.Kind.THRESHOLD,now); throw new IllegalStateException("synthetic rollback"); })).isInstanceOf(IllegalStateException.class);
+        assertThat(count("alerts")).isZero(); assertThat(count("alert_outbox")).isZero();
+        UUID alert=transactions.execute(status->states.trigger(rule,AlertTypes.Kind.THRESHOLD,now));
+        for (int repeat=0;repeat<3;repeat++) transactions.executeWithoutResult(status->states.recover(alert,host,now.plusSeconds(120)));
+        assertThat(count("alert_events")).isEqualTo(2); assertThat(count("alert_outbox")).isEqualTo(2);
+        var consumer=new AlertNotificationConsumer(mock(AlertBroker.class),jdbc,json,transactions.getTransactionManager());
+        for (UUID event:jdbc.queryForList("SELECT id FROM alert_events",UUID.class)) for(int repeat=0;repeat<3;repeat++)
+            transactions.executeWithoutResult(status->ReflectionTestUtils.invokeMethod(consumer,"notifyEvent",event));
+        assertThat(count("alert_consumer_inbox")).isEqualTo(2); assertThat(count("alert_notifications")).isEqualTo(2);
+    }
+    /** 同attempt return+ACK保留待发，旧attempt迟到ACK不能覆盖新租约。 */
+    @Test void returnedAckAndStaleAttemptNeverMarkPublished() {
+        var rule=createRule(); transactions.executeWithoutResult(status->states.trigger(rule,AlertTypes.Kind.THRESHOLD,now));
+        var outbox=new AlertOutboxRepository(jdbc,clock);
+        var first=transactions.execute(status->outbox.claim()); transactions.executeWithoutResult(status->outbox.started(first,new AlertBroker.Coordinates(UUID.randomUUID(),1)));
+        transactions.executeWithoutResult(status->outbox.completed(first,new AlertBroker.Outcome(false,true,true,"UNROUTABLE")));
+        assertThat(jdbc.queryForObject("SELECT published_at IS NULL FROM alert_outbox",Boolean.class)).isTrue();
+        jdbc.update("UPDATE alert_outbox SET next_attempt_at=CURRENT_TIMESTAMP-interval '1 second'");
+        var second=transactions.execute(status->outbox.claim()); assertThat(second.eventId()).isEqualTo(first.eventId()); assertThat(second.attemptId()).isNotEqualTo(first.attemptId());
+        transactions.executeWithoutResult(status->outbox.completed(first,new AlertBroker.Outcome(true,false,true,"ACK_ROUTED")));
+        assertThat(jdbc.queryForObject("SELECT published_at IS NULL FROM alert_outbox",Boolean.class)).isTrue();
+        transactions.executeWithoutResult(status->{ outbox.started(second,new AlertBroker.Coordinates(UUID.randomUUID(),1)); outbox.completed(second,new AlertBroker.Outcome(true,false,true,"ACK_ROUTED")); });
+        assertThat(jdbc.queryForObject("SELECT published_at IS NOT NULL FROM alert_outbox",Boolean.class)).isTrue();
+    }
+    /** RESERVED不对外可读，恰好七天即拒读；清理失败保留DELETING意图。 */
+    @Test void evidenceVisibilityExpiryAndCleanupRetryAreEnforced() {
+        var repository=new EvidenceRepository(jdbc,json,clock); UUID id=UUID.randomUUID();
+        var metadata=metadata(id,now); var authorization=new EvidenceTypes.Authorization(user,host,"evidence:read",generation,0,"evidence-v1");
+        transactions.executeWithoutResult(status->repository.reserve(new EvidenceRepository.Stored(metadata,"evidence/"+id+".json"),authorization));
+        assertThatThrownBy(()->repository.find(id)).isInstanceOf(ApiException.class);
+        transactions.executeWithoutResult(status->repository.ready(id)); assertThat(repository.find(id).metadata().sha256()).isEqualTo("0".repeat(64));
+        var expired=new EvidenceRepository(jdbc,json,Clock.fixed(now.plusSeconds(604800),ZoneOffset.UTC));
+        assertThatThrownBy(()->expired.find(id)).isInstanceOf(ApiException.class);
+        UUID orphan=UUID.randomUUID(); transactions.executeWithoutResult(status->repository.reserve(new EvidenceRepository.Stored(metadata(orphan,now.minusSeconds(604800)),"evidence/"+orphan+".json"),authorization));
+        var cleanup=transactions.execute(status->repository.claimCleanup()); assertThat(cleanup.metadata().evidenceId()).isEqualTo(orphan);
+        transactions.executeWithoutResult(status->repository.cleanupFailed(orphan));
+        assertThat(jdbc.queryForObject("SELECT status FROM diagnostic_evidence WHERE id=?",String.class,orphan)).isEqualTo("DELETING");
+        assertThat(jdbc.queryForObject("SELECT cleanup_reason FROM diagnostic_evidence WHERE id=?",String.class,orphan)).isEqualTo("OBJECT_DELETE_FAILED");
+    }
+    /** 同用户/主机第二个在途拒绝，释放后第七次滚动分钟请求仍拒绝。 */
+    @Test void quotaUsesPersistentInflightAndRollingMinute() {
+        var authorizer=new EvidenceRequestAuthorizer(jdbc,access,clock);
+        var collection=new EvidenceTypes.Collect(EvidenceTypes.Type.PROCESS_SNAPSHOT,null,null,null,10,500);
+        var first=transactions.execute(status->authorizer.authorize(host,collection));
+        assertThatThrownBy(()->transactions.execute(status->authorizer.authorize(host,collection))).isInstanceOf(ApiException.class);
+        transactions.executeWithoutResult(status->authorizer.release(first));
+        for(int index=1;index<6;index++) {
+            var request=transactions.execute(status->authorizer.authorize(host,collection)); transactions.executeWithoutResult(status->authorizer.release(request));
+        }
+        assertThatThrownBy(()->transactions.execute(status->authorizer.authorize(host,collection))).isInstanceOf(ApiException.class);
+        assertThat(count("evidence_request_history")).isEqualTo(6);
+    }
+    /** 真正Spring事务代理下拒绝/失败独立提交，外层业务回滚不会删除失败来源。 */
+    @Test void failureChangeSurvivesOuterRollbackThroughTransactionProxy() {
+        var writer=new HostOperationChangeWriter(jdbc,json,access,new AuditWriter(jdbc,clock));
+        var factory=new ProxyFactory(writer);
+        factory.addAdvice(new TransactionInterceptor(transactions.getTransactionManager(),new AnnotationTransactionAttributeSource()));
+        var transactional=(HostOperationChangeWriter)factory.getProxy();
+        assertThatThrownBy(()->transactions.executeWithoutResult(status->{
+            transactional.failed(new HostOperationChangeWriter.FailedChange(user,host,"host:update","DENIED"));
+            transactional.failed(new HostOperationChangeWriter.FailedChange(user,host,"alert-rule:update","FAILURE"));
+            throw new IllegalStateException("synthetic outer rollback");
+        })).isInstanceOf(IllegalStateException.class);
+        assertThat(jdbc.queryForList("SELECT outcome FROM host_operation_changes ORDER BY outcome",String.class)).containsExactly("DENIED","FAILURE");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM host_operation_changes WHERE actor_id=? AND host_id=? AND occurred_at IS NOT NULL AND received_at IS NOT NULL AND safe_fields='{}'::jsonb",Long.class,user,host)).isEqualTo(2);
+    }
+    /** 八次耗尽后保留历史与eventId，人工恢复只增加新预算且审计同事务。 */
+    @Test void manualRetryPreservesOriginalEventAndAttemptHistory() {
+        var rule=createRule(); UUID alert=transactions.execute(status->states.trigger(rule,AlertTypes.Kind.THRESHOLD,now));
+        var outbox=new AlertOutboxRepository(jdbc,clock); UUID event=jdbc.queryForObject("SELECT event_id FROM alert_outbox",UUID.class);
+        for(int index=0;index<8;index++) {
+            jdbc.update("UPDATE alert_outbox SET next_attempt_at=CURRENT_TIMESTAMP-interval '1 second'");
+            var pending=transactions.execute(status->outbox.claim());
+            transactions.executeWithoutResult(status->{ outbox.started(pending,new AlertBroker.Coordinates(UUID.randomUUID(),1)); outbox.completed(pending,new AlertBroker.Outcome(false,true,true,"UNROUTABLE")); });
+        }
+        assertThat(jdbc.queryForObject("SELECT manual_review FROM alert_outbox",Boolean.class)).isTrue();
+        AlertOutboxRepository.Pending exhausted=transactions.execute(status->outbox.claim()); assertThat(exhausted).isNull();
+        var delivery=new AlertDeliveryService(jdbc,access,new AuditWriter(jdbc,clock));
+        var retry=transactions.execute(status->delivery.retry(alert)); assertThat(retry.publishEvents()).isEqualTo(1); assertThat(retry.consumeEvents()).isZero();
+        var next=transactions.execute(status->outbox.claim()); assertThat(next.eventId()).isEqualTo(event); assertThat(next.attemptNo()).isEqualTo(9);
+        transactions.executeWithoutResult(status->{ outbox.started(next,new AlertBroker.Coordinates(UUID.randomUUID(),1)); outbox.completed(next,new AlertBroker.Outcome(true,false,true,"ACK_ROUTED")); });
+        assertThat(count("alert_publish_attempts")).isEqualTo(9); assertThat(count("audit_events")).isEqualTo(1);
+    }
+    /** 消费重试领取前持久计数，连续崩溃最多五次后转人工且不会无限重投。 */
+    @Test void crashedConsumptionAttemptsExhaustPersistentBudget() {
+        var rule=createRule(); UUID alert=transactions.execute(status->states.trigger(rule,AlertTypes.Kind.THRESHOLD,now));
+        UUID event=jdbc.queryForObject("SELECT id FROM alert_events",UUID.class);
+        jdbc.update("INSERT INTO alert_consume_failures(event_id,attempts,next_attempt_at,reason) VALUES (?,1,CURRENT_TIMESTAMP,'SYNTHETIC_CRASH')",event);
+        var consumer=new AlertNotificationConsumer(mock(AlertBroker.class),jdbc,json,transactions.getTransactionManager());
+        for(int index=0;index<4;index++) {
+            jdbc.update("UPDATE alert_consume_failures SET next_attempt_at=CURRENT_TIMESTAMP-interval '1 second'");
+            UUID claimed=transactions.execute(status->ReflectionTestUtils.invokeMethod(consumer,"claimRetry")); assertThat(claimed).isEqualTo(event);
+        }
+        jdbc.update("UPDATE alert_consume_failures SET next_attempt_at=CURRENT_TIMESTAMP-interval '1 second'");
+        assertThat((UUID)transactions.execute(status->ReflectionTestUtils.invokeMethod(consumer,"claimRetry"))).isNull();
+        assertThat(jdbc.queryForObject("SELECT manual_review FROM alert_consume_failures",Boolean.class)).isTrue();
+        var delivery=new AlertDeliveryService(jdbc,access,new AuditWriter(jdbc,clock));
+        assertThat(transactions.execute(status->delivery.retry(alert)).consumeEvents()).isEqualTo(1);
+    }
+    /** 超过三十天的未决意图继续保存并阻断新事件接收。 */
+    @Test void unresolvedBeyondThirtyDaysBlocksNewEventsWithoutDeletingIntent() {
+        var rule=createRule(); UUID alert=transactions.execute(status->states.trigger(rule,AlertTypes.Kind.THRESHOLD,now));
+        jdbc.update("UPDATE alert_outbox SET created_at=CURRENT_TIMESTAMP-interval '30 days'");
+        assertThatThrownBy(()->transactions.executeWithoutResult(status->states.recover(alert,host,now.plusSeconds(120))))
+                .isInstanceOf(ApiException.class).extracting("code").isEqualTo("ALERT_DELIVERY_OVERDUE");
+        assertThat(count("alert_outbox")).isEqualTo(1); assertThat(jdbc.queryForObject("SELECT status FROM alerts",String.class)).isEqualTo("FIRING");
+    }
+    /**
+     * 构造真实数据库规则，无指标值副本。
+     * @return 刚提交的规则
+     */
+    private AlertTypes.Rule createRule() {
+        UUID id=UUID.randomUUID(); var request=new AlertTypes.RuleRequest(host,agent,"synthetic-cpu","lisops_host_cpu_utilization_percent_v1",Map.of(),AlertTypes.Operator.GT,80,
+                AlertTypes.Operator.LT,60,AlertTypes.Severity.WARNING,true,0);
+        transactions.executeWithoutResult(status->rules.insert(id,request)); return rules.find(id);
+    }
+    /**
+     * 构造保留边界元数据，正文对象不在本PG测试中伪造为已上传。
+     * @param id 证据标识
+     * @param receivedAt 接收时间
+     * @return 合成元数据
+     */
+    private EvidenceTypes.Metadata metadata(UUID id,Instant receivedAt) { return new EvidenceTypes.Metadata(id,host,agent,1,UUID.randomUUID(),EvidenceTypes.Type.PROCESS_SNAPSHOT,"os-process","0".repeat(64),2,
+            receivedAt,receivedAt,receivedAt.plusSeconds(604800),null,null,false,Set.of("GOOD")); }
+    /**
+     * 读取固定测试表计数，不接收外部表名。
+     * @param table 当前测试硬编码表名
+     * @return 行数
+     */
+    private long count(String table) { return jdbc.queryForObject("SELECT count(*) FROM "+table,Long.class); }
+    /** 构造资产、注册绑定及可接收站内通知的授权用户。 */
+    private void seed() {
+        jdbc.update("INSERT INTO iam_users(id,username,password_hash,recovery_generation) VALUES (?,'synthetic-user','$argon2id$v=19$synthetic',?)",user,generation);
+        jdbc.update("INSERT INTO iam_user_roles(user_id,role_id) VALUES (?,'00000000-0000-0000-0000-000000000003')",user);
+        jdbc.update("INSERT INTO hosts(id,identifier,name,address,platform) VALUES (?,'synthetic-host','Synthetic Host','192.0.2.1','LINUX')",host);
+        jdbc.update("INSERT INTO host_grants(id,host_id,user_id,recovery_generation,created_by) VALUES (?,?,?,?,?)",UUID.randomUUID(),host,user,generation,user);
+        UUID credential=UUID.randomUUID(),binding=UUID.randomUUID();
+        jdbc.update("INSERT INTO registration_credentials(id,host_id,secret_digest,recovery_generation,issued_by,issued_at,expires_at) VALUES (?,?,?,?,?,?,?)",credential,host,"0".repeat(64),generation,user,Timestamp.from(now),Timestamp.from(now.plusSeconds(600)));
+        jdbc.update("INSERT INTO registration_bindings(id,credential_id,host_id,recovery_generation,bound_at) VALUES (?,?,?,?,?)",binding,credential,host,generation,Timestamp.from(now));
+        jdbc.update("INSERT INTO agents(id,host_id,binding_id,name,platform,secret_digest,recovery_generation,status,connection_epoch) VALUES (?,?,?,'synthetic-agent','LINUX',?,?,'ONLINE',1)",agent,host,binding,"0".repeat(64),generation);
+    }
+    /**
+     * 只从进程环境读取隔离测试身份，禁止输出缺失值或凭据。
+     * @param name 固定环境变量
+     * @return 非空配置
+     */
+    private static String required(String name) { String setting=System.getenv(name); if(setting==null || setting.isBlank()) throw new IllegalStateException("Missing test configuration: "+name); return setting; }
+}

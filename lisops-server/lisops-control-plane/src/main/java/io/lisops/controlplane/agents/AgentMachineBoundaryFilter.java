@@ -50,7 +50,7 @@ public class AgentMachineBoundaryFilter extends OncePerRequestFilter {
             if (!path.startsWith("/agent/v1/") && !path.startsWith("/internal/agent/v1/")) { chain.doFilter(request,response); return; }
             requireBoundary(request,path);
             response.setHeader("Cache-Control","no-store");
-            chain.doFilter(new BoundedServletRequest(request,65536),response);
+            chain.doFilter(new BoundedServletRequest(request,bodyLimit(path)),response);
         } catch (ApiException denied) { errors.resolveException(request,response,null,denied); }
     }
     /**
@@ -67,11 +67,19 @@ public class AgentMachineBoundaryFilter extends OncePerRequestFilter {
         if (request.getHeader("Origin")!=null) throw rejected();
         if (internal && (java.util.Collections.list(request.getHeaders("X-Lisops-Agent-Service-Token")).size()!=1
                 || !SecuritySecrets.equal(properties.serviceToken(),request.getHeader("X-Lisops-Agent-Service-Token")))) throw rejected();
-        if (!request.getMethod().equals("POST") || request.getQueryString()!=null || request.getContentLengthLong()>65536
+        if (!request.getMethod().equals("POST") || request.getQueryString()!=null || request.getContentLengthLong()>bodyLimit(path)
                 || request.getContentType()==null) throw rejected();
         try {
             if (!MediaType.APPLICATION_JSON.isCompatibleWith(MediaType.parseMediaType(request.getContentType()))) throw rejected();
         } catch (org.springframework.http.InvalidMediaTypeException invalid) { throw rejected(); }
+    }
+    /**
+     * 指标内部转发额外包含可信连接字段，其余机器请求保留原有小正文限制。
+     * @param path 已规范化的入口路径
+     * @return 覆盖分块请求的流式字节上限
+     */
+    private static int bodyLimit(String path) {
+        return path.equals("/internal/agent/v1/metrics/batches") || path.equals("/internal/agent/v1/metrics/discards") ? 270336 : 65536;
     }
     /**
      * 对机器请求边界失败返回固定拒绝错误，不回显身份材料。

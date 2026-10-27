@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/agent"
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/config"
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/connection"
+	"github.com/lioyishiki/LisOps/lisops-agent/internal/metrics"
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/strictjson"
 )
 
@@ -53,7 +55,7 @@ func main() {
 // run 选择基线或独立压测模式，在全部身份准备完成后开始计算运行时长。
 func run(logger *slog.Logger) error {
 	requested := parseOptions()
-	if requested.profile != "baseline" && requested.profile != "stress-1hz" {
+	if requested.profile != "baseline" && requested.profile != "stress-1hz" && requested.profile != "metrics-fixture" {
 		return errors.New("SIMULATOR_PROFILE_INVALID")
 	}
 	if requested.duration <= 0 {
@@ -64,7 +66,7 @@ func run(logger *slog.Logger) error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	clients, err := prepareClients(ctx, requested.manifest, logger)
+	clients, err := prepareClients(ctx, requested, logger)
 	if err != nil {
 		return err
 	}
@@ -78,15 +80,15 @@ func run(logger *slog.Logger) error {
 // parseOptions 读取清单、运行模式和时长参数，供模拟器启动时统一校验。
 func parseOptions() options {
 	manifestPath := flag.String("configs", "", "JSON manifest with protected agent config file paths")
-	profile := flag.String("profile", "baseline", "baseline (10s) or stress-1hz (1s simulator only)")
+	profile := flag.String("profile", "baseline", "baseline (10s), stress-1hz (1s simulator only), or metrics-fixture (20 synthetic series/15s)")
 	duration := flag.Duration("duration", 0, "duration; defaults30m baseline/10m stress")
 	flag.Parse()
 	return options{manifest: *manifestPath, profile: *profile, duration: *duration}
 }
 
 // prepareClients 为十份配置分别加载或注册身份，准备失败时释放已创建客户端的空闲连接。
-func prepareClients(ctx context.Context, manifestPath string, logger *slog.Logger) ([]*connection.Client, error) {
-	paths, err := configPaths(manifestPath)
+func prepareClients(ctx context.Context, requested options, logger *slog.Logger) ([]*connection.Client, error) {
+	paths, err := configPaths(requested.manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -102,6 +104,14 @@ func prepareClients(ctx context.Context, manifestPath string, logger *slog.Logge
 			closeClients(clients)
 			return nil, err
 		}
+		client.Evidence = nil
+		client.Basic.Capabilities = []string{"BASIC_INFO", "HEARTBEAT"}
+		if requested.profile == "metrics-fixture" {
+			client.Metrics.Collector = &metricsFixture{}
+			client.Basic.Capabilities = append(client.Basic.Capabilities, "METRICS")
+		} else {
+			client.Metrics = nil
+		}
 		clients = append(clients, client)
 	}
 	if err := distinctIdentities(clients); err != nil {
@@ -109,6 +119,33 @@ func prepareClients(ctx context.Context, manifestPath string, logger *slog.Logge
 		return nil, err
 	}
 	return clients, nil
+}
+
+// metricsFixture 只用于显式模拟器画像，不作为生产 OS 采集失败时的替代。
+type metricsFixture struct{ round uint64 }
+
+// Collect 固定生成二十条合法模拟系列，新增真实速率目录不会改变容量画像分母。
+func (fixture *metricsFixture) Collect(ctx context.Context) metrics.Collection {
+	if ctx.Err() != nil {
+		return metrics.Collection{Unavailable: map[string]string{"fixture": "CANCELED"}}
+	}
+	fixture.round++
+	semantics := []struct {
+		name   string
+		number float64
+	}{{"cpu_utilization_percent", 40}, {"cpu_load1", 0.5}, {"cpu_load5", 0.4}, {"cpu_load15", 0.3}, {"cpu_logical_cores", 4}, {"memory_total_bytes", 8 * 1024 * 1024 * 1024}, {"memory_used_bytes", 3 * 1024 * 1024 * 1024}, {"memory_available_bytes", 5 * 1024 * 1024 * 1024}, {"memory_utilization_percent", 37.5}, {"memory_swap_used_bytes", 0}, {"disk_total_bytes", 100 * 1024 * 1024 * 1024}, {"disk_used_bytes", 50 * 1024 * 1024 * 1024}, {"disk_available_bytes", 50 * 1024 * 1024 * 1024}, {"disk_utilization_percent", 50}, {"disk_inode_utilization_percent", 1}, {"network_receive_bytes_total", float64(fixture.round) * 1024}, {"network_transmit_bytes_total", float64(fixture.round) * 512}, {"network_receive_errors_total", 0}, {"network_transmit_errors_total", 0}, {"uptime_seconds", float64(fixture.round) * 15}}
+	observations := make([]metrics.Observation, 0, 20)
+	for _, semantic := range semantics {
+		observation := metrics.Gauge(semantic.name, semantic.number)
+		if strings.HasPrefix(semantic.name, "disk_") {
+			observation.Dimension, observation.Alias = "mount", "root"
+		}
+		if strings.HasPrefix(semantic.name, "network_") {
+			observation.Dimension, observation.Alias = "device", "aggregate"
+		}
+		observations = append(observations, observation)
+	}
+	return metrics.Collection{Observations: observations, Unavailable: map[string]string{}}
 }
 
 // configPaths 严格读取恰好十项的模拟器清单，并按清单目录解析相对配置路径。

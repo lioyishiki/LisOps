@@ -59,20 +59,26 @@ func TestEnvelopeRequiredFieldsAndIntegerBoundaries(t *testing.T) {
 	}
 }
 
-// TestSharedProtocolFixtures 验证五类共享消息样例均可由 Go 运行时按同一契约解码。
+// TestSharedProtocolFixtures 验证所有登记消息类型各有共享样例且可按同一契约解码。
 func TestSharedProtocolFixtures(t *testing.T) {
 	paths, err := filepath.Glob("../../../contracts/agent/fixtures/*.json")
-	if err != nil || len(paths) != 5 {
-		t.Fatal("five shared fixtures required", err)
+	if err != nil || len(paths) != len(payloadValidators) {
+		t.Fatal("one shared fixture per registered message required", err)
 	}
+	seen := make(map[string]bool)
 	for _, path := range paths {
 		encoded, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Decode(encoded); err != nil {
+		envelope, err := Decode(encoded)
+		if err != nil {
 			t.Fatalf("fixture %s: %s", filepath.Base(path), err)
 		}
+		if seen[envelope.Type] {
+			t.Fatal("duplicate message fixture", envelope.Type)
+		}
+		seen[envelope.Type] = true
 	}
 }
 

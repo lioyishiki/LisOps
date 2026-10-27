@@ -10,6 +10,9 @@ import GroupsView from './views/GroupsView.vue';
 import HostsView from './views/HostsView.vue';
 import IdentityView from './views/IdentityView.vue';
 import LoginView from './views/LoginView.vue';
+import MetricsView from './views/MetricsView.vue';
+import AlertsView from './views/AlertsView.vue';
+import EvidenceView from './views/EvidenceView.vue';
 
 const { session, restoring, restoreSession, logout, can } = useSession();
 const { pending, failure, execute } = useOperation();
@@ -18,6 +21,9 @@ const sections = computed(() =>
   [
     { id: 'hosts', label: '主机资产', action: 'host:read' },
     { id: 'agents', label: '探针连接', action: 'host:read' },
+    { id: 'metrics', label: '主机指标', action: 'metric:read' },
+    { id: 'alerts', label: '告警与规则', action: 'alert:read' },
+    { id: 'evidence', label: '只读诊断证据', action: 'evidence:read' },
     { id: 'groups', label: '主机分组', action: 'group:read' },
     { id: 'identity', label: '用户与角色', action: 'identity:manage' },
     { id: 'audit', label: '审计记录', action: 'audit:read' }
@@ -60,7 +66,7 @@ onMounted(() => execute(restoreSession));
           {{ section.label }}
         </button>
       </nav>
-      <div class="sidebar-note">资产与权限管理<br />探针连接与在线状态</div>
+      <div class="sidebar-note">资产、指标与告警<br />受控只读诊断</div>
     </aside>
     <div class="workspace-body">
       <header class="topbar">
@@ -77,6 +83,9 @@ onMounted(() => execute(restoreSession));
         <OperationFeedback :failure="failure" />
         <HostsView v-if="activeTab === 'hosts'" />
         <AgentsView v-else-if="activeTab === 'agents'" />
+        <MetricsView v-else-if="activeTab === 'metrics'" />
+        <AlertsView v-else-if="activeTab === 'alerts'" />
+        <EvidenceView v-else-if="activeTab === 'evidence'" />
         <GroupsView v-else-if="activeTab === 'groups'" />
         <IdentityView v-else-if="activeTab === 'identity'" />
         <AuditView v-else-if="activeTab === 'audit'" />

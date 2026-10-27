@@ -2,6 +2,7 @@ package io.lisops.foundation.health;
 
 import io.lisops.foundation.config.RuntimeProperties;
 import jakarta.annotation.PreDestroy;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,11 +31,14 @@ public class ReadinessState {
      */
     public ReadinessState(RuntimeProperties runtime, List<DependencyProbe> dependencies) {
         dependencies.forEach(dependency -> probes.put(dependency.name(), dependency.available()));
-        critical = switch (runtime.role()) {
+        Set<String> required = new HashSet<>(switch (runtime.role()) {
             case "control-plane" -> Set.of("registry", "redis", "database", "broker");
             case "task-worker" -> Set.of("registry", "database", "broker");
             default -> Set.of("registry", "redis");
-        };
+        });
+        // 告警交付包含路由和回执联合约束，连接可用不代表通知通道满足交付合同。
+        if ("control-plane".equals(runtime.role()) && probes.containsKey("alert-delivery")) required.add("alert-delivery");
+        critical = Set.copyOf(required);
         probes.keySet().forEach(dependency -> states.put(dependency, "DOWN"));
     }
 

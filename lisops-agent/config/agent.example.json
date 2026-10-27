@@ -5,5 +5,11 @@
   "name": "lisops-host",
   "identityFile": "identity.json",
   "bootstrapTokenFile": "bootstrap.token",
-  "caFile": ""
+  "caFile": "",
+  "metrics": {
+    "spoolDirectory": "",
+    "mounts": [],
+    "networks": []
+  },
+  "logSources": []
 }

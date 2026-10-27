@@ -1,0 +1,27 @@
+{
+  "version": "host-metrics-v1",
+  "intervalSeconds": 15,
+  "seriesPerAgent": 20,
+  "series": [
+    {"metric":"lisops_host_cpu_utilization_percent_v1","dimensions":{},"unit":"percent"},
+    {"metric":"lisops_host_cpu_load1_v1","dimensions":{},"unit":"count"},
+    {"metric":"lisops_host_cpu_load5_v1","dimensions":{},"unit":"count"},
+    {"metric":"lisops_host_cpu_load15_v1","dimensions":{},"unit":"count"},
+    {"metric":"lisops_host_cpu_logical_cores_v1","dimensions":{},"unit":"count"},
+    {"metric":"lisops_host_memory_total_bytes_v1","dimensions":{},"unit":"bytes"},
+    {"metric":"lisops_host_memory_used_bytes_v1","dimensions":{},"unit":"bytes"},
+    {"metric":"lisops_host_memory_available_bytes_v1","dimensions":{},"unit":"bytes"},
+    {"metric":"lisops_host_memory_utilization_percent_v1","dimensions":{},"unit":"percent"},
+    {"metric":"lisops_host_memory_swap_used_bytes_v1","dimensions":{},"unit":"bytes"},
+    {"metric":"lisops_host_disk_total_bytes_v1","dimensions":{"mount":"root"},"unit":"bytes"},
+    {"metric":"lisops_host_disk_used_bytes_v1","dimensions":{"mount":"root"},"unit":"bytes"},
+    {"metric":"lisops_host_disk_available_bytes_v1","dimensions":{"mount":"root"},"unit":"bytes"},
+    {"metric":"lisops_host_disk_utilization_percent_v1","dimensions":{"mount":"root"},"unit":"percent"},
+    {"metric":"lisops_host_disk_inode_utilization_percent_v1","dimensions":{"mount":"root"},"unit":"percent"},
+    {"metric":"lisops_host_network_receive_bytes_total_v1","dimensions":{"device":"aggregate"},"unit":"bytes"},
+    {"metric":"lisops_host_network_transmit_bytes_total_v1","dimensions":{"device":"aggregate"},"unit":"bytes"},
+    {"metric":"lisops_host_network_receive_errors_total_v1","dimensions":{"device":"aggregate"},"unit":"count"},
+    {"metric":"lisops_host_network_transmit_errors_total_v1","dimensions":{"device":"aggregate"},"unit":"count"},
+    {"metric":"lisops_host_uptime_seconds_v1","dimensions":{},"unit":"seconds"}
+  ]
+}

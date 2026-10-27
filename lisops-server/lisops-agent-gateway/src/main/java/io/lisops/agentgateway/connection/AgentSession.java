@@ -29,6 +29,8 @@ public final class AgentSession {
     private final CorrelationRegistry correlations = new CorrelationRegistry();
     private final AtomicBoolean closed = new AtomicBoolean();
     private final AtomicBoolean validating = new AtomicBoolean();
+    private final AtomicBoolean metricsInFlight = new AtomicBoolean();
+    private final AtomicBoolean evidenceInFlight = new AtomicBoolean();
     private long outgoingSequence;
 
     /**
@@ -74,6 +76,21 @@ public final class AgentSession {
      * @return 本地未标记关闭且底层套接字仍打开时为 true
      */
     public boolean active() { return !closed.get() && socket.isOpen(); }
+
+    /**
+     * 占用当前连接的单个指标转发名额，避免积压占满心跳处理线程。
+     * @return 当前活动连接成功占用时为 true
+     */
+    public boolean beginMetrics() { return active() && metricsInFlight.compareAndSet(false, true); }
+    /** 释放指标转发名额，失败批次仍由探针持久队列重传。 */
+    public void endMetrics() { metricsInFlight.set(false); }
+    /**
+     * 限制一条连接同时只有一个诊断采集请求。
+     * @return 成功占用时为 true
+     */
+    public boolean beginEvidence() { return active() && evidenceInFlight.compareAndSet(false, true); }
+    /** 释放诊断请求名额，超时和异常路径同样必须调用。 */
+    public void endEvidence() { evidenceInFlight.set(false); }
     /**
      * 串行累计文本分片，并将完整消息交给协议解析器。
      *
@@ -120,7 +137,9 @@ public final class AgentSession {
         if (!active() || outgoingSequence == VersionRouter.MAX_INTEGER) throw new ProtocolFailure("CONNECTION_CLOSED");
         var envelope = new AgentEnvelope(1, message.messageId(), route.agentId(), Long.parseLong(route.epoch()),
                 ++outgoingSequence, message.correlationId(), message.type(), Instant.now().toString(), message.payload());
-        socket.sendMessage(new TextMessage(json.writeValueAsBytes(envelope)));
+        byte[] encoded = json.writeValueAsBytes(envelope);
+        if (encoded.length > FrameSizeGuard.MAX_BYTES) throw new ProtocolFailure("FRAME_TOO_LARGE");
+        socket.sendMessage(new TextMessage(encoded));
         return message.messageId();
     }
 

@@ -1,0 +1,426 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lisops.invalid/contracts/agent/metrics-v1.schema.json",
+  "title": "LisOps typed metrics-v1.schema.json",
+  "$defs": {
+    "METRICS_BATCH": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "samples": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "sampleId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+              },
+              "metric": {
+                "type": "string",
+                "enum": [
+                  "lisops_host_cpu_utilization_percent_v1",
+                  "lisops_host_cpu_load1_v1",
+                  "lisops_host_cpu_load5_v1",
+                  "lisops_host_cpu_load15_v1",
+                  "lisops_host_cpu_logical_cores_v1",
+                  "lisops_host_memory_total_bytes_v1",
+                  "lisops_host_memory_used_bytes_v1",
+                  "lisops_host_memory_available_bytes_v1",
+                  "lisops_host_memory_utilization_percent_v1",
+                  "lisops_host_memory_swap_used_bytes_v1",
+                  "lisops_host_disk_total_bytes_v1",
+                  "lisops_host_disk_used_bytes_v1",
+                  "lisops_host_disk_available_bytes_v1",
+                  "lisops_host_disk_utilization_percent_v1",
+                  "lisops_host_disk_inode_utilization_percent_v1",
+                  "lisops_host_network_receive_bytes_total_v1",
+                  "lisops_host_network_transmit_bytes_total_v1",
+                  "lisops_host_network_receive_errors_total_v1",
+                  "lisops_host_network_transmit_errors_total_v1",
+                  "lisops_host_network_receive_bytes_per_second_v1",
+                  "lisops_host_network_transmit_bytes_per_second_v1",
+                  "lisops_host_uptime_seconds_v1"
+                ]
+              },
+              "dimensions": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "mount": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                  },
+                  "device": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                  }
+                },
+                "required": [],
+                "maxProperties": 1
+              },
+              "collectedAt": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "value": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "sampleAgeMs": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 86400000
+              },
+              "availability": {
+                "type": "string",
+                "enum": [
+                  "AVAILABLE",
+                  "UNAVAILABLE"
+                ]
+              },
+              "reason": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "sampleId",
+              "metric",
+              "dimensions",
+              "collectedAt",
+              "value",
+              "sampleAgeMs",
+              "availability",
+              "reason"
+            ],
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "availability": {
+                      "const": "AVAILABLE"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "value": {
+                      "type": "number"
+                    },
+                    "reason": {
+                      "type": "null"
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "value": {
+                      "type": "null"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "metric": {
+                      "pattern": "^lisops_host_disk_"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "dimensions": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "mount": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                        }
+                      },
+                      "required": [
+                        "mount"
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "metric": {
+                      "pattern": "^lisops_host_network_"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "dimensions": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "device": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                        }
+                      },
+                      "required": [
+                        "device"
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "metric": {
+                      "pattern": "^lisops_host_(cpu_|memory_|uptime_)"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "dimensions": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {},
+                      "required": []
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "maxItems": 200,
+          "minItems": 1
+        }
+      },
+      "required": [
+        "samples"
+      ]
+    },
+    "METRICS_ACK": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "sampleId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "STORED",
+                  "RETRY",
+                  "REJECTED",
+                  "UNAVAILABLE"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+              }
+            },
+            "required": [
+              "sampleId",
+              "status",
+              "reason"
+            ]
+          },
+          "maxItems": 200
+        }
+      },
+      "required": [
+        "points"
+      ]
+    },
+    "METRICS_DISCARD": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "spoolGeneration": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+        },
+        "lossSeq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "sampleId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+              },
+              "pointKeyHash": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            },
+            "required": [
+              "sampleId",
+              "pointKeyHash"
+            ]
+          },
+          "maxItems": 200
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "TTL_EXPIRED",
+            "CAPACITY_EXCEEDED",
+            "SUMMARY_INCOMPLETE"
+          ]
+        },
+        "from": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "to": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "summaryIncomplete": {
+          "type": "boolean"
+        },
+        "missingSummaryCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "spoolGeneration",
+        "lossSeq",
+        "points",
+        "count",
+        "reason",
+        "from",
+        "to",
+        "summaryIncomplete"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "reason": {
+                "const": "SUMMARY_INCOMPLETE"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "missingSummaryCount"
+            ],
+            "properties": {
+              "points": {
+                "maxItems": 0
+              },
+              "count": {
+                "const": 0
+              },
+              "summaryIncomplete": {
+                "const": true
+              },
+              "missingSummaryCount": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "points": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "METRICS_DISCARD_ACK": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "spoolGeneration": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+        },
+        "lossSeq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "spoolGeneration",
+        "lossSeq"
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/METRICS_BATCH"
+    },
+    {
+      "$ref": "#/$defs/METRICS_ACK"
+    },
+    {
+      "$ref": "#/$defs/METRICS_DISCARD"
+    },
+    {
+      "$ref": "#/$defs/METRICS_DISCARD_ACK"
+    }
+  ]
+}

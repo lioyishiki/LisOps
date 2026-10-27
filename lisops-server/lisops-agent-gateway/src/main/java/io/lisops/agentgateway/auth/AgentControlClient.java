@@ -30,6 +30,8 @@ public final class AgentControlClient {
     private final ObjectMapper json;
     private final BoundedHttpTransport transport = new BoundedHttpTransport(Duration.ofSeconds(3), Duration.ofSeconds(1), 65536);
     private final BoundedHttpTransport probeTransport = new BoundedHttpTransport(Duration.ofSeconds(8), Duration.ofSeconds(1), 65536);
+    private final BoundedHttpTransport metricsTransport = new BoundedHttpTransport(Duration.ofSeconds(12), Duration.ofSeconds(1), 262144);
+    private final BoundedHttpTransport evidenceTransport = new BoundedHttpTransport(Duration.ofSeconds(11), Duration.ofSeconds(1), 270336);
 
     /**
      * 注入服务发现、专用服务身份与序列化器，并在创建时校验服务令牌。
@@ -111,6 +113,67 @@ public final class AgentControlClient {
     }
 
     /**
+     * 以最新认证身份补充主机及凭据版本，再发送指标批次或丢弃摘要。
+     * @param current 当前连接租约
+     * @param credential 只在内存保存的长期凭据
+     * @param payload 已严格校验的批次或摘要
+     * @param messageId 关联本次探针请求的标识
+     * @return 控制面提交后的逐点回执或摘要接收结果
+     */
+    public JsonNode metricBatch(AgentRoute current, String credential, JsonNode payload, String messageId) {
+        Map<String,Object> request = metricIdentity(current, credential);
+        request.put("samples", payload.get("samples"));
+        return control("/metrics/batches", request, messageId, metricsTransport);
+    }
+
+    /**
+     * 提交精确丢弃线索；结果只证明摘要接收，不确认任何指标数值。
+     * @param current 当前连接租约
+     * @param credential 内存凭据
+     * @param payload 丢弃摘要
+     * @param messageId 请求关联标识
+     * @return 摘要接收结果
+     */
+    public JsonNode metricDiscard(AgentRoute current, String credential, JsonNode payload, String messageId) {
+        Map<String,Object> request = metricIdentity(current, credential);
+        request.put("summary", payload);
+        return control("/metrics/discards", request, messageId, metricsTransport);
+    }
+
+    /**
+     * 从最新认证结果补充可信绑定，不接受探针自行声明主机及凭据版本。
+     * @param current 当前路由
+     * @param credential 当前内存凭据
+     * @return 仅含可信连接身份的可扩展请求映射
+     */
+    private Map<String,Object> metricIdentity(AgentRoute current, String credential) {
+        JsonNode authenticated = authenticate(current.agentId(), credential);
+        if (!current.agentId().equals(authenticated.path("agentId").asText())
+                || !current.recoveryGeneration().equals(authenticated.path("recoveryGeneration").asText())) throw unavailable();
+        Map<String,Object> request = identity(current);
+        request.put("hostId", authenticated.path("hostId").asText());
+        request.put("credentialVersion", authenticated.path("credentialVersion").asLong());
+        return request;
+    }
+
+    /**
+     * 将诊断请求路由到持有精确连接的网关，保留原始授权和期限。
+     * @param owner 当前共享路由
+     * @param request 携带连接栅栏的内部转发对象
+     * @return 目标网关验证后的诊断响应
+     * @throws ApiException 服务发现或有界请求失败
+     */
+    public JsonNode remoteEvidence(AgentRoute owner, Object request) {
+        try {
+            var instance = registry.instances("agent-gateway").stream()
+                    .filter(candidate -> owner.gatewayId().equals(candidate.getMetadata().get("instanceId")))
+                    .findFirst().orElseThrow(AgentControlClient::unavailable);
+            return post(properties.internalEndpoint(instance.getIp(), instance.getPort(), "/internal/agent/v1/evidence/local"),
+                    request, evidenceTransport, requestId());
+        } catch (NacosException failed) { throw unavailable(); }
+    }
+
+    /**
      * 按路由的实例标识寻找精确归属网关，以独立探测超时转发请求。
      *
      * @param owner 共享路由确认的精确连接归属网关及身份
@@ -150,11 +213,24 @@ public final class AgentControlClient {
      * @throws ApiException 未发现健康控制面，或内部调用及响应校验失败
      */
     private JsonNode control(String suffix, Object request, String requestId) {
+        return control(suffix, request, requestId, transport);
+    }
+
+    /**
+     * 为不同业务选择独立的总调用期限和响应预算，仍使用同一内部服务身份。
+     * @param suffix 固定内部路径后缀
+     * @param request 请求对象
+     * @param requestId 安全传播的关联标识
+     * @param client 本业务专用的有界传输器
+     * @return 控制面返回的 JSON 对象
+     * @throws ApiException 发现或调用失败
+     */
+    private JsonNode control(String suffix, Object request, String requestId, BoundedHttpTransport client) {
         try {
             var instances = registry.instances("control-plane");
             if (instances.isEmpty()) throw unavailable();
             var instance = instances.getFirst();
-            return post(properties.internalEndpoint(instance.getIp(), instance.getPort(), "/internal/agent/v1" + suffix), request, transport, requestId);
+            return post(properties.internalEndpoint(instance.getIp(), instance.getPort(), "/internal/agent/v1" + suffix), request, client, requestId);
         } catch (NacosException unavailable) { throw unavailable(); }
     }
 
@@ -239,5 +315,5 @@ public final class AgentControlClient {
         return new ApiException("AGENT_REQUEST_REJECTED", "探针身份或请求已失效", failure);
     }
     /** 关闭普通调用与探测调用的独立 HTTP 资源。 */
-    @PreDestroy public void close() { transport.close(); probeTransport.close(); }
+    @PreDestroy public void close() { transport.close(); probeTransport.close(); metricsTransport.close(); evidenceTransport.close(); }
 }

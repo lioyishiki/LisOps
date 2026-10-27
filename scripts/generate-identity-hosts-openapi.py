@@ -79,6 +79,8 @@ def type_expression(schema: dict) -> str:
     if "enum" in schema:
         return " | ".join(json.dumps(option, ensure_ascii=False) for option in schema["enum"])
     if schema["type"] == "object":
+        if isinstance(schema.get("additionalProperties"), dict):
+            return "{ [key: string]: " + type_expression(schema["additionalProperties"]) + " }"
         required = schema.get("required", [])
         members = [f'{name}{"" if name in required else "?"}: {type_expression(definition)};' for name, definition in sorted(schema["properties"].items())]
         return "{ " + " ".join(members) + " }"
@@ -107,7 +109,7 @@ def generated_source() -> str:
         "", "export interface SchemaNode {",
         "  type?: string; $ref?: string; anyOf?: SchemaNode[]; enum?: unknown[];",
         "  required?: string[]; properties?: Record<string, SchemaNode>; items?: SchemaNode;",
-        "  additionalProperties?: boolean; [annotation: string]: unknown;", "}",
+        "  additionalProperties?: boolean | SchemaNode; [annotation: string]: unknown;", "}",
         "", f"export const identitySchemas: Record<string, SchemaNode> = {runtime};", "",
     ])
 

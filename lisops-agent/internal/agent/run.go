@@ -11,13 +11,15 @@ import (
 
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/config"
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/connection"
+	"github.com/lioyishiki/LisOps/lisops-agent/internal/evidence"
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/identity"
+	"github.com/lioyishiki/LisOps/lisops-agent/internal/metrics"
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/protocol"
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/registration"
 )
 
 // Version 标识当前探针实现版本，供注册声明和部署核对使用。
-const Version = "0.4.0"
+const Version = "0.5.0"
 
 // Run 加载或注册探针身份并维持正式连接，退出时释放 HTTP 空闲连接。
 //
@@ -45,6 +47,9 @@ func NewClient(ctx context.Context, configuration config.Config, logger *slog.Lo
 	if err != nil {
 		return nil, err
 	}
+	if len(configuration.LogSources) > 0 {
+		basic.Capabilities = append(basic.Capabilities, "LOG_WINDOW")
+	}
 	client, err := configuration.HTTPClient()
 	if err != nil {
 		return nil, err
@@ -54,7 +59,18 @@ func NewClient(ctx context.Context, configuration config.Config, logger *slog.Lo
 		client.CloseIdleConnections()
 		return nil, identityFailure(err)
 	}
-	return &connection.Client{Endpoint: configuration.GatewayURL, HTTPClient: client, Identity: enrolled, Basic: basic, Logger: logger}, nil
+	spoolDirectory := configuration.SpoolDirectory()
+	spool, err := metrics.OpenSpool(spoolDirectory)
+	if err != nil {
+		client.CloseIdleConnections()
+		return nil, err
+	}
+	if err := spool.Bind(configuration.HostID, enrolled.AgentID); err != nil {
+		client.CloseIdleConnections()
+		return nil, err
+	}
+	collection := &metrics.Runtime{Collector: metrics.NewCollector(configuration.Metrics), Spool: spool, HostID: configuration.HostID, AgentID: enrolled.AgentID, Logger: logger}
+	return &connection.Client{Endpoint: configuration.GatewayURL, HTTPClient: client, Identity: enrolled, Basic: basic, Logger: logger, HostID: configuration.HostID, Metrics: collection, Evidence: &evidence.Dispatcher{Sources: configuration.LogSources}}, nil
 }
 
 // enroll 优先使用受保护的已有身份；仅文件不存在时注册，避免无效身份触发重复注册。
@@ -80,7 +96,7 @@ func identityFailure(err error) error {
 	return err
 }
 
-// Basic 采集受支持平台的主机名和版本，仅声明当前实现的基础信息与心跳能力。
+// Basic 采集受支持平台的主机名和版本，声明真实实现的心跳、指标与进程证据能力。
 //
 // 仅支持 Linux 和 Windows 的 amd64 架构；平台不受支持或主机名不可用时返回错误。
 func Basic() (protocol.BasicInfo, error) {
@@ -91,5 +107,5 @@ func Basic() (protocol.BasicInfo, error) {
 	if err != nil || hostname == "" {
 		return protocol.BasicInfo{}, errors.New("HOSTNAME_UNAVAILABLE")
 	}
-	return protocol.BasicInfo{Platform: runtime.GOOS + "-" + runtime.GOARCH, Hostname: hostname, AgentVersion: Version, Capabilities: []string{"BASIC_INFO", "HEARTBEAT"}}, nil
+	return protocol.BasicInfo{Platform: runtime.GOOS + "-" + runtime.GOARCH, Hostname: hostname, AgentVersion: Version, Capabilities: []string{"BASIC_INFO", "HEARTBEAT", "METRICS", "PROCESS_SNAPSHOT"}}, nil
 }

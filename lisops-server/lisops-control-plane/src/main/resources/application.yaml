@@ -12,6 +12,7 @@ spring:
       - classpath:application-recovery.properties
       - classpath:application-bootstrap.properties
       - classpath:application-agent.properties
+      - classpath:application-observability.properties
       - optional:classpath:foundation-dependencies.properties
 lisops:
   role: control-plane

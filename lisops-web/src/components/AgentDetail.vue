@@ -129,7 +129,7 @@ function requestProbe(): void {
         <dt>断线原因</dt><dd>{{ disconnectLabel(agent.disconnectReason) }}</dd>
         <dt>已启用能力</dt><dd>{{ agent.capabilities.join(' · ') || '无' }}</dd>
       </dl>
-      <p class="fine-print">当前支持基础信息与心跳采集。</p>
+      <p class="fine-print">指标和按需进程采集以探针当前有效能力为准；日志需要明确登记本地来源。</p>
       <form v-if="can('host:write')" class="filter-row" @submit.prevent="rename">
         <label>探针名称<input v-model="name" required maxlength="128" /></label>
         <button type="submit" :disabled="pending">保存名称</button>

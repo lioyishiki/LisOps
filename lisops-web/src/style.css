@@ -10,6 +10,16 @@
     --line: #e2e8e4;
     --muted: #728079;
 }
+.metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 18px; }
+.metric-chart { min-width: 0; }
+.metric-chart svg { width: 100%; height: auto; }
+.metric-chart svg text { fill: var(--muted); font-size: 12px; }
+.chart-axis { stroke: var(--line); stroke-width: 1; }
+.chart-line { fill: none; stroke: var(--accent); stroke-width: 2; }
+.chart-point { fill: var(--accent); }
+.resource-selector { max-width: 800px; }
+.series-select { flex: 1; min-width: min(100%, 280px); }
+.evidence-json { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 620px; overflow: auto; padding: 14px; background: #f3f5f4; border-radius: 6px; font-family: Consolas, monospace; font-size: 12px; }
 * {
     box-sizing: border-box;
 }

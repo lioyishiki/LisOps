@@ -11,7 +11,7 @@ function matchesObject(schema: SchemaNode, payload: Record<string, unknown>): bo
   )
     return false;
   return Object.entries(payload).every(([property, field]) =>
-    matchesSchema(properties[property], field)
+    matchesSchema(properties[property] ?? (typeof schema.additionalProperties === 'object' ? schema.additionalProperties : undefined), field)
   );
 }
 
@@ -30,6 +30,7 @@ function matchesType(schema: SchemaNode, payload: unknown): boolean {
     );
   if (schema.type === 'integer')
     return typeof payload === 'number' && Number.isSafeInteger(payload);
+  if (schema.type === 'number') return typeof payload === 'number' && Number.isFinite(payload);
   if (schema.type === 'null') return payload === null;
   return typeof payload === schema.type;
 }
