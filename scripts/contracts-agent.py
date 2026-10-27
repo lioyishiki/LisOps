@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the Go WSS envelope model from the shared JSON schema."""
+"""探针合同生成入口：从共享 JSON Schema 生成 Go WebSocket 消息信封。"""
 
 import argparse
 import hashlib
@@ -15,6 +15,17 @@ GENERATOR_VERSION = "1.0.0"
 
 
 def go_type(property_schema: dict) -> str:
+    """将信封字段的受支持 Schema 类型映射为 Go 类型。
+
+    Args:
+        property_schema: 待转换信封字段的 Schema 定义，类型须为当前受支持子集。
+
+    Returns:
+        Go 字段类型名；可空字符串转换为 *string。
+
+    Raises:
+        KeyError: 字段类型不在字符串、整数、对象和可空字符串子集中。
+    """
     schema_type = property_schema["type"]
     if schema_type == ["string", "null"]:
         return "*string"
@@ -22,10 +33,27 @@ def go_type(property_schema: dict) -> str:
 
 
 def go_field(property_name: str) -> str:
+    """生成导出的 Go 字段名，并保留 ID 的惯用大写写法。
+
+    Args:
+        property_name: 非空的 JSON 属性名称。
+
+    Returns:
+        首字母大写且尾部 Id 归一为 ID 的 Go 导出字段名。
+    """
     return re.sub(r"Id$", "ID", property_name[0].upper() + property_name[1:])
 
 
 def generated_source() -> str:
+    """校验全部必填字段，生成带来源摘要的信封模型并交给 gofmt 格式化。
+
+    Returns:
+        经 gofmt 格式化、带 Schema 来源摘要的完整 Go 信封源码。
+
+    Raises:
+        ValueError: 信封 Schema 中存在不是 required 的已声明字段。
+        subprocess.CalledProcessError: gofmt 无法格式化生成的源码。
+    """
     schema_bytes = SCHEMA.read_text(encoding="utf-8").encode("utf-8")
     envelope_schema = json.loads(schema_bytes)
     if set(envelope_schema["required"]) != set(envelope_schema["properties"]):
@@ -46,6 +74,11 @@ def generated_source() -> str:
 
 
 def main() -> None:
+    """生成模型或只读检查生成产物是否与当前合同一致。
+
+    Raises:
+        SystemExit: 只读检查发现 Go 信封产物缺失或过期。
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     arguments = parser.parse_args()

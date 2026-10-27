@@ -10,6 +10,7 @@ import (
 	"testing"
 )
 
+// TestGeneratedEnvelopeMatchesSchema 核对生成模型的契约指纹与字段集合，避免生成代码偏离共享 schema。
 func TestGeneratedEnvelopeMatchesSchema(t *testing.T) {
 	schemaBytes, err := os.ReadFile("../../../contracts/agent/envelope-v1.schema.json")
 	if err != nil {
@@ -37,6 +38,7 @@ func TestGeneratedEnvelopeMatchesSchema(t *testing.T) {
 	}
 }
 
+// TestEnvelopeRetainsSafeIntegerBoundary 验证安全整数上限在 JSON 解码后保持精确，不发生浮点舍入。
 func TestEnvelopeRetainsSafeIntegerBoundary(t *testing.T) {
 	var envelope Envelope
 	if err := json.Unmarshal([]byte(`{"connectionEpoch":9007199254740991,"sequence":9007199254740991}`), &envelope); err != nil {

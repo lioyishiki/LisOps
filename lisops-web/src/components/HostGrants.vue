@@ -1,4 +1,5 @@
 <script setup lang="ts">
+// 主机范围授权入口：管理用户或角色可访问的主机，不替代角色的动作权限。
 import { onMounted, ref } from 'vue';
 import { request } from '../api/client';
 import { useOperation } from '../composables/operation';
@@ -18,6 +19,7 @@ const subjectType = ref<'user' | 'role'>('user');
 const subjectId = ref('');
 const basePath = `/hosts/${props.host.id}/grants`;
 
+/** 查询目标主机的现有资源范围授权。 */
 async function loadGrants(): Promise<void> {
   grants.value = await request(basePath, 'HostGrants');
 }
@@ -33,6 +35,7 @@ onMounted(() =>
   })
 );
 
+/** 为选定用户或角色授予主机范围，成功后重新读取授权列表。 */
 function addGrant(): void {
   void execute(async () => {
     await request(basePath, 'HostGrant', {
@@ -48,6 +51,7 @@ function addGrant(): void {
   });
 }
 
+/** 撤销指定主机授权，并读取服务端最新列表。 */
 function removeGrant(grant: HostGrant): void {
   void execute(async () => {
     await request(`${basePath}/${grant.id}`, 'NullResult', { method: 'DELETE' });
@@ -56,6 +60,7 @@ function removeGrant(grant: HostGrant): void {
   });
 }
 
+/** 将授权主体 ID 显示为用户或角色名称，无可见名称时保留 ID。 */
 function subjectLabel(grant: HostGrant): string {
   if (grant.userId)
     return users.value.find((user) => user.id === grant.userId)?.username ?? grant.userId;

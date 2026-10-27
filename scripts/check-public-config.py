@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reject workstation details and concrete service configuration in public files."""
+"""公开配置扫描入口：拒绝本机路径、私网地址和写死的依赖服务配置。"""
 
 import argparse
 import ipaddress
@@ -26,6 +26,15 @@ ARTIFACT_HOSTS = {"pypi.org": "/pypi/", "files.pythonhosted.org": "/packages/",
 
 
 def official_artifact_reference(relative_path: str, assignment: str) -> bool:
+    """仅允许锁定清单中的官方依赖下载或受限赞助链接，拒绝夹带认证信息。
+
+    Args:
+        relative_path: 当前被扫描文件相对于扫描根目录的路径，仅用于规则判断和报告定位。
+        assignment: 待判断的完整依赖地址赋值文本。
+
+    Returns:
+        文件在锁定白名单且地址属于允许的官方制品或受限赞助链接时为 True。
+    """
     if relative_path not in ARTIFACT_LOCKS:
         return False
     match = re.search(r'https://[^\s\"\'<>]+', assignment)
@@ -41,6 +50,14 @@ def official_artifact_reference(relative_path: str, assignment: str) -> bool:
 
 
 def private_addresses(content: str) -> bool:
+    """解析文本中的 IPv4 地址，判断是否落入私有网络范围。
+
+    Args:
+        content: 待扫描的公开文件文本。
+
+    Returns:
+        文本包含任意 RFC 1918 私有 IPv4 地址时为 True。
+    """
     for candidate in IPV4.findall(content):
         try:
             address = ipaddress.ip_address(candidate)
@@ -52,6 +69,15 @@ def private_addresses(content: str) -> bool:
 
 
 def inspect_configuration(relative_path: str, content: str) -> list[str]:
+    """按公开文件类型检查环境泄漏风险，仅返回原因代码。
+
+    Args:
+        relative_path: 当前被扫描文件相对于扫描根目录的路径，仅用于规则判断和报告定位。
+        content: 待扫描文件的 UTF-8 文本。
+
+    Returns:
+        本机路径、私网地址和写死依赖端点等规则命中的原因码列表。
+    """
     reasons = []
     local_deployment = relative_path.startswith("deploy/local/")
     if DRIVE_PATH.search(content):
@@ -69,6 +95,14 @@ def inspect_configuration(relative_path: str, content: str) -> list[str]:
 
 
 def negative_self_test() -> dict:
+    """构造临时违规配置，确认实际扫描入口拒绝它并清理夹具。
+
+    Returns:
+        真实子进程退出码、命中规则和临时文件清理状态。
+
+    Raises:
+        subprocess.TimeoutExpired: 配置扫描子进程在三十秒内没有完成。
+    """
     fixture = ROOT / ".build/security-negative" / f"config-{uuid.uuid4().hex}.yaml"
     report_path = fixture.with_suffix(".report.json")
     fixture.parent.mkdir(parents=True, exist_ok=True)
@@ -89,6 +123,11 @@ def negative_self_test() -> dict:
 
 
 def main() -> None:
+    """选择待扫描文本，执行配置检查并将脱敏报告写入指定位置。
+
+    Raises:
+        SystemExit: 扫描结果或负例自检没有通过，以退出码一结束。
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--directory", type=Path)

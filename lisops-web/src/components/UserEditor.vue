@@ -1,4 +1,5 @@
 <script setup lang="ts">
+// 用户编辑入口：创建账号或更新启用状态与角色分配，提交后清除表单密码。
 import { reactive } from 'vue';
 import { request } from '../api/client';
 import { useOperation } from '../composables/operation';
@@ -16,6 +17,7 @@ const form = reactive({
   roleIds: [...(props.user?.roleIds ?? [])]
 });
 
+/** 创建用户或更新其启用状态及角色，成功提交后清除表单密码。 */
 function saveUser(): void {
   void execute(async () => {
     if (props.user)

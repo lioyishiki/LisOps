@@ -17,6 +17,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 
+/** 验证主机业务在越权、缺失或重复成员时先拒绝而不产生写入。 */
 class HostServiceTest {
     private final HostRepository hosts = mock(HostRepository.class);
     private final HostGroupRepository groups = mock(HostGroupRepository.class);
@@ -25,6 +26,7 @@ class HostServiceTest {
     private final AuditWriter audit = mock(AuditWriter.class);
     private final HostService service = new HostService(hosts, groups, grants, access, audit);
 
+    /** 验证混有越权主机的批次不会写入任何成员或成功审计。 */
     @Test
     void mixedScopeBatchIsRejectedBeforeAnyMutationOrSuccessAudit() {
         UUID first = UUID.randomUUID();
@@ -41,6 +43,7 @@ class HostServiceTest {
         verifyNoInteractions(audit, grants);
     }
 
+    /** 验证重复主机在锁定与仓储访问前即被拒绝。 */
     @Test
     void duplicateBatchIdsAreRejectedBeforeLocks() {
         UUID hostId = UUID.randomUUID();
@@ -52,6 +55,7 @@ class HostServiceTest {
         verifyNoInteractions(hosts, groups, grants, audit);
     }
 
+    /** 验证删除或缺失成员导致整批请求停止且不产生写入。 */
     @Test
     void deletedOrMissingBatchMemberPreventsAllWrites() {
         UUID hostId = UUID.randomUUID();
@@ -64,6 +68,7 @@ class HostServiceTest {
         verifyNoInteractions(audit, grants);
     }
 
+    /** 验证主机资源越权时不会调用更新、分组或审计写入。 */
     @Test
     void unauthorizedUpdateDoesNotReachTheMutation() {
         UUID hostId = UUID.randomUUID();

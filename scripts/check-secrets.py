@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reject high-confidence secrets in Git index text or an explicit directory."""
+"""敏感信息扫描入口：检查 Git 暂存文本或指定目录中的高置信度凭据。"""
 
 import argparse
 import base64
@@ -22,10 +22,27 @@ ASSIGNMENT = re.compile(r'''(?im)^\s*["']?(?:[A-Z0-9_.-]*[_-])?(?:password|passw
 
 
 def is_placeholder(assigned: str) -> bool:
+    """识别允许公开的环境变量引用和凭据占位符。
+
+    Args:
+        assigned: 凭据赋值规则匹配到的原始字符串值。
+
+    Returns:
+        值属于环境引用、替换占位符或明确未配置标记时为 True。
+    """
     return assigned.startswith(("${", "<", "CHANGE_ME", "REPLACE_ME", "YOUR_")) or assigned in {"NOT_IMPLEMENTED", "NOT_CONFIGURED"}
 
 
 def inspect_secrets(relative_path: str, content: str) -> list[str]:
+    """匹配令牌、私钥和明文凭据赋值，只返回命中的规则名称。
+
+    Args:
+        relative_path: 当前被扫描文件相对于扫描根目录的路径，仅用于规则判断和报告定位。
+        content: 待匹配高置信度凭据规则的文件文本。
+
+    Returns:
+        命中的令牌、私钥或明文赋值规则名称，不包含匹配原文。
+    """
     reasons = [reason for reason, pattern in TOKEN_PATTERNS.items() if pattern.search(content)]
     if any(not is_placeholder(match[1]) for match in ASSIGNMENT.finditer(content)):
         reasons.append("HARDCODED_CREDENTIAL_ASSIGNMENT")
@@ -33,6 +50,14 @@ def inspect_secrets(relative_path: str, content: str) -> list[str]:
 
 
 def negative_self_test() -> dict:
+    """使用合成凭据验证扫描入口确实拒绝违规文本，并清理临时文件。
+
+    Returns:
+        合成令牌被拒绝的退出码、原因列表和临时文件清理状态。
+
+    Raises:
+        subprocess.TimeoutExpired: 敏感信息扫描子进程在三十秒内没有完成。
+    """
     fixture = ROOT / ".build/security-negative" / f"secret-{uuid.uuid4().hex}.txt"
     report_path = fixture.with_suffix(".report.json")
     fixture.parent.mkdir(parents=True, exist_ok=True)
@@ -53,6 +78,11 @@ def negative_self_test() -> dict:
 
 
 def main() -> None:
+    """解析扫描来源，执行敏感信息检查并按报告结果设置退出状态。
+
+    Raises:
+        SystemExit: 扫描发现凭据，或负例自检未达到预期拒绝结果。
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--directory", type=Path)

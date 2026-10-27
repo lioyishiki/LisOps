@@ -1,4 +1,5 @@
 #Requires -Version 7.0
+# MinIO 本地构建入口：校验锁定源码与依赖，在独立目录构建镜像并按归属清理临时文件。
 [CmdletBinding()]
 param(
     [string]$Image = 'lisops/minio:RELEASE.2025-10-15T17-29-55Z-local',
@@ -23,6 +24,7 @@ $succeeded = $false
 $workRoot = $null
 $workRootCreated = $false
 
+# 校验锁定摘要格式并核对文件 SHA-256，拒绝损坏或被替换的构建输入。
 function Assert-Hash([string]$Path, [string]$Expected, [string]$Name) {
     if ($Expected -notmatch '^[a-f0-9]{64}$') { throw "Invalid checksum in lock: $Name" }
     if ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() -cne $Expected) {
@@ -30,20 +32,23 @@ function Assert-Hash([string]$Path, [string]$Expected, [string]$Name) {
     }
 }
 
+# 创建输出目录并以 UTF-8 保存构建记录。
 function Write-Json([string]$Path, $Value) {
     $parent = Split-Path -Parent ([IO.Path]::GetFullPath($Path))
     [void][IO.Directory]::CreateDirectory($parent)
     $Value | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $Path -Encoding utf8NoBOM
 }
 
+# 查找真实外部程序，优先选用 Windows 可执行文件。
 function Resolve-Executable([string]$Name) {
     $candidates = @(Get-Command $Name -CommandType Application -ErrorAction Stop)
-    # Windows Docker can expose both docker.exe and an extensionless shell wrapper.
+    # Windows 可能同时存在 Docker 可执行文件与无扩展名脚本，优先使用可执行文件。
     $command = $candidates | Where-Object { [IO.Path]::GetExtension($_.Source) -ieq '.exe' } | Select-Object -First 1
     if (-not $command) { $command = $candidates | Select-Object -First 1 }
     return [string]$command.Source
 }
 
+# 在统一构建预算内执行工具，保存阶段日志并确保进程资源被释放。
 function Invoke-Tool([string]$Executable, [string[]]$Arguments, [string]$Stage) {
     $remaining = [int][Math]::Floor(($TimeoutSeconds - $timer.Elapsed.TotalSeconds) * 1000)
     if ($remaining -le 0) { throw 'Build exceeded its time budget.' }
@@ -74,7 +79,7 @@ function Invoke-Tool([string]$Executable, [string[]]$Arguments, [string]$Stage) 
         }
         if ($timedOut) { throw "Build exceeded its time budget during: $Stage" }
         if ($process.ExitCode -ne 0) {
-            # Inputs prohibit credentials in proxy URLs; logs contain only public build inputs.
+            # 入口已拒绝代理 URL 中的凭据，此处日志仅包含公开构建输入。
             $tail = $stderr.Substring([Math]::Max(0, $stderr.Length - 3000)).Trim()
             throw "$Stage failed (exit $($process.ExitCode)). $tail"
         }
@@ -82,10 +87,12 @@ function Invoke-Tool([string]$Executable, [string[]]$Arguments, [string]$Stage) 
     } finally { $process.Dispose() }
 }
 
+# 将显式 Docker 目标参数传递给受时间预算控制的工具调用。
 function Invoke-Docker([string[]]$Arguments, [string]$Stage) {
     return Invoke-Tool $script:dockerExecutable ($script:dockerArguments + $Arguments) $Stage
 }
 
+# 归一并校验路径位于本轮隔离构建目录内，防止输入逃逸。
 function Assert-WithinBuild([string]$Path) {
     $full = [IO.Path]::GetFullPath($Path)
     if (-not $full.StartsWith($workRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
@@ -94,6 +101,7 @@ function Assert-WithinBuild([string]$Path) {
     return $full
 }
 
+# 允许增加依赖校验和，但拒绝修改或删除上游已有的 go.sum 条目。
 function Assert-SumExtension([string]$OriginalPath, [string]$ResolvedPath) {
     $original = @(Get-Content -LiteralPath $OriginalPath | Where-Object { $_.Trim() })
     $resolved = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -121,8 +129,7 @@ try {
     }
     $lockText = Get-Content -LiteralPath $LockFile -Raw
     $lock = $lockText | ConvertFrom-Json
-    # ConvertFrom-Json can deserialize ISO timestamps as DateTime. Read this
-    # build-version string verbatim on all PowerShell 7 releases.
+    # JSON 反序列化可能将时间戳转成 DateTime；直接保留版本原文，避免不同 PowerShell 版本改变值。
     $lockDocument = [Text.Json.JsonDocument]::Parse($lockText)
     try { $lock.version = $lockDocument.RootElement.GetProperty('version').GetString() }
     finally { $lockDocument.Dispose() }
@@ -214,8 +221,7 @@ try {
     Assert-Hash (Join-Path $moduleSourceRoot 'go.sum') $lock.goSumSha256 'source go.sum'
     Assert-Hash (Join-Path $moduleSourceRoot 'LICENSE') $lock.licenseSha256 'source LICENSE'
 
-    # Module-cache source is intentionally read-only. Work only on a private copy;
-    # Go may add authenticated missing checksums without modifying the cache.
+    # 模块缓存源码保持只读；只在独立副本中补充已认证的缺失校验和，避免污染缓存。
     $sourceRoot = Join-Path $workRoot 'source'
     Copy-Item -LiteralPath $moduleSourceRoot -Destination $sourceRoot -Recurse -Force
     Get-ChildItem -LiteralPath $sourceRoot -Recurse -File -Force | ForEach-Object { $_.IsReadOnly = $false }
@@ -300,7 +306,7 @@ try {
     $buildInfo.status = 'verified'
     Write-Json $DependencyManifestPath $dependencies
 
-    # Remove only the exact new directory created by this invocation, after rechecking ownership.
+    # 删除前重新核验归属，仅清理本次调用新建的精确构建目录。
     $resolvedRoot = (Resolve-Path -LiteralPath $workRoot).Path
     $rootItem = Get-Item -LiteralPath $resolvedRoot -Force
     $savedMarker = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json

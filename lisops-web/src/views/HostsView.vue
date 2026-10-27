@@ -1,4 +1,5 @@
 <script setup lang="ts">
+// 主机资产入口：管理筛选分页、资产编辑、批量分组、资源授权与注册凭证。
 import { computed, onMounted, reactive, ref, shallowRef } from 'vue';
 import { queryString, request } from '../api/client';
 import DialogPanel from '../components/DialogPanel.vue';
@@ -35,6 +36,7 @@ const hasCredentialAction = computed(() =>
   ['credential:issue', 'credential:read', 'credential:revoke'].some(can)
 );
 
+/** 查询当前资产页，修正越界页码，并清除不再适用的批量选择。 */
 async function loadHosts(): Promise<void> {
   hosts.value = await request('/hosts' + queryString({ ...filters, page: page.value }), 'HostPage');
   const lastPage = Math.max(1, Math.ceil(hosts.value.total / hosts.value.size));
@@ -45,6 +47,7 @@ async function loadHosts(): Promise<void> {
   selectedIds.value = [];
 }
 
+/** 加载主机列表，并在有权限时同步分组选项。 */
 async function loadPage(): Promise<void> {
   await loadHosts();
   if (can('group:read')) groups.value = await request('/host-groups', 'HostGroups');
@@ -52,16 +55,19 @@ async function loadPage(): Promise<void> {
 
 onMounted(() => execute(loadPage));
 
+/** 应用当前筛选条件，并从第一页重新读取列表。 */
 function applyFilters(): void {
   page.value = 1;
   void execute(loadHosts);
 }
 
+/** 切换列表页码，并按照当前筛选条件重新查询。 */
 function changePage(nextPage: number): void {
   page.value = nextPage;
   void execute(loadHosts);
 }
 
+/** 关闭主机编辑框并刷新资产与分组选项。 */
 function savedHost(): void {
   editor.value = null;
   void execute(async () => {
@@ -70,6 +76,7 @@ function savedHost(): void {
   });
 }
 
+/** 按已确认目标与版本删除资产，避免覆盖并发变更。 */
 function deleteHost(): void {
   const host = deleteTarget.value;
   if (!host) return;
@@ -83,6 +90,7 @@ function deleteHost(): void {
   });
 }
 
+/** 携带每台主机的版本批量调整分组；分组变更不改变主机授权。 */
 function batchMove(): void {
   void execute(async () => {
     const selection = hosts.value.items.filter((host) => selectedIds.value.includes(host.id));
@@ -98,6 +106,7 @@ function batchMove(): void {
   });
 }
 
+/** 将分组 ID 转成可见名称，未分组与无法解析的 ID 分别展示。 */
 function groupLabel(groupId: string | null): string {
   return groupId ? (groups.value.find((group) => group.id === groupId)?.name ?? groupId) : '未分组';
 }

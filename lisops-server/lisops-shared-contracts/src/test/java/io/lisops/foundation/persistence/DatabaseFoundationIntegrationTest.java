@@ -27,11 +27,17 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+/** 使用真实 PostgreSQL 验证迁移并发与权限、校验漂移、分页、事务及乐观锁。 */
 class DatabaseFoundationIntegrationTest {
     private RuntimeProperties.Database database;
     private String schema;
     @TempDir Path migrationDirectory;
 
+    /**
+     * 为每例创建唯一 schema 并仅授予运行账号必要表和序列权限。
+     *
+     * @throws SQLException 数据库连接、迁移或咨询锁操作失败
+     */
     @BeforeEach void prepareSchema() throws SQLException {
         schema = "test_" + UUID.randomUUID().toString().replace("-", "");
         database = new RuntimeProperties.Database(true, true, required("LISOPS_TEST_DB_URL"),
@@ -48,6 +54,11 @@ class DatabaseFoundationIntegrationTest {
         }
     }
 
+    /**
+     * 仅删除本例唯一 schema，释放真实数据库夹具。
+     *
+     * @throws SQLException 数据库连接、迁移或咨询锁操作失败
+     */
     @AfterEach void removeSchema() throws SQLException {
         if (database == null) return;
         try (Connection connection = migrationConnection(); var statement = connection.createStatement()) {
@@ -55,16 +66,21 @@ class DatabaseFoundationIntegrationTest {
         }
     }
 
+    /**
+     * 验证首次迁移、重复无操作及运行账号禁止建表改表。
+     *
+     * @throws SQLException 数据库连接、迁移或咨询锁操作失败
+     */
     @Test void emptyMigrationIsRepeatableAndRuntimeCannotPerformDdl() throws SQLException {
         try (HikariDataSource migrations = migrations()) {
             SchemaMigrator migrator = new SchemaMigrator(database);
-            assertThat(migrator.migrate(migrations)).isEqualTo(2);
+            assertThat(migrator.migrate(migrations)).isEqualTo(3);
             assertThat(migrator.migrate(migrations)).isZero();
         }
         try (Connection runtime = runtimeConnection(); var statement = runtime.createStatement()) {
             statement.execute("SET search_path TO " + schema);
             try (var rows = statement.executeQuery("SELECT count(*) FROM flyway_schema_history WHERE success")) {
-                rows.next(); assertThat(rows.getInt(1)).isEqualTo(2);
+                rows.next(); assertThat(rows.getInt(1)).isEqualTo(3);
             }
             assertThatThrownBy(() -> statement.execute("CREATE TABLE forbidden (id integer)"))
                     .isInstanceOf(SQLException.class).extracting(failure -> ((SQLException) failure).getSQLState()).isEqualTo("42501");
@@ -73,16 +89,26 @@ class DatabaseFoundationIntegrationTest {
         }
     }
 
+    /**
+     * 验证并发启动只执行每条迁移一次，历史记录无重复。
+     *
+     * @throws Exception 临时迁移文件读写或并发迁移等待失败
+     */
     @Test void concurrentMigrationsCreateOnlyOneHistoryRow() throws Exception {
         try (HikariDataSource migrations = migrations(); var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             var first = executor.submit(() -> new SchemaMigrator(database).migrate(migrations));
             var second = executor.submit(() -> new SchemaMigrator(database).migrate(migrations));
-            assertThat(first.get(15, TimeUnit.SECONDS) + second.get(15, TimeUnit.SECONDS)).isEqualTo(2);
+            assertThat(first.get(15, TimeUnit.SECONDS) + second.get(15, TimeUnit.SECONDS)).isEqualTo(3);
             JdbcTemplate jdbc = new JdbcTemplate(migrations);
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM " + schema + ".flyway_schema_history WHERE success", Integer.class)).isEqualTo(2);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM " + schema + ".flyway_schema_history WHERE success", Integer.class)).isEqualTo(3);
         }
     }
 
+    /**
+     * 修改独立迁移副本以验证校验漂移被拒绝且已有数据保留。
+     *
+     * @throws Exception 临时迁移文件读写或并发迁移等待失败
+     */
     @Test void checksumDriftIsRejectedWithoutDeletingExistingRows() throws Exception {
         Path migration = migrationDirectory.resolve("V1__foundation_schema.sql");
         Files.write(migration, new ClassPathResource("db/migration/V1__foundation_schema.sql").getContentAsByteArray());
@@ -98,6 +124,11 @@ class DatabaseFoundationIntegrationTest {
         }
     }
 
+    /**
+     * 持有迁移咨询锁，验证竞争者在配置预算内明确失败。
+     *
+     * @throws SQLException 数据库连接、迁移或咨询锁操作失败
+     */
     @Test void heldAdvisoryLockFailsWithinConfiguredBudget() throws SQLException {
         try (HikariDataSource migrations = migrations(); Connection held = migrations.getConnection();
              var statement = held.prepareStatement("SELECT pg_advisory_lock(?)")) {
@@ -110,6 +141,7 @@ class DatabaseFoundationIntegrationTest {
         }
     }
 
+    /** 验证真实参数化分页、排序拒绝、成对写入回滚及旧版本更新冲突。 */
     @Test void parameterizedPagingTransactionAndOptimisticLockUseRealPostgres() {
         RuntimeProperties properties = new RuntimeProperties("control-plane", "db-test", "test",
                 new RuntimeProperties.Http("http.invalid", 443), database,
@@ -136,10 +168,15 @@ class DatabaseFoundationIntegrationTest {
                     FoundationRecord updated = service.page(new FoundationRecordService.PageRequest(1, 1, "id")).records().getFirst();
                     assertThat(updated.getLabel()).isEqualTo("first-wins");
                     assertThat(updated.getVersion()).isEqualTo(original.getVersion() + 1);
-                    assertThat(context.getBean(SchemaVersionRepository.class).currentVersion()).isEqualTo("2");
+                    assertThat(context.getBean(SchemaVersionRepository.class).currentVersion()).isEqualTo("3");
                 });
     }
 
+    /**
+     * 创建仅用于本例迁移账号的短期连接池。
+     *
+     * @return 使用当前独立测试 schema 迁移账号的短期 Hikari 连接池
+     */
     private HikariDataSource migrations() {
         HikariConfig pool = new HikariConfig();
         pool.setJdbcUrl(database.url()); pool.setUsername(database.migrationUsername());
@@ -148,16 +185,41 @@ class DatabaseFoundationIntegrationTest {
         return new HikariDataSource(pool);
     }
 
+    /**
+     * 以独立迁移身份建立数据库连接，供 schema 准备与清理。
+     *
+     * @return 以独立迁移账号建立的 JDBC 连接，调用方负责关闭
+     * @throws SQLException 数据库连接、迁移或咨询锁操作失败
+     */
     private Connection migrationConnection() throws SQLException {
         return DriverManager.getConnection(database.url(), database.migrationUsername(), database.migrationPassword());
     }
 
+    /**
+     * 以受限运行身份建立数据库连接，验证实际权限边界。
+     *
+     * @return 以受限运行账号建立的 JDBC 连接，调用方负责关闭
+     * @throws SQLException 数据库连接、迁移或咨询锁操作失败
+     */
     private Connection runtimeConnection() throws SQLException {
         return DriverManager.getConnection(database.url(), database.username(), database.password());
     }
 
+    /**
+     * 按 SQL 标识符规则双引号转义测试账号，避免拼接歧义。
+     *
+     * @param identifier 需要按 SQL 标识符规则转义的测试账号名
+     * @return 采用双引号转义并包裹的 SQL 标识符文本
+     */
     private static String identifier(String identifier) { return "\"" + identifier.replace("\"", "\"\"") + "\""; }
 
+    /**
+     * 读取必需数据库集成配置，缺失时失败且不输出秘密。
+     *
+     * @param name 需要读取且必须存在的外部集成测试环境变量名称
+     * @return 指定集成环境变量的非空值，不会回显该值到错误消息
+     * @throws IllegalStateException 真实数据库集成所需环境变量缺失或为空白
+     */
     private static String required(String name) {
         String configured = System.getenv(name);
         if (configured == null || configured.isBlank()) throw new IllegalStateException("Required integration environment: " + name);

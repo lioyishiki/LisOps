@@ -20,11 +20,13 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+/** 验证恢复清单时效、严格数字类型、独立证明、历史防重放和签名发布。 */
 class RecoveryManifestTest {
     private static final Instant NOW = Instant.parse("2026-10-25T00:00:00Z");
     private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
     @TempDir Path directory;
 
+    /** 验证有效清单被接受，缺失元数据、过期、未来生效和非规范标识均拒绝。 */
     @Test void activationRequiresFreshCanonicalNonceAndStrictMonotonicMetadata() {
         ObjectNode valid = manifest();
         RecoveryManifest.validate(valid, null, CLOCK);
@@ -43,9 +45,14 @@ class RecoveryManifestTest {
         assertThatThrownBy(() -> RecoveryManifest.validate(floating, null, CLOCK)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    /**
+     * 验证水位与 schema 只接受范围内整数，字符串、浮点和溢出值不能被转换后放行。
+     *
+     * @throws Exception 恢复测试材料的 JSON 编解码、签名或临时文件操作失败
+     */
     @Test void epochAndSchemaVersionsRejectCoercibleOrOverflowingNumbers() throws Exception {
         ObjectNode valid = manifest();
-        for (String encoded : List.of("\"0\"", "0.5", "-1", "9223372036854775808", "null")) {
+        for (String encoded : List.of("\"0\"", "0.5", "-1", "9007199254740991", "9223372036854775807", "9223372036854775808", "null")) {
             ObjectNode changed = valid.deepCopy();
             changed.set("epochHighWaterH", RecoverySigning.JSON.readTree(encoded));
             assertThatThrownBy(() -> RecoveryManifest.validate(changed, null, CLOCK)).isInstanceOf(IllegalArgumentException.class);
@@ -55,9 +62,10 @@ class RecoveryManifestTest {
             changed.set("schemaVersion", RecoverySigning.JSON.readTree(encoded));
             assertThatThrownBy(() -> RecoveryManifest.validate(changed, null, CLOCK)).isInstanceOf(IllegalArgumentException.class);
         }
-        RecoveryManifest.validate(valid.put("epochHighWaterH", Long.MAX_VALUE), null, CLOCK);
+        RecoveryManifest.validate(valid.put("epochHighWaterH", 9007199254740990L), null, CLOCK);
     }
 
+    /** 验证首次激活不论闸门状态都要求账户、角色与授权证明范围为空。 */
     @Test void initialActivationRequiresAnEmptyProofScopeWhetherClosedOrOpen() {
         for (boolean open : List.of(false, true)) {
             ObjectNode valid = manifest().put("businessOpen", open);
@@ -76,6 +84,26 @@ class RecoveryManifestTest {
         }
     }
 
+    /** 验证恢复备份必须显式声明全部独立停流与高水位覆盖证明。 */
+    @Test void restoredBackupRequiresSignedIndependentFreezeCoverageBeforeFloorRepair() {
+        var previousManifest=manifest();
+        var previous=new TrustedRecovery.Snapshot(new TrustedRecovery.Current(previousManifest.path("recoveryGeneration").asText(),1),previousManifest,"a".repeat(64));
+        var candidate=manifest().put("revision",2).put("previousManifestSha256","a".repeat(64));
+        for (String field:List.of("trafficClosed","writersFenced","highWaterIndependent","epochCoverageComplete")) candidate.put(field,true);
+        RecoveryManifest.validate(candidate,previous,CLOCK);
+        for (String field:List.of("trafficClosed","writersFenced","highWaterIndependent","epochCoverageComplete")) {
+            var missing=candidate.deepCopy();missing.remove(field);
+            assertThatThrownBy(()->RecoveryManifest.validate(missing,previous,CLOCK)).isInstanceOf(IllegalArgumentException.class);
+            var denied=candidate.deepCopy().put(field,false);
+            assertThatThrownBy(()->RecoveryManifest.validate(denied,previous,CLOCK)).isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    /**
+     * 构造真实签名历史，验证旧清单标识和旧代际不能重放。
+     *
+     * @throws Exception 恢复测试材料的 JSON 编解码、签名或临时文件操作失败
+     */
     @Test void replayedNonceOrGenerationIsRejectedByRetainedHistory() throws Exception {
         var pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
         var properties = properties(pair.getPublic().getEncoded());
@@ -103,6 +131,11 @@ class RecoveryManifestTest {
         assertThat(RecoveryHistory.advance(properties, snapshot, fresh).manifestIds()).hasSize(3);
     }
 
+    /**
+     * 验证错配密钥被拒绝，并核对原子替换完整保留超过单次缓冲区的字节。
+     *
+     * @throws Exception 恢复测试材料的 JSON 编解码、签名或临时文件操作失败
+     */
     @Test void wrongSigningKeyIsRejectedAndAtomicReplacementPreservesExactBytes() throws Exception {
         var first = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
         var second = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
@@ -117,11 +150,22 @@ class RecoveryManifestTest {
         assertThat(Files.readAllBytes(destination)).isEqualTo(payload);
     }
 
+    /**
+     * 构造绑定临时目录与指定公钥的恢复安全配置。
+     *
+     * @param publicKey 用于构造可信恢复配置的 Ed25519 公钥编码字节
+     * @return 绑定指定恢复目录和可信公钥的安全配置
+     */
     private BrowserSecurityProperties properties(byte[] publicKey) {
         return new BrowserSecurityProperties(List.of("https://test.invalid"), false, SecuritySecrets.randomToken(), directory,
                 Base64.getEncoder().encodeToString(publicKey), "test-key");
     }
 
+    /**
+     * 构造五分钟有效、双人复核且证明范围为空的基准清单。
+     *
+     * @return 五分钟有效、双人复核且证明范围为空的基准恢复清单
+     */
     private ObjectNode manifest() {
         ObjectNode manifest = RecoverySigning.JSON.createObjectNode();
         manifest.put("schemaVersion", 1).put("manifestId", UUID.randomUUID().toString())

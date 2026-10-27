@@ -45,6 +45,7 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 
+/** 用隔离数据库验证主机授权范围、乐观锁和资产审计原子性。 */
 class HostPersistenceIntegrationTest {
     private final String generation = SecuritySecrets.randomToken();
     private final UUID userId = UUID.randomUUID();
@@ -56,6 +57,11 @@ class HostPersistenceIntegrationTest {
     private HostService hosts;
     private HostGroupService groups;
 
+    /**
+     * 建立随机隔离 schema、迁移结构并配置真实事务与测试身份。
+     *
+     * @throws Exception 隔离数据库的准备、清理或并发测试任务执行失败
+     */
     @BeforeEach void createIsolatedSchema() throws Exception {
         schema = "p03_hosts_" + UUID.randomUUID().toString().replace("-", "");
         try (Connection migration = migrationConnection(); var statement = migration.createStatement()) {
@@ -75,6 +81,11 @@ class HostPersistenceIntegrationTest {
         groups = context.getBean(HostGroupService.class);
     }
 
+    /**
+     * 关闭上下文和运行连接池，再仅移除本测试 schema。
+     *
+     * @throws Exception 隔离数据库的准备、清理或并发测试任务执行失败
+     */
     @AfterEach void removeIsolatedSchema() throws Exception {
         if (context != null) context.close();
         if (runtime != null) runtime.close();
@@ -84,6 +95,11 @@ class HostPersistenceIntegrationTest {
         }
     }
 
+    /**
+     * 验证各类地址资产保存为未注册状态，创建者获显式授权且公开视图无秘密。
+     *
+     * @throws Exception 隔离数据库的准备、清理或并发测试任务执行失败
+     */
     @Test void addressTypesPersistAsUnregisteredAssetsWithExplicitCreatorGrantAndNoSecrets() throws Exception {
         var json = new ObjectMapper().findAndRegisterModules();
         List<String> addresses = List.of("192.0.2.10", "2001:db8::10", "host-10.example.test");
@@ -102,6 +118,7 @@ class HostPersistenceIntegrationTest {
         assertThat(count("audit_events")).isEqualTo(6);
     }
 
+    /** 验证分页、组合过滤和分组统计均遵守资源范围并拒绝排序注入。 */
     @Test void authorizedPaginationAndCombinedFiltersPreserveScopeAndRejectSortingInjection() {
         HostTypes.Group group = groups.create(new HostTypes.GroupCreate("应用主机"));
         List<HostTypes.Host> created = new ArrayList<>();
@@ -129,6 +146,11 @@ class HostPersistenceIntegrationTest {
         assertThat(count("hosts")).isEqualTo(7);
     }
 
+    /**
+     * 验证相同版本的并发更新恰有一个成功，版本和成功审计各推进一次。
+     *
+     * @throws Exception 隔离数据库的准备、清理或并发测试任务执行失败
+     */
     @Test void concurrentUpdatesWithTheSameVersionHaveExactlyOneWinner() throws Exception {
         HostTypes.Host host = createHost("concurrent", "Original", "concurrent.example.test", null);
         var start = new CountDownLatch(1);
@@ -145,6 +167,7 @@ class HostPersistenceIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_events WHERE action='host:update'", Long.class)).isEqualTo(1);
     }
 
+    /** 验证非空分组不可删除，逻辑删除主机后成员关系解除。 */
     @Test void nonemptyGroupsRejectDeletionAndLogicalHostDeletionReleasesMembership() {
         HostTypes.Group group = groups.create(new HostTypes.GroupCreate("删除边界"));
         HostTypes.Host host = createHost("grouped", "Grouped", "grouped.example.test", group.id());
@@ -159,6 +182,7 @@ class HostPersistenceIntegrationTest {
         assertStatus(() -> groups.find(group.id()), HttpStatus.NOT_FOUND);
     }
 
+    /** 验证混合授权批次整体回滚，不改变版本、分组或审计数量。 */
     @Test void mixedAuthorizationBatchCannotChangeAnyMemberOrWriteSuccessAudit() {
         HostTypes.Host allowed = createHost("allowed", "Allowed", "allowed.example.test", null);
         HostTypes.Host forbidden = createHost("forbidden", "Forbidden", "forbidden.example.test", null);
@@ -173,6 +197,11 @@ class HostPersistenceIntegrationTest {
         assertThat(groups.find(target.id()).memberCount()).isZero();
     }
 
+    /**
+     * 注入审计失败，验证资产、创建者授权和权限版本全部回滚。
+     *
+     * @throws Exception 隔离数据库的准备、清理或并发测试任务执行失败
+     */
     @Test void rejectedAuditInsertionRollsBackHostUpdateAndCreationIncludingTheGrant() throws Exception {
         HostTypes.Host host = createHost("rollback", "Before update", "rollback.example.test", null);
         long auditBefore = count("audit_events");
@@ -191,6 +220,7 @@ class HostPersistenceIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT permission_version FROM iam_users WHERE id=?", Long.class, userId)).isEqualTo(permissionsBefore);
     }
 
+    /** 装配真实数据库事务和动态可见主机集合，模拟明确资源授权。 */
     private void configureTransactions() {
         context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("isolated-role", Map.of("lisops.role", "control-plane")));
@@ -210,33 +240,82 @@ class HostPersistenceIntegrationTest {
         context.refresh();
     }
 
+    /**
+     * 通过实际服务创建测试资产，并将新资产加入测试可见集合。
+     *
+     * @param identifier 主机资产唯一业务标识
+     * @param name 主机资产显示名称
+     * @param address 待验证或持久化的主机字面地址，不进行网络解析
+     * @param groupId 可选分组标识；null 表示不属于任何分组
+     * @return 未删除主机的公开资产资料、分组归属及当前版本
+     */
     private HostTypes.Host createHost(String identifier, String name, String address, UUID groupId) {
         HostTypes.Host created = hosts.create(new HostTypes.HostCreate(identifier, name, address, null, HostTypes.Platform.LINUX, groupId));
         visible.updateAndGet(previous -> { Set<UUID> granted = new HashSet<>(previous); granted.add(created.id()); return Set.copyOf(granted); });
         return created;
     }
 
+    /**
+     * 要求测试调用目标全部属于当前模拟资源范围。
+     *
+     * @param hostIds 本次操作必须完整验证的主机标识集合
+     * @throws ApiException 当前测试身份没有目标主机的显式授权
+     */
     private void requireVisible(Collection<UUID> hostIds) {
         if (!visible.get().containsAll(hostIds)) throw new ApiException("FORBIDDEN", "权限不足", HttpStatus.FORBIDDEN);
     }
 
+    /**
+     * 等待并发起跑信号，执行更新并返回成功或冲突状态。
+     *
+     * @param start 协调并发测试请求同时起跑的闭锁
+     * @param host 当前测试或业务读取到的带版本主机资料
+     * @param name 主机资产显示名称
+     * @return 更新成功时为 200；乐观锁等 API 拒绝时为该错误的 HTTP 状态码
+     * @throws InterruptedException 等待并发用例的起跑信号时线程被中断
+     */
     private int updateStatus(CountDownLatch start, HostTypes.Host host, String name) throws InterruptedException {
         start.await();
         try { hosts.update(host.id(), update(host, name)); return 200; }
         catch (ApiException conflict) { return conflict.status().value(); }
     }
 
+    /**
+     * 保留原主机版本和其他字段，构造名称变更请求。
+     *
+     * @param host 当前测试或业务读取到的带版本主机资料
+     * @param name 主机资产显示名称
+     * @return 保留原资产及版本、仅替换指定名称的更新请求
+     */
     private static HostTypes.HostUpdate update(HostTypes.Host host, String name) {
         return new HostTypes.HostUpdate(host.identifier(), name, host.address(), host.description(), host.platform(), host.groupId(), host.version());
     }
 
+    /**
+     * 构造按名称稳定升序排列的主机分页请求。
+     *
+     * @param page 从 1 开始的请求页码
+     * @param size 每页记录数，业务查询上限为 100
+     * @return 已冻结的主机分页、排序与组合过滤条件
+     */
     private static HostTypes.HostFilter filter(long page, int size) { return new HostTypes.HostFilter(page, size, "name", "asc", null, null, null); }
 
+    /**
+     * 断言业务调用抛出的 API 错误具有指定 HTTP 状态。
+     *
+     * @param operation 测试需要断言业务错误的待执行操作
+     * @param status 该业务拒绝路径预期返回的 HTTP 状态
+     */
     private static void assertStatus(Runnable operation, HttpStatus status) {
         assertThatThrownBy(operation::run).isInstanceOfSatisfying(ApiException.class,
                 failure -> assertThat(failure.status()).isEqualTo(status));
     }
 
+    /**
+     * 建立仅访问本次随机 schema 的运行身份连接池。
+     *
+     * @return 限定本测试随机 schema 的运行身份连接池
+     */
     private HikariDataSource runtimePool() {
         var configuration = new HikariConfig();
         configuration.setJdbcUrl(required("LISOPS_TEST_DB_URL"));
@@ -247,28 +326,60 @@ class HostPersistenceIntegrationTest {
         return new HikariDataSource(configuration);
     }
 
+    /**
+     * 读取隔离测试表当前记录数，用于验证无部分提交。
+     *
+     * @param table 由测试代码指定且位于当前隔离 schema 中的表名
+     * @return 当前隔离 schema 中指定测试表的记录数量
+     */
     private long count(String table) { return jdbc.queryForObject("SELECT count(*) FROM " + table, Long.class); }
 
+    /**
+     * 用显式测试迁移身份建立 schema 管理连接。
+     *
+     * @return 使用测试迁移身份的数据库连接，调用方负责关闭
+     * @throws Exception 隔离数据库的准备、清理或并发测试任务执行失败
+     */
     private Connection migrationConnection() throws Exception {
         return DriverManager.getConnection(required("LISOPS_TEST_DB_URL"), required("LISOPS_TEST_DB_MIGRATION_USERNAME"),
                 required("LISOPS_TEST_DB_MIGRATION_PASSWORD"));
     }
 
+    /**
+     * 校验运行用户名为合法标识符，再用于测试授权语句。
+     *
+     * @return 通过合法标识符校验的测试运行数据库用户名
+     * @throws IllegalArgumentException 测试运行数据库用户名不符合 SQL 标识符约束
+     */
     private String runtimeUsername() {
         String username = required("LISOPS_TEST_DB_USERNAME");
         if (!username.matches("[a-z][a-z0-9_]{0,62}")) throw new IllegalArgumentException("Test role must be an identifier");
         return username;
     }
 
+    /**
+     * 读取必需测试环境配置，缺失时直接失败。
+     *
+     * @param variable 必须存在且非空白的环境变量名称
+     * @return 指定必需测试环境变量的原始非空白值
+     * @throws IllegalStateException 用例所需的环境变量未配置或为空白
+     */
     private static String required(String variable) {
         String configured = System.getenv(variable);
         if (configured == null || configured.isBlank()) throw new IllegalStateException("Missing test environment: " + variable);
         return configured;
     }
 
+    /** 为隔离数据库测试提供真实事务管理器。 */
     @Configuration(proxyBeanMethods = false)
     @EnableTransactionManagement
     static class TransactionConfiguration {
+        /**
+         * 将测试数据源包装为真实 JDBC 事务管理器。
+         *
+         * @param jdbc 参与当前业务事务的 JDBC 数据库访问入口
+         * @return 基于测试数据源的真实 JDBC 事务管理器
+         */
         @Bean PlatformTransactionManager transactions(JdbcTemplate jdbc) { return new DataSourceTransactionManager(jdbc.getDataSource()); }
     }
 }

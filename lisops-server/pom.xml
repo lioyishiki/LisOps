@@ -16,6 +16,7 @@
     <artifactId>lisops-server</artifactId>
     <version>0.1.0-SNAPSHOT</version>
     <packaging>pom</packaging>
+    <name>LisOps 后端服务</name>
 
     <properties>
         <java.version>21</java.version>
@@ -28,6 +29,7 @@
         <project.build.outputTimestamp>2026-10-23T00:00:00Z</project.build.outputTimestamp>
     </properties>
 
+    <!-- 聚合入口：IDEA 只需导入本 POM，即可将以下服务展示为父工程下的模块。 -->
     <modules>
         <module>lisops-shared-contracts</module>
         <module>lisops-api-gateway</module>

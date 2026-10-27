@@ -12,6 +12,7 @@
     </parent>
 
     <artifactId>lisops-shared-contracts</artifactId>
+    <name>lisops-shared-contracts</name>
 
     <dependencies>
         <dependency>

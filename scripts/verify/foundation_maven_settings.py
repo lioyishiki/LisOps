@@ -1,4 +1,4 @@
-"""Select an explicitly supplied Maven mirror without copying its credentials."""
+"""从显式用户设置选择 Maven 镜像，不复制其中的认证内容。"""
 from pathlib import Path
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -7,11 +7,31 @@ from verify_infrastructure import VerificationFailure
 
 
 def setting_text(parent, name):
+    """读取忽略 XML 命名空间的可选设置文本，缺失时返回空字符串。
+
+    Args:
+        parent: 包含待查询字段的 Maven settings XML 元素。
+        name: XML 子字段的本地名称，不包含命名空间。
+
+    Returns:
+        去除首尾空白的字段文本；缺少字段或正文时为空字符串。
+    """
     node = parent.find("{*}" + name)
     return node.text.strip() if node is not None and node.text else ""
 
 
 def explicit_mirror_settings(source: Path):
+    """从用户显式设置选择唯一镜像，仅生成镜像路由并返回日志脱敏值，不复制认证内容。
+
+    Args:
+        source: 用户显式指定的 Maven settings 文件路径。
+
+    Returns:
+        只含镜像路由的 XML 文本与供日志脱敏使用的秘密值集合二元组。
+
+    Raises:
+        VerificationFailure: 无法读取设置、未选择唯一镜像，或镜像地址不满足允许的格式。
+    """
     try:
         settings = ET.parse(source).getroot()
     except (OSError, ET.ParseError):

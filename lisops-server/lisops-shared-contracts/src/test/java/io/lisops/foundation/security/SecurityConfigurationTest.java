@@ -18,17 +18,20 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
+/** 验证自动配置存在时浏览器服务仍使用平台限制后的同一份 Sa-Token 配置。 */
 class SecurityConfigurationTest {
     private SaTokenConfig previousConfiguration;
     private StpLogic previousDefaultLogic;
     private Map<String, StpLogic> previousLogics;
 
+    /** 在每例测试前保存 Sa-Token 全局配置和登录逻辑，避免交叉污染。 */
     @BeforeEach void saveSaTokenGlobals() {
         previousConfiguration = SaManager.config;
         previousDefaultLogic = StpUtil.stpLogic;
         previousLogics = new HashMap<>(SaManager.stpLogicMap);
     }
 
+    /** 恢复原有全局配置及逻辑映射，不让本例影响其它测试。 */
     @AfterEach void restoreSaTokenGlobals() {
         SaManager.config = previousConfiguration;
         StpUtil.stpLogic = previousDefaultLogic;
@@ -36,7 +39,13 @@ class SecurityConfigurationTest {
         SaManager.stpLogicMap.putAll(previousLogics);
     }
 
-    // Cases cover both browser roles and their production/local cookie names with starter defaults present.
+    // 覆盖两个浏览器角色及生产、本地 Cookie 名，并保留自动配置默认值以验证覆盖关系。
+    /**
+     * 覆盖两个浏览器角色及两种模式，验证平台主配置覆盖不安全自动配置默认值。
+     *
+     * @param role 允许的服务角色，用于环境隔离的注册或测试配置
+     * @param localHttp 是否使用显式本地回环 HTTP 测试模式
+     */
     @ParameterizedTest
     @CsvSource({"control-plane,false", "api-gateway,false", "control-plane,true", "api-gateway,true"})
     void starterAndSessionLogicUseTheSameRestrictiveConfiguration(String role, boolean localHttp) {
@@ -61,6 +70,14 @@ class SecurityConfigurationTest {
                 });
     }
 
+    /**
+     * 构造含冲突框架默认值的属性集，验证平台配置优先级。
+     *
+     * @param role 允许的服务角色，用于环境隔离的注册或测试配置
+     * @param localHttp 是否使用显式本地回环 HTTP 测试模式
+     * @param origin 必须精确匹配允许列表的浏览器来源
+     * @return 同时包含平台安全属性和故意冲突框架默认项的独立配置数组
+     */
     private static String[] browserSettings(String role, boolean localHttp, String origin) {
         return new String[]{"lisops.role=" + role,
                 "lisops.security.allowed-origins[0]=" + origin,
@@ -73,6 +90,12 @@ class SecurityConfigurationTest {
                 "sa-token.is-share=true", "sa-token.is-print=true", "sa-token.is-log=true"};
     }
 
+    /**
+     * 核对 Cookie 来源、期限和禁用项，防止未来恢复宽松认证行为。
+     *
+     * @param configuration 应与平台主 Bean 一致的 Sa-Token 配置
+     * @param properties 精确来源、Cookie 策略及外部可信恢复配置
+     */
     private static void assertRestrictiveConfiguration(SaTokenConfig configuration, BrowserSecurityProperties properties) {
         assertThat(configuration.getTokenName()).isEqualTo(properties.sessionCookie());
         assertThat(configuration.getTimeout()).isEqualTo(28800);

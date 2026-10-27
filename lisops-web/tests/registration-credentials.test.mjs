@@ -1,3 +1,4 @@
+// 一次性注册凭证回归测试：验证页面与资产切换后旧异步响应不会重新展示秘密。
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, afterEach, before, beforeEach, test } from 'node:test';
@@ -15,6 +16,7 @@ let dialog;
 const originalDocument = globalThis.document;
 const originalWindow = globalThis.window;
 
+/** 编译真实凭证组件脚本，加载操作状态和请求实现。 */
 before(async () => {
     compiler = await createServer({
         configFile: false,
@@ -34,20 +36,24 @@ before(async () => {
     }).outputText;
 });
 
+/** 为每个用例创建独立的文档与窗口事件源。 */
 beforeEach(() => {
     globalThis.document = Object.assign(new EventTarget(), { hidden: false });
     globalThis.window = new EventTarget();
 });
+/** 卸载对话框并恢复原始浏览器环境。 */
 afterEach(() => {
     dialog?.unmount();
     dialog = undefined;
     globalThis.document = originalDocument;
     globalThis.window = originalWindow;
 });
+/** 关闭组件编译服务器。 */
 after(async () => {
     await compiler.close();
 });
 
+/** 创建指定标识的合成主机资产。 */
 function host(id = 'synthetic-host') {
     return {
         id, identifier: id, name: id, address: 'example.invalid', description: '',
@@ -56,6 +62,7 @@ function host(id = 'synthetic-host') {
     };
 }
 
+/** 创建签发结果样本，秘密只用于验证展示生命周期。 */
 function issuedCredential() {
     return {
         metadata: {
@@ -67,6 +74,7 @@ function issuedCredential() {
     };
 }
 
+/** 将可控请求替身注入真实凭证组件，其余逻辑仍使用项目实现。 */
 function componentWithTransport(request) {
     const imports = {
         vue,
@@ -75,6 +83,7 @@ function componentWithTransport(request) {
         '../composables/session': { useSession: () => ({ can: () => true }) }
     };
     const module = { exports: {} };
+    /** 解析组件允许的模块依赖，拒绝意外导入。 */
     const requireModule = (specifier) => {
         if (specifier.endsWith('.vue')) return {};
         assert.ok(specifier in imports, `Unexpected component import: ${specifier}`);
@@ -84,6 +93,7 @@ function componentWithTransport(request) {
     return { ...module.exports.default, render: () => null };
 }
 
+/** 挂载真实凭证组件，提供可延迟完成的签发响应。 */
 function mountDialog() {
     let resolveIssuance;
     const issuanceResponse = new Promise((resolve) => { resolveIssuance = resolve; });
@@ -108,22 +118,26 @@ function mountDialog() {
     return { state, currentHost, requests, resolveIssuance, unmount: () => app.unmount() };
 }
 
+/** 等待请求续体和 Vue 状态更新完成。 */
 async function settleOperation() {
     await new Promise((resolve) => setImmediate(resolve));
     await vue.nextTick();
 }
 
+/** 模拟文档隐藏并触发实际可见性监听器。 */
 function hideDocument() {
     document.hidden = true;
     document.dispatchEvent(new Event('visibilitychange'));
 }
 
+/** 模拟文档恢复可见并触发实际监听器。 */
 function showDocument() {
     document.hidden = false;
     document.dispatchEvent(new Event('visibilitychange'));
 }
 
 for (const invalidation of ['hidden', 'pagehide', 'unmount']) {
+    /** 确认隐藏、离开或卸载后完成的签发请求不能恢复秘密。 */
     test(`delayed issuance cannot restore the secret after ${invalidation}`, async () => {
         dialog = mountDialog();
         await settleOperation();
@@ -141,6 +155,7 @@ for (const invalidation of ['hidden', 'pagehide', 'unmount']) {
     });
 }
 
+/** 确认先隐藏再恢复可见仍无法使旧签发响应重新有效。 */
 test('hiding then showing before issuance resolves keeps the old response invalid', async () => {
     dialog = mountDialog();
     await settleOperation();
@@ -152,6 +167,7 @@ test('hiding then showing before issuance resolves keeps the old response invali
     assert.equal(dialog.state.issued, null);
 });
 
+/** 确认可见时仅展示本次秘密，隐藏后永久清除。 */
 test('a visible response is displayed once and hiding clears it permanently', async () => {
     dialog = mountDialog();
     await settleOperation();
@@ -166,6 +182,7 @@ test('a visible response is displayed once and hiding clears it permanently', as
     assert.equal(dialog.state.issued, null);
 });
 
+/** 确认主机切换使待完成的秘密失效，即使又切回原主机。 */
 test('a host change invalidates its pending secret even when the original host returns', async () => {
     dialog = mountDialog();
     await settleOperation();

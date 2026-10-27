@@ -1,3 +1,4 @@
+# 隔离环境重置入口：核验容器和卷归属后，按 ShouldProcess 语义清理指定验证项目。
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Medium')]
 param(
     [Parameter(Mandatory)][string]$ProjectName,
@@ -12,6 +13,7 @@ $failureCode = 'RESET_REFUSED'
 $approvedVolumes = @()
 $approvedContainers = @()
 
+# 读取 Docker 归属检查结果，任何检查失败都中止重置流程。
 function Get-SafeDockerOutput {
     param([string[]]$Command)
     $result = Invoke-LisOpsDocker -Arguments $Command @target
@@ -68,7 +70,7 @@ try {
         }
         $approvedVolumes += $volume
     }
-    # Compose resolves the same checked file and project; Docker data outside it is never pruned.
+    # Compose 使用相同的已校验文件和项目；清理仅限已确认归属的资源。
     if ($PSCmdlet.ShouldProcess($ProjectName, 'Remove isolated project containers, network and owned named volumes')) {
         $result = Invoke-LisOpsCompose -ProjectName $ProjectName -EnvFile $EnvFile -Arguments @('down', '--volumes', '--remove-orphans', '--timeout', '30') @target
         if ($result.ExitCode -ne 0) {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+// 审计查询入口：按关联信息筛选事件、分页查看并导出当前页。
 import { onMounted, reactive, ref, shallowRef } from 'vue';
 import { queryString, request } from '../api/client';
 import { downloadAuditPage } from '../api/audit-export';
@@ -15,6 +16,7 @@ const page = ref(1);
 const filters = reactive({ traceId: '', action: '', outcome: '', actorId: '' });
 const outcomes: Record<string, string> = { SUCCESS: '成功', DENIED: '拒绝', FAILURE: '失败' };
 
+/** 按当前审计筛选条件与页码查询事件记录。 */
 async function loadEvents(): Promise<void> {
   events.value = await request(
     '/audit-events' + queryString({ ...filters, page: page.value, size: 20 }),
@@ -23,16 +25,19 @@ async function loadEvents(): Promise<void> {
 }
 onMounted(() => execute(loadEvents));
 
+/** 应用当前筛选条件，并从第一页重新读取列表。 */
 function applyFilters(): void {
   page.value = 1;
   void execute(loadEvents);
 }
 
+/** 切换列表页码，并按照当前筛选条件重新查询。 */
 function changePage(nextPage: number): void {
   page.value = nextPage;
   void execute(loadEvents);
 }
 
+/** 导出当前筛选条件下的这一页审计记录，并反馈下载结果。 */
 function exportPage(): void {
   void execute(async () => {
     await downloadAuditPage({ ...filters, page: page.value, size: 20 });

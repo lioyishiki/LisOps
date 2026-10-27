@@ -10,9 +10,16 @@ import org.springframework.boot.env.EnvironmentPostProcessor;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.ConfigurableEnvironment;
 
+/** 在配置绑定之前验证必要运行属性，启动失败时仅报告字段与约束。 */
 public class RuntimeEnvironmentValidator implements EnvironmentPostProcessor, Ordered {
     private static final Set<String> ROLES = Set.of("api-gateway", "control-plane", "agent-gateway", "task-worker");
 
+    /**
+     * 校验角色、实例、环境、监听和 AI 配置；启用数据库时再验证数据库边界。
+     *
+     * @param environment 配置数据加载后尚未绑定的最终属性环境
+     * @param application 当前 Spring Boot 启动实例，回调中不修改其状态
+     */
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
         require(ROLES.contains(environment.getProperty("lisops.role", "")), "lisops.role", "known role required");
@@ -27,6 +34,11 @@ public class RuntimeEnvironmentValidator implements EnvironmentPostProcessor, Or
         }
     }
 
+    /**
+     * 验证 PostgreSQL 地址、隔离的运行与迁移账号及连接和锁预算。
+     *
+     * @param environment 配置数据加载后尚未绑定的最终属性环境
+     */
     private static void database(ConfigurableEnvironment environment) {
         require(environment.getProperty("lisops.database.url", "").matches("jdbc:postgresql://[^\\s]+"),
                 "lisops.database.url", "PostgreSQL JDBC address required");
@@ -47,6 +59,12 @@ public class RuntimeEnvironmentValidator implements EnvironmentPostProcessor, Or
         }
     }
 
+    /**
+     * 要求显式主机和端口的 HTTP(S) 原点，禁止把认证、查询或路径放入 AI 目标。
+     *
+     * @param address 待校验的 AI 服务目标地址
+     * @throws IllegalStateException AI 地址不满足明确协议、主机、端口及无附加内容约束
+     */
     private static void aiTarget(String address) {
         try {
             URI target = URI.create(address);
@@ -60,6 +78,15 @@ public class RuntimeEnvironmentValidator implements EnvironmentPostProcessor, Or
         }
     }
 
+    /**
+     * 读取并校验整数字段的闭区间，格式错误只暴露字段约束。
+     *
+     * @param environment 配置数据加载后尚未绑定的最终属性环境
+     * @param field 当前校验的运行配置属性名
+     * @param minimum 允许的最小字段值，边界包含该值
+     * @param maximum 允许的最大字段值，边界包含该值
+     * @throws IllegalStateException 配置无法解析为整数或超出字段闭区间
+     */
     private static void integer(ConfigurableEnvironment environment, String field, int minimum, int maximum) {
         try {
             int configured = Integer.parseInt(environment.getProperty(field, ""));
@@ -69,6 +96,15 @@ public class RuntimeEnvironmentValidator implements EnvironmentPostProcessor, Or
         }
     }
 
+    /**
+     * 解析配置时长并限制毫秒范围，拒绝负值、溢出及非法格式。
+     *
+     * @param environment 配置数据加载后尚未绑定的最终属性环境
+     * @param field 当前校验的运行配置属性名
+     * @param minimum 允许的最小毫秒数，包含边界
+     * @param maximum 允许的最大毫秒数，包含边界
+     * @throws IllegalStateException 时长格式非法、溢出或超出字段毫秒范围
+     */
     private static void duration(ConfigurableEnvironment environment, String field, long minimum, long maximum) {
         try {
             Duration configured = DurationStyle.detectAndParse(environment.getProperty(field, ""));
@@ -79,6 +115,12 @@ public class RuntimeEnvironmentValidator implements EnvironmentPostProcessor, Or
         }
     }
 
+    /**
+     * 拒绝空值、常见占位符及未解析引用，避免以示例凭据启动。
+     *
+     * @param environment 配置数据加载后尚未绑定的最终属性环境
+     * @param field 当前校验的运行配置属性名
+     */
     private static void secret(ConfigurableEnvironment environment, String field) {
         String configured = environment.getProperty(field, "").strip();
         String normalized = configured.toLowerCase(java.util.Locale.ROOT);
@@ -88,18 +130,45 @@ public class RuntimeEnvironmentValidator implements EnvironmentPostProcessor, Or
                 && !normalized.contains("${"), field, "runtime secret reference required");
     }
 
+    /**
+     * 按字段专属模式校验运行标识。
+     *
+     * @param environment 配置数据加载后尚未绑定的最终属性环境
+     * @param field 当前校验的运行配置属性名
+     * @param pattern 当前运行标识必须完整匹配的正则表达式
+     */
     private static void token(ConfigurableEnvironment environment, String field, String pattern) {
         require(environment.getProperty(field, "").matches(pattern), field, "permitted identifier required");
     }
 
+    /**
+     * 将不满足的配置条件转为统一启动异常。
+     *
+     * @param condition 必须成立的配置边界条件
+     * @param field 当前校验的运行配置属性名
+     * @param constraint 可以公开输出且不包含配置值的约束说明
+     * @throws IllegalStateException 当前配置条件不满足指定字段约束
+     */
     private static void require(boolean condition, String field, String constraint) {
         if (!condition) throw invalid(field, constraint);
     }
 
+    /**
+     * 构造仅含字段与约束的配置异常，避免回显配置值。
+     *
+     * @param field 当前校验的运行配置属性名
+     * @param constraint 可以公开输出且不包含配置值的约束说明
+     * @return 仅含字段名和约束、不含配置值的启动失败异常，尚未抛出
+     */
     private static IllegalStateException invalid(String field, String constraint) {
         return new IllegalStateException("Invalid configuration: " + field + " (" + constraint + ")");
     }
 
+    /**
+     * 在 Spring 配置数据加载之后执行，检查最终生效的属性来源。
+     *
+     * @return 配置数据后处理器顺序加一，确保检查已加载的最终属性
+     */
     @Override
     public int getOrder() {
         return ConfigDataEnvironmentPostProcessor.ORDER + 1;

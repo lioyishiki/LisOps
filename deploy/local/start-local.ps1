@@ -1,3 +1,4 @@
+# 本地服务启动入口：在统一时间预算内完成初始化、前置检查、Compose 启动及就绪诊断。
 [CmdletBinding()]
 param(
     [string]$ProjectName = 'lisops-local',
@@ -15,6 +16,7 @@ $failureCode = 'START_FAILED'
 $lastDiagnosis = $null
 $diagnosisAttempts = 0
 
+# 计算全流程剩余启动时间，耗尽时设置明确失败码并终止。
 function Get-RemainingStartupSeconds {
     $remaining = [int][Math]::Floor($TimeoutSeconds - $clock.Elapsed.TotalSeconds)
     if ($remaining -lt 1) {
@@ -24,6 +26,7 @@ function Get-RemainingStartupSeconds {
     return $remaining
 }
 
+# 在剩余预算内运行部署子脚本，采集结果并确保回收进程。
 function Invoke-LocalScript {
     param([string]$Script, [string[]]$Arguments)
     $info = [Diagnostics.ProcessStartInfo]::new()

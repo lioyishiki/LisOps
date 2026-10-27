@@ -1,4 +1,4 @@
-"""Generate Python stubs from the same source Maven compiles for Java."""
+"""Python RPC 合同生成入口：使用与 Java 共享的协议源生成桩代码并核对锁定清单。"""
 import argparse
 import hashlib
 import importlib.metadata
@@ -17,6 +17,15 @@ MANIFEST = ROOT / "contracts/proto/generation.lock.json"
 
 
 def generate(destination: Path) -> None:
+    """校验生成器版本，在目标目录生成 Python RPC 桩和描述符。
+
+    Args:
+        destination: 本次 protoc 输出 Python 桩和描述符的目标目录。
+
+    Raises:
+        SystemExit: 已安装 grpcio-tools 的版本不等于锁定版本。
+        subprocess.CalledProcessError: protoc 生成 Python 桩或描述符失败。
+    """
     if importlib.metadata.version("grpcio-tools") != "1.84.0":
         raise SystemExit("grpcio-tools must match 1.84.0")
     subprocess.run([sys.executable, "-m", "grpc_tools.protoc",
@@ -26,6 +35,11 @@ def generate(destination: Path) -> None:
 
 
 def clear_implicit_json_names(message) -> None:
+    """递归清除隐式 JSON 字段名，归一描述符后计算合同摘要。
+
+    Args:
+        message: 需要就地清理 json_name 的消息 DescriptorProto。
+    """
     for field in message.field:
         field.ClearField("json_name")
     for nested in message.nested_type:
@@ -33,6 +47,11 @@ def clear_implicit_json_names(message) -> None:
 
 
 def main() -> None:
+    """在临时目录生成协议产物，检查或更新桩代码与版本摘要清单。
+
+    Raises:
+        SystemExit: 生成器版本不匹配，或只读检查发现桩代码、描述符或摘要清单漂移。
+    """
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
     arguments = parser.parse_args()

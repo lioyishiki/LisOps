@@ -1,6 +1,6 @@
 # lisops-control-plane
 
-控制角色，拥有数据库迁移、人员身份、角色与动作权限、主机资源授权、资产与单层分组、审计及一次性注册凭证。主机创建不连接设备，状态为 `UNREGISTERED`；真实 WSS、采集与远程任务尚未实现。基础依赖和 AI 合成 RPC 说明见 [后端说明](../README.md)。
+控制角色，拥有数据库迁移、人员身份、角色与动作权限、主机资源授权、资产与单层分组、审计、一次性注册凭证和探针身份。Agent Gateway 负责 HTTPS 注册入口及 WSS 连接，控制服务独占 PostgreSQL 的持久连接 epoch 分配及状态存储。主机创建不连接设备，状态为 `UNREGISTERED`；首次有效心跳才确认探针在线。基础依赖和 AI 合成 RPC 说明见 [后端说明](../README.md)。
 
 使用上级工程的 Maven Wrapper 构建，运行 `target/lisops-control-plane-0.1.0-SNAPSHOT.jar`。启动前通过环境变量注入运行设置，配置项见 [后端说明](../README.md)。
 
@@ -28,7 +28,17 @@
 
 `/api/v1/hosts/{hostId}/registration-credentials` 提供签发和元数据列表；`/{credentialId}` 提供元数据详情与撤销。签发同时校验动作和主机范围，同一主机每分钟最多 10 次。秘密至少 256 位随机熵，绑定单主机和当前恢复代际，600 秒有效，只有首次签发响应带原文；数据库只存摘要。
 
-`RegistrationCredentialConsumer` 是供后续设备注册链调用的事务组件，没有公开的人员消费接口。消费、绑定及成功审计同事务，条件更新保证最多一次成功；不会将主机设为在线。
+`RegistrationCredentialConsumer` 是设备注册链调用的事务组件，没有公开的人员消费接口。消费时重新核验签发账户、当前 `credential:issue` 动作、主机 grant 及恢复代际。消费、绑定、探针创建及成功审计同事务，条件更新保证最多一次成功；不会将主机设为在线。
+
+## 探针连接与状态
+
+`/api/v1/agents` 提供按主机授权过滤的分页列表，支持 `status`、`sort=createdAt|name|lastValidHeartbeatAt`、`order=asc|desc`，每页最多 100 条。详情和无副作用 probe 使用 `host:read`；名称修改使用 `host:write`；身份轮换/撤销分别使用 `credential:issue`/`credential:revoke`，均重验目标主机范围。轮换秘密只返回一次，撤销保留记录。每探针秘密包含独立的 256 位随机量，数据库仅保存 SHA-256 摘要；旧身份和旧恢复代际不能再次鉴权。
+
+内部 `/internal/agent/v1/` 接口供 Agent Gateway 使用，要求独立 `LISOPS_AGENT_SERVICE_TOKEN`，使用 HTTPS。`LISOPS_AGENT_INTERNAL_HTTP_LOOPBACK=true` 仅允许绑定回环地址的本地内部 HTTP；注册和 WSS 外部入口始终要求 TLS。公共响应不包含摘要、内部连接标识或 Redis 键。
+
+唯一 epoch allocator 使用 PostgreSQL 行锁及事务分配，无序列缓存、Redis INCR 或本地回退；相同分配请求幂等。连接替换、心跳和关闭都核验 agent、gateway、connection、epoch、恢复代际及连接建立时的凭据版本。首次有效心跳将探针改为 ONLINE，接收时间以控制服务时钟为准；30 秒未收到有效心跳则离线。10 秒扫描和每次列表/详情查询同时检查 Redis 当前路由，Redis 重启或路由丢失不会凭旧 PostgreSQL 心跳恢复在线。在线/离线变化、身份轮换/吊销与审计、持久 outbox 同事务保存。
+
+支持 `linux-amd64` 和 `windows-amd64` 平台，当前有效能力只包含 `BASIC_INFO`、`HEARTBEAT`。声明的未知能力保留用于诊断；两平台均不提供命令、PTY、文件或 Docker 操作。
 
 ## 域外恢复运维入口
 
@@ -43,9 +53,11 @@ java -Dloader.main=io.lisops.controlplane.recovery.RecoveryTool -cp target/lisop
 
 操作者准备的 JSON 清单包含 `schemaVersion=1`、标准 UUID `manifestId`、全新 32 随机字节的 Base64URL `recoveryGeneration`、递增 `revision`、`previousManifestSha256`、`businessOpen`、`signingKeyId`、`backupId`/`backupSha256`、`databaseInstanceId`、`epochHighWaterH`/`epochCoverage`、不同的 `operator`/`reviewer`、`createdAt`/`expiresAt`，激活有效窗口不超过 5 分钟。`accounts`、`roles`、`hostGrants` 各项必须有当前状态证明 `evidenceSha256`，角色须列明准确动作，账户须列明准确角色，grant 须绑定准确主机和用户或角色。首次空身份库可以使用三个空数组；运行账户的创建仍由一次性管理员初始化完成。
 
-恢复先激活 `businessOpen=false` 的全新代际。旧账户默认禁用，旧会话与旧注册凭证永久失效。根据关闭清单逐账户执行 `reprove-user <userId>`，新密码只由 `LISOPS_RECOVERY_REPROVE_PASSWORD` 运行时注入；该入口重建被证明的角色/动作与主机授权并写事务审计。全部范围证明完成后，使用相同代际、相同范围、新 nonce、新 revision 和新鲜窗口的开放清单再次 `activate`，开放检查会核对数据库准确范围。
+加载旧备份前必须关闭受权流量，隔离旧数据库及全部 writer/连接，并从备份之外取得覆盖冻结边界所有已发/预留 epoch 的可信高水位 H。H 不能由恢复库、Redis 或探针自报推测。恢复先激活 `businessOpen=false` 的全新代际；签名关闭清单还须包含四项明确为 true 的带外证明：`trafficClosed`、`writersFenced`、`highWaterIndependent`、`epochCoverageComplete`。激活工具只在这些签名证明有效后修复唯一 PG allocator 的 floor，并实际保留首个大于 H 的 token；H 必须小于 9007199254740991。工具无法代替操作者对备份加载前的隔离和独立证据进行核验。
 
-签名 current 与 ledger 更新中断时业务保持隔离；保留的签名材料可用 `resume <manifestId>` 完成当前中断激活。只能恢复已经成为 current 的那一组材料，不能用历史 nonce 或代际回退。信任目录含单调历史，必须独立保管；当前上限为 4096 次激活，触限拒绝继续写入，需受控更换信任材料。该入口只建立身份与资产恢复基础，不代表任务、探针 epoch 或多主机灾备已验证。
+epoch 修复成功仍保持业务关闭。旧账户默认禁用，旧会话、旧注册凭证及旧探针身份永久失效。根据关闭清单逐账户执行 `reprove-user <userId>`，新密码只由 `LISOPS_RECOVERY_REPROVE_PASSWORD` 运行时注入；该入口重建被证明的角色/动作与主机授权并写事务审计。全部范围证明完成后，使用相同代际、相同范围、新 nonce、新 revision 和新鲜窗口的开放清单再次 `activate`，开放检查同时核对数据库准确范围和持久 epoch floor。新探针必须使用已重新证明主机授权所签发的新代际 bootstrap 注册。
+
+签名 current 与 ledger 更新中断时业务保持隔离；保留的签名材料可用 `resume <manifestId>` 完成当前中断激活。只能恢复已经成为 current 的那一组材料，不能用历史 nonce 或代际回退。信任目录含单调历史，必须独立保管；当前上限为 4096 次激活，触限拒绝继续写入，需受控更换信任材料。恢复范围为有独立可信证据的受控恢复，不替代多主机灾备演练。
 
 ## 针对性测试
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+// 操作反馈组件：展示安全的错误消息、请求关联信息和成功提示。
 import { ApiError } from '../api/client';
 defineProps<{ failure: Error | null; success?: string }>();
 </script>

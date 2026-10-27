@@ -22,6 +22,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.servlet.HandlerMapping;
 
+/** 建立 HTTP 请求追踪上下文，统一响应头、结构化日志和低基数请求指标。 */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 20)
 public class TraceFilter extends OncePerRequestFilter {
@@ -33,11 +34,26 @@ public class TraceFilter extends OncePerRequestFilter {
     private final RuntimeProperties properties;
     private final MeterRegistry registry;
 
+    /**
+     * 注入服务身份和指标注册表，用于记录请求观测信息。
+     *
+     * @param properties 当前服务角色、实例和运行边界配置
+     * @param registry 记录应用计数、耗时和连接数量的指标注册表
+     */
     public TraceFilter(RuntimeProperties properties, MeterRegistry registry) {
         this.properties = properties;
         this.registry = registry;
     }
 
+    /**
+     * 绑定链路信息后执行请求，无论成功失败均记录结果并清理线程上下文。
+     *
+     * @param request 需要由当前边界验证的原始 Servlet 请求
+     * @param response 写入状态、Cookie 或安全响应头的 Servlet 响应
+     * @param chain 完成本层校验后应继续执行的 Servlet 过滤链
+     * @throws ServletException 后续 Servlet 过滤链执行失败
+     * @throws IOException 网络、请求正文或受控资源读取失败
+     */
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
@@ -53,6 +69,12 @@ public class TraceFilter extends OncePerRequestFilter {
         }
     }
 
+    /**
+     * 优先采纳合法 W3C 追踪头，生成新服务端跨度并规范化请求标识。
+     *
+     * @param request 需要由当前边界验证的原始 Servlet 请求
+     * @return 带安全请求标识、有效链路标识及新服务端跨度的请求上下文
+     */
     private static RequestContext requestContext(HttpServletRequest request) {
         String incoming = request.getHeader("traceparent");
         String traceId = compatibleTraceId(request.getHeader("X-Trace-Id"));
@@ -69,13 +91,30 @@ public class TraceFilter extends OncePerRequestFilter {
         return new RequestContext(requestId, traceId, spanId, "00-" + traceId + "-" + spanId + "-" + flags);
     }
 
+    /**
+     * 仅复用合法且非全零的链路标识，其余情况生成新值。
+     *
+     * @param incoming 可能缺失或格式不合法的 X-Trace-Id 头值
+     * @return 合法且非全零的传入链路标识，否则为新生成标识
+     */
     private static String compatibleTraceId(String incoming) {
         return incoming != null && TRACE_ID.matcher(incoming).matches() && !incoming.equals("0".repeat(32))
                 ? incoming : identifier();
     }
 
+    /**
+     * 生成不带分隔符的随机十六进制标识，供请求与链路使用。
+     *
+     * @return 新生成的无分隔符 32 位十六进制 UUID 文本
+     */
     private static String identifier() { return UUID.randomUUID().toString().replace("-", ""); }
 
+    /**
+     * 同时绑定业务上下文、MDC 和响应追踪头，确保链路一致。
+     *
+     * @param context 当前调用的请求和 W3C 链路上下文
+     * @param response 写入状态、Cookie 或安全响应头的 Servlet 响应
+     */
     private static void attach(RequestContext context, HttpServletResponse response) {
         RequestContext.attach(context);
         MDC.put("requestId", context.requestId());
@@ -86,6 +125,13 @@ public class TraceFilter extends OncePerRequestFilter {
         response.setHeader("traceparent", context.traceparent());
     }
 
+    /**
+     * 跳过管理探测路径，以路由模板和固定状态维度记录数量及耗时。
+     *
+     * @param request 需要由当前边界验证的原始 Servlet 请求
+     * @param response 写入状态、Cookie 或安全响应头的 Servlet 响应
+     * @param elapsed 请求从进入过滤器到完成响应的耗时，采用纳秒
+     */
     private void recordRequest(HttpServletRequest request, HttpServletResponse response, long elapsed) {
         if (request.getRequestURI().equals("/livez") || request.getRequestURI().equals("/readyz")
                 || request.getRequestURI().startsWith("/actuator/") || request.getRequestURI().startsWith("/internal/")) return;
@@ -99,13 +145,25 @@ public class TraceFilter extends OncePerRequestFilter {
         logRequest(outcome, elapsed);
     }
 
+    /**
+     * 使用框架匹配的路由模板，避免具体 URL 或查询值产生高基数指标。
+     *
+     * @param request 需要由当前边界验证的原始 Servlet 请求
+     * @return 框架匹配的路由模板；没有模板时为固定 UNMATCHED
+     */
     private static String route(HttpServletRequest request) {
         Object pattern = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
         return pattern instanceof String template ? template : "UNMATCHED";
     }
 
+    /**
+     * 记录固定结构的请求事件，关联字段由 MDC 编码器统一写入。
+     *
+     * @param outcome 固定的调用结果类别，不包含异常正文或用户输入
+     * @param elapsed 请求从进入过滤器到完成响应的耗时，采用纳秒
+     */
     private void logRequest(String outcome, long elapsed) {
-        // Logstash emits correlation fields from MDC and rejects duplicate fluent keys.
+        // 关联字段由 Logstash 从 MDC 输出，重复添加同名结构化键会被编码器拒绝。
         LOG.atInfo().addKeyValue("timestamp", Instant.now().toString())
                 .addKeyValue("service", properties.role()).addKeyValue("serviceVersion", "0.1.0-SNAPSHOT")
                 .addKeyValue("environment", properties.environment()).addKeyValue("event", "http_request")

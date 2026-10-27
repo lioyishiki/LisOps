@@ -23,11 +23,17 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+/** 使用真实本地 HTTP 流验证总期限、分块响应上限和网关安全错误映射。 */
 class BoundedHttpTransportTest {
     private HttpServer server;
     private ExecutorService responses;
     private URI endpoint;
 
+    /**
+     * 启动随机回环端口的真实 HTTP 服务及响应执行器。
+     *
+     * @throws IOException 网络、请求正文或受控资源读取失败
+     */
     @BeforeEach void startServer() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         responses = Executors.newCachedThreadPool();
@@ -36,12 +42,18 @@ class BoundedHttpTransportTest {
         endpoint = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
     }
 
+    /** 清理请求上下文、HTTP 监听和响应线程，避免测试资源残留。 */
     @AfterEach void stopServer() {
         RequestContext.clear();
         server.stop(0);
         responses.shutdownNow();
     }
 
+    /**
+     * 验证响应头成功后持续慢正文仍被总调用期限终止。
+     *
+     * @throws Exception 真实本地 HTTP 服务、响应流或路由夹具调用失败
+     */
     @Test void metricsDeadlineIncludesSlowBodyAfterSuccessfulHeaders() throws Exception {
         AtomicInteger sentChunks = new AtomicInteger();
         server.createContext("/health", exchange -> {
@@ -56,7 +68,7 @@ class BoundedHttpTransportTest {
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
             } catch (IOException cancelled) {
-                // A timed-out client closes this real response stream.
+                // 客户端超时会关闭真实响应流，此处的写失败是被测取消行为的预期结果。
             } finally { exchange.close(); }
         });
         var properties = new DependencyProperties(null, null, null, null,
@@ -70,6 +82,11 @@ class BoundedHttpTransportTest {
         } finally { client.close(); }
     }
 
+    /**
+     * 验证未知长度超限响应失败，后续恰好上限的请求仍可成功。
+     *
+     * @throws Exception 真实本地 HTTP 服务、响应流或路由夹具调用失败
+     */
     @Test void chunkedBodyOverLimitIsRejectedAndNextRequestStillWorks() throws Exception {
         server.createContext("/over", exchange -> {
             exchange.sendResponseHeaders(200, 0);
@@ -93,6 +110,11 @@ class BoundedHttpTransportTest {
         }
     }
 
+    /**
+     * 验证网关遇到超限后端正文仅返回稳定公开错误，不暴露大小或上游细节。
+     *
+     * @throws Exception 真实本地 HTTP 服务、响应流或路由夹具调用失败
+     */
     @Test void gatewayRejectsOversizedBackendBodyWithStablePublicError() throws Exception {
         server.createContext("/foundation/ai/diagnose", exchange -> {
             exchange.sendResponseHeaders(200, 262145);

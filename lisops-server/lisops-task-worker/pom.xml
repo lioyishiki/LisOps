@@ -12,6 +12,7 @@
     </parent>
 
     <artifactId>lisops-task-worker</artifactId>
+    <name>lisops-task-worker</name>
 
     <dependencies>
         <dependency>

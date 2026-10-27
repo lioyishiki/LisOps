@@ -1,9 +1,11 @@
 <script setup lang="ts">
+// 应用外壳入口：恢复浏览器会话，并按当前动作权限展示可访问的业务页面。
 import { computed, onMounted, ref, watch } from 'vue';
 import OperationFeedback from './components/OperationFeedback.vue';
 import { useOperation } from './composables/operation';
 import { useSession } from './composables/session';
 import AuditView from './views/AuditView.vue';
+import AgentsView from './views/AgentsView.vue';
 import GroupsView from './views/GroupsView.vue';
 import HostsView from './views/HostsView.vue';
 import IdentityView from './views/IdentityView.vue';
@@ -15,12 +17,14 @@ const activeTab = ref('hosts');
 const sections = computed(() =>
   [
     { id: 'hosts', label: '主机资产', action: 'host:read' },
+    { id: 'agents', label: '探针连接', action: 'host:read' },
     { id: 'groups', label: '主机分组', action: 'group:read' },
     { id: 'identity', label: '用户与角色', action: 'identity:manage' },
     { id: 'audit', label: '审计记录', action: 'audit:read' }
   ].filter((section) => can(section.action))
 );
 
+// 权限改变后重新选择可访问页，避免导航停留在已失去权限的区域。
 watch(sections, (available) => {
   if (!available.some((section) => section.id === activeTab.value))
     activeTab.value = available[0]?.id ?? '';
@@ -52,7 +56,7 @@ onMounted(() => execute(restoreSession));
           {{ section.label }}
         </button>
       </nav>
-      <div class="sidebar-note">资产登记与权限管理<br />探针连接将在后续版本提供</div>
+      <div class="sidebar-note">资产与权限管理<br />探针连接与在线状态</div>
     </aside>
     <div class="workspace-body">
       <header class="topbar">
@@ -68,6 +72,7 @@ onMounted(() => execute(restoreSession));
       <main class="content">
         <OperationFeedback :failure="failure" />
         <HostsView v-if="activeTab === 'hosts'" />
+        <AgentsView v-else-if="activeTab === 'agents'" />
         <GroupsView v-else-if="activeTab === 'groups'" />
         <IdentityView v-else-if="activeTab === 'identity'" />
         <AuditView v-else-if="activeTab === 'audit'" />

@@ -1,4 +1,5 @@
 #Requires -Version 7.0
+# 基础验证入口：创建隔离且依赖锁定的 Python 环境，再调用验证器并恢复进程环境。
 [CmdletBinding()]
 param(
     [string]$ReportDirectory = '.build/foundation-report',
@@ -23,6 +24,7 @@ $bootstrapReport = Join-Path $bootstrapRoot 'verification-bootstrap.json'
 $savedEnvironment = @{}
 $exitCode = 2
 
+# 以有限超时运行引导命令，隔离输出日志并在任何路径释放子进程。
 function Invoke-BootstrapCommand([string]$Executable, [string[]]$Arguments, [string]$Stage, [int]$TimeoutSeconds = 180) {
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = $Executable
@@ -50,7 +52,7 @@ function Invoke-BootstrapCommand([string]$Executable, [string[]]$Arguments, [str
 }
 
 try {
-    # Changes apply only to this invocation and its child processes.
+    # 环境调整仅作用于当前调用及其子进程，结束时恢复原值。
     $names = @('PYTHONPATH', 'PYTHONHOME', 'PYTHONNOUSERSITE', 'PYTHONUTF8', 'LISOPS_VERIFIER_BOOTSTRAP_REPORT',
         'PIP_CONFIG_FILE', 'PIP_DISABLE_PIP_VERSION_CHECK', 'PIP_REQUIRE_VIRTUALENV')
     $names += @([Environment]::GetEnvironmentVariables('Process').Keys | Where-Object { $_ -like 'PIP_*' })

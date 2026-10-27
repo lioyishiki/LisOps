@@ -1,4 +1,5 @@
 <script setup lang="ts">
+// 登录页面入口：提交账号密码并展示安全错误，任何提交结果均清除输入密码。
 import { ref } from 'vue';
 import { ApiError } from '../api/client';
 import OperationFeedback from '../components/OperationFeedback.vue';
@@ -10,6 +11,7 @@ const password = ref('');
 const { login } = useSession();
 const { pending, failure, execute } = useOperation();
 
+/** 提交登录动作，并在成功或失败后清除内存中的输入密码。 */
 function submitLogin(): void {
   void execute(async () => {
     try {

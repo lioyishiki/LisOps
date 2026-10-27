@@ -1,4 +1,5 @@
 <script setup lang="ts">
+// 身份管理入口：维护用户、角色和密码，变更后重新读取当前会话权限。
 import { onMounted, ref, shallowRef } from 'vue';
 import { request } from '../api/client';
 import DialogPanel from '../components/DialogPanel.vue';
@@ -21,6 +22,7 @@ const deleteTarget = shallowRef<{ kind: 'users' | 'roles'; id: string; name: str
 const resetTarget = shallowRef<User | null>(null);
 const newPassword = ref('');
 
+/** 并行读取身份管理所需的用户、角色和可用动作集合。 */
 async function loadIdentity(): Promise<void> {
   [users.value, roles.value, permissions.value] = await Promise.all([
     request('/users', 'Users'),
@@ -30,11 +32,13 @@ async function loadIdentity(): Promise<void> {
 }
 onMounted(() => execute(loadIdentity));
 
+/** 先恢复当前会话权限，仍有管理权限时才重新读取身份列表。 */
 async function refreshAfterIdentityChange(): Promise<void> {
   await restoreSession();
   if (can('identity:manage')) await loadIdentity();
 }
 
+/** 关闭身份编辑框并根据最新权限刷新管理页面。 */
 function savedIdentity(): void {
   userEditor.value = null;
   roleEditor.value = null;
@@ -44,6 +48,7 @@ function savedIdentity(): void {
   });
 }
 
+/** 删除确认的用户或角色，并重新读取当前会话权限与可见列表。 */
 function deleteIdentity(): void {
   const target = deleteTarget.value;
   if (!target) return;
@@ -55,6 +60,7 @@ function deleteIdentity(): void {
   });
 }
 
+/** 重置目标用户密码，任何请求结果均清除输入，并重新确认当前会话。 */
 function resetPassword(): void {
   const user = resetTarget.value;
   if (!user) return;
@@ -73,17 +79,20 @@ function resetPassword(): void {
   });
 }
 
+/** 为选定用户打开空密码表单，避免携带上次输入。 */
 function openPasswordReset(user: User): void {
   newPassword.value = '';
   failure.value = null;
   resetTarget.value = user;
 }
 
+/** 清除待提交密码并关闭重置表单。 */
 function closePasswordReset(): void {
   newPassword.value = '';
   resetTarget.value = null;
 }
 
+/** 将用户角色 ID 转成可见角色名称，未分配时给出明确提示。 */
 function roleNames(user: User): string {
   return (
     user.roleIds

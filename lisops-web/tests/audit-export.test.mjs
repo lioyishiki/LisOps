@@ -1,3 +1,4 @@
+// 审计导出回归测试：验证筛选分页、响应合同和临时下载资源的完整释放。
 import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +15,7 @@ const originalDocument = globalThis.document;
 const originalCreateObjectURL = URL.createObjectURL;
 const originalRevokeObjectURL = URL.revokeObjectURL;
 
+/** 加载真实审计导出和请求模块。 */
 before(async () => {
     compiler = await createServer({
         configFile: false,
@@ -26,6 +28,7 @@ before(async () => {
     client = await compiler.ssrLoadModule('/src/api/client.ts');
 });
 
+/** 替换下载资源 API，记录创建、点击及回收行为。 */
 beforeEach(() => {
     files = [];
     links = [];
@@ -36,7 +39,9 @@ beforeEach(() => {
             assert.equal(tag, 'a');
             const link = {
                 clicks: 0, removed: false,
+                /** 记录合成下载链接点击次数。 */
                 click() { this.clicks += 1; },
+                /** 记录合成下载链接已移除。 */
                 remove() { this.removed = true; }
             };
             links.push(link);
@@ -51,6 +56,7 @@ beforeEach(() => {
     URL.revokeObjectURL = (url) => { revoked.push(url); };
 });
 
+/** 恢复 fetch、文档和 Blob URL API，避免测试状态泄漏。 */
 afterEach(() => {
     globalThis.fetch = originalFetch;
     globalThis.document = originalDocument;
@@ -58,8 +64,10 @@ afterEach(() => {
     URL.revokeObjectURL = originalRevokeObjectURL;
 });
 
+/** 释放 Vite 服务器资源。 */
 after(async () => { await compiler.close(); });
 
+/** 创建符合审计合同的独立分页样本。 */
 function auditPage() {
     return {
         items: [{
@@ -71,6 +79,7 @@ function auditPage() {
     };
 }
 
+/** 构造标准响应信封，允许用例指定成功或拒绝状态。 */
 function response(payload, status = 200) {
     return new Response(JSON.stringify({
         code: status === 200 ? 'OK' : 'REJECTED', message: '', data: payload,
@@ -78,6 +87,7 @@ function response(payload, status = 200) {
     }), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
+/** 确认导出使用校验后的筛选页、固定安全文件名，并回收链接和 Blob URL。 */
 test('exports the validated selected page with filters and no credential material in the filename', async () => {
     const page = auditPage();
     globalThis.fetch = async (path, options) => {
@@ -104,6 +114,7 @@ test('exports the validated selected page with filters and no credential materia
     assert.deepEqual(revoked, ['blob:synthetic-audit-download']);
 });
 
+/** 确认 401 和 403 不创建下载，且保持统一会话与错误处理。 */
 test('401 and 403 do not create a download and retain the standard session/error behavior', async () => {
     let expirations = 0;
     client.bindSessionExpiry(() => { expirations += 1; });
@@ -117,6 +128,7 @@ test('401 and 403 do not create a download and retain the standard session/error
     assert.equal(links.length, 0);
 });
 
+/** 确认带额外敏感字段的导出响应在创建文件前被拒绝。 */
 test('unexpected sensitive export fields are rejected before creating a file', async () => {
     const page = auditPage();
     page.items[0].passwordHash = '<SYNTHETIC_NOT_A_REAL_HASH>';
@@ -126,6 +138,7 @@ test('unexpected sensitive export fields are rejected before creating a file', a
     assert.equal(links.length, 0);
 });
 
+/** 确认 JSON 解析和传输失败不能被当作成功下载。 */
 test('malformed JSON and transport failures cannot become successful downloads', async () => {
     globalThis.fetch = async () => new Response('<html>unavailable</html>');
     await assert.rejects(exporter.downloadAuditPage({ page: 1, size: 20 }), client.ContractError);
