@@ -29,6 +29,10 @@ watch(sections, (available) => {
   if (!available.some((section) => section.id === activeTab.value))
     activeTab.value = available[0]?.id ?? '';
 });
+// 登录成功已建立新会话，旧恢复失败不再代表当前状态；后续请求失败仍由各自操作展示。
+watch(session, (identity) => {
+  if (identity) failure.value = null;
+});
 onMounted(() => execute(restoreSession));
 </script>
 
