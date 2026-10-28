@@ -6,16 +6,22 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** 仅持久化点身份、内容摘要和接收状态，以数据库当前时刻执行不可逆期限裁决。 */
@@ -60,11 +66,12 @@ public class MetricReceiptRepository {
      * @param version 乐观并发版本
      * @param attempts 只读对账尝试数
      * @param dbNow 本次数据库查询的权威当前时刻
+     * @param storageHash 可空的 VM 编码摘要；旧行必须由相同原始内容重传补齐
      */
     public record Receipt(MetricPointIdentity.PointKey point,String contentHash,UUID hostId,UUID agentId,String recoveryGeneration,
                           long credentialVersion,Instant firstReceivedAt,long sampleAgeMs,Set<String> quality,String status,String reason,
                           String storageOutcome,Instant retryUntil,Instant hardDeadline,Instant protectUntil,Instant firstConfirmedAt,
-                          Instant terminalAt,long version,int attempts,Instant dbNow) {}
+                          Instant terminalAt,long version,int attempts,Instant dbNow,String storageHash) {}
 
     /**
      * 首次预留所需的不可变身份与摘要，数值只停留调用栈，不进入该请求。
@@ -74,9 +81,10 @@ public class MetricReceiptRepository {
      * @param point 精确点键
      * @param hash 内容摘要
      * @param ageMs 当前首次采样年龄
+     * @param storageHash 原始数值经过锁定 VM 编码后的摘要，不包含数值
      */
     public record Reserve(MetricTypes.Ingest request,UUID sampleId,MetricTypes.Series series,MetricPointIdentity.PointKey point,
-                          String hash,long ageMs) {}
+                          String hash,long ageMs,String storageHash) {}
 
     /**
      * 在同一事务中预留身份和关联，重传不会延长任何期限。
@@ -87,15 +95,81 @@ public class MetricReceiptRepository {
     public Receipt reserve(Reserve reservation) {
         return transactions.execute(status->{
             registry.lockBudget();
-            registry.requireRegistered(reservation.request().hostId(),reservation.request().agentId(),reservation.series());
-            List<Receipt> existing=find(reservation.point().key());
-            if (existing.isEmpty()) create(reservation);
-            Receipt receipt=find(reservation.point().key()).getFirst();
-            if (!receipt.point().equals(reservation.point()) || !receipt.contentHash().equals(reservation.hash())) throw conflict();
-            associate(receipt,reservation.sampleId());
-            expire(receipt.point().key());
-            return find(receipt.point().key()).getFirst();
+            return reserveLocked(reservation);
         });
+    }
+
+    /**
+     * 在共享预算锁下批量预留，逐点保存点隔离拒绝，外层事务提交成功后才交付结果。
+     * @param reservations 最多二十个已通过输入边界校验的预留请求
+     * @return 与输入顺序一致的逐点持久结果或明确失败
+     * @throws IllegalArgumentException 一次预留超过二十点
+     */
+    public List<ReservationResult> reserveBatch(List<Reserve> reservations) {
+        if (reservations.size()>20) throw new IllegalArgumentException("METRIC_RESERVATION_BATCH_TOO_LARGE");
+        if (reservations.isEmpty()) return List.of();
+        List<Reserve> batch=List.copyOf(reservations);
+        return transactions.execute(status->{
+            registry.lockBudget();
+            List<ReservationResult> reserved=new ArrayList<>(batch.size());
+            for (Reserve reservation:batch) reserved.add(reserveAtSavepoint(status,reservation));
+            return List.copyOf(reserved);
+        });
+    }
+
+    /**
+     * 单点结果只在整批事务成功提交后可见，失败项不会携带可被误当成功的接收快照。
+     * @param reservation 原始采样预留关联
+     * @param receipt 成功预留的持久状态，失败时为空
+     * @param failure 本点业务或数据库拒绝，成功时为空
+     */
+    public record ReservationResult(Reserve reservation,Receipt receipt,RuntimeException failure) {}
+
+    /**
+     * 回滚单点写入并恢复 PostgreSQL 事务可用状态，其余点可继续独立核验和预留。
+     * @param transaction 持有全局预算锁的外层事务
+     * @param reservation 当前单点预留
+     * @return 本点成功或明确失败，不掩盖外层提交故障
+     */
+    private ReservationResult reserveAtSavepoint(TransactionStatus transaction,Reserve reservation) {
+        Object savepoint=transaction.createSavepoint();
+        try { return new ReservationResult(reservation,reserveLocked(reservation),null); }
+        catch (ApiException | DataAccessException rejected) {
+            transaction.rollbackToSavepoint(savepoint);
+            return new ReservationResult(reservation,null,rejected);
+        } finally { transaction.releaseSavepoint(savepoint); }
+    }
+
+    /**
+     * 复用已持有的预算锁，保留逐点身份、原始摘要、关联和数据库执行时刻的期限裁决。
+     * @param reservation 当前有界事务内的单点预留
+     * @return 本点当前状态，只有元数据实际变化后才重新读取
+     */
+    private Receipt reserveLocked(Reserve reservation) {
+        registry.requireRegistered(reservation.request().hostId(),reservation.request().agentId(),reservation.series());
+        List<Receipt> existing=find(reservation.point().key());
+        Receipt receipt;
+        if (existing.isEmpty()) { create(reservation); receipt=find(reservation.point().key()).getFirst(); }
+        else receipt=existing.getFirst();
+        if (!receipt.point().equals(reservation.point()) || !receipt.contentHash().equals(reservation.hash())) throw conflict();
+        boolean rebound=bindStorageHash(receipt,reservation.storageHash());
+        associate(receipt,reservation.sampleId());
+        boolean expired=expire(receipt.point().key())>0;
+        return rebound || expired ? find(receipt.point().key()).getFirst() : receipt;
+    }
+
+    /**
+     * 仅在原始全精度摘要匹配后补齐历史存储摘要，并拒绝不同编码合同覆盖既有摘要。
+     * @param receipt 已核对原始内容的持久身份
+     * @param storageHash 当前锁定 VM 编码的摘要
+     * @return 历史空摘要执行过绑定时为 true，调用者须重读实际状态
+     * @throws ApiException 存储编码摘要与首次绑定不一致
+     */
+    private boolean bindStorageHash(Receipt receipt,String storageHash) {
+        if (receipt.storageHash()!=null && !receipt.storageHash().equals(storageHash)) throw conflict();
+        if (receipt.storageHash()!=null) return false;
+        jdbc.update("UPDATE metric_point_keys SET storage_hash=? WHERE point_key=? AND storage_hash IS NULL",storageHash,receipt.point().key());
+        return true;
     }
 
     /**
@@ -112,10 +186,10 @@ public class MetricReceiptRepository {
         ensurePartition(received);
         jdbc.update("""
                 INSERT INTO metric_point_keys(point_key,series_key,canonical_labels,collected_at,content_hash,host_id,agent_id,
-                  recovery_generation,credential_version,first_received_at) VALUES (?,?,?,?,?,?,?,?,?,?)
+                  recovery_generation,credential_version,first_received_at,storage_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?)
                 """,reservation.point().key(),series.key(),series.labels(),reservation.point().collectedAt(),reservation.hash(),
                 reservation.request().hostId(),reservation.request().agentId(),reservation.request().recoveryGeneration(),
-                reservation.request().credentialVersion(),Timestamp.from(received));
+                reservation.request().credentialVersion(),Timestamp.from(received),reservation.storageHash());
         jdbc.update("""
                 INSERT INTO metric_receipts(point_key,first_received_at,first_sample_age_ms,quality,retry_until,hard_deadline,protect_until,next_check_at)
                 VALUES (?,?,?,string_to_array(?,','),?::timestamptz+interval '10 minutes',?::timestamptz+interval '15 minutes',?::timestamptz+interval '7 days 10 minutes',?)
@@ -156,6 +230,126 @@ public class MetricReceiptRepository {
             return confirmed;
         }));
     }
+
+    /**
+     * 在一个最多二十点的短事务中提交原点核验后的确认，减少逐点同步提交的磁盘等待。
+     * @param snapshots 已在事务外完成 VM 精确核验的版本快照
+     * @return 事务成功提交后的当前持久状态，以点键排序，不保证输入顺序
+     * @throws IllegalArgumentException 一次提交超过二十点
+     */
+    public List<Receipt> confirmBatch(List<Receipt> snapshots) {
+        if (snapshots.size()>20) throw new IllegalArgumentException("METRIC_CONFIRMATION_BATCH_TOO_LARGE");
+        if (snapshots.isEmpty()) return List.of();
+        List<Receipt> batch=List.copyOf(snapshots);
+        return transactions.execute(status->{
+            jdbc.execute("SET LOCAL lock_timeout='100ms'");
+            expireSnapshots(batch);
+            confirmSnapshots(activeSnapshots(batch));
+            List<Receipt> current=findSnapshots(batch);
+            recordLatestAvailable(current);
+            return List.copyOf(current);
+        });
+    }
+
+    /**
+     * 对整个有界批次先执行不可逆硬终结，不借用输入快照中的陈旧数据库时间。
+     * @param snapshots 本事务最多二十个原始快照
+     */
+    private void expireSnapshots(List<Receipt> snapshots) {
+        jdbc.update("""
+                UPDATE metric_receipts SET status='REJECTED',reason='UNCONFIRMED_EXPIRED',
+                  terminal_at=clock_timestamp(),row_version=row_version+1
+                WHERE point_key IN (%s) AND status='PENDING' AND clock_timestamp()>=hard_deadline
+                """.formatted(placeholders(snapshots.size())),pointKeys(snapshots));
+    }
+
+    /**
+     * 按固定身份顺序加共享锁，同一凭据组仅锁一次，避免混合批次形成相反加锁顺序。
+     * @param snapshots 已经过期终结检查的输入快照
+     * @return 当前身份仍有效的原始版本快照，失效组不参与确认
+     */
+    private List<Receipt> activeSnapshots(List<Receipt> snapshots) {
+        Map<ConfirmationIdentity,Receipt> representatives=new LinkedHashMap<>();
+        snapshots.stream().sorted(Comparator.comparing(Receipt::hostId).thenComparing(Receipt::agentId)
+                .thenComparingLong(Receipt::credentialVersion).thenComparing(Receipt::recoveryGeneration))
+                .forEach(receipt->representatives.putIfAbsent(confirmationIdentity(receipt),receipt));
+        Set<ConfirmationIdentity> active=new HashSet<>();
+        representatives.forEach((identity,receipt)->{ if (identities.lockActive(receipt)) active.add(identity); });
+        return snapshots.stream().filter(receipt->active.contains(confirmationIdentity(receipt))).toList();
+    }
+
+    /**
+     * 以输入版本逐行 CAS，数据库执行时刻及既有触发器共同守住确认期限。
+     * @param active 已持有身份共享锁的至多二十个快照
+     */
+    private void confirmSnapshots(List<Receipt> active) {
+        if (active.isEmpty()) return;
+        List<Object> expected=new ArrayList<>(active.size()*3);
+        for (Receipt receipt:active) {
+            expected.add(receipt.point().key()); expected.add(Timestamp.from(receipt.firstReceivedAt())); expected.add(receipt.version());
+        }
+        String rows=String.join(",",Collections.nCopies(active.size(),"(?::char(64),?::timestamptz,?::bigint)"));
+        jdbc.update("""
+                UPDATE metric_receipts r SET status='CONFIRMED',reason='VM_EXACT_POINT_CONFIRMED',storage_outcome='MATCH',
+                  first_confirmed_at=clock_timestamp(),terminal_at=clock_timestamp(),row_version=r.row_version+1
+                FROM (VALUES %s) expected(point_key,first_received_at,row_version)
+                WHERE r.point_key=expected.point_key AND r.first_received_at=expected.first_received_at
+                  AND r.status='PENDING' AND r.row_version=expected.row_version AND clock_timestamp()<r.hard_deadline
+                """.formatted(rows),expected.toArray());
+    }
+
+    /**
+     * 一次读取整批的持久裁决，CAS 输掉或身份失效时也不能以输入快照伪造成功。
+     * @param snapshots 本次确认涉及的原始点
+     * @return 当前持久状态，按点键排序
+     */
+    private List<Receipt> findSnapshots(List<Receipt> snapshots) {
+        return jdbc.query(PROJECTION+"WHERE k.point_key IN ("+placeholders(snapshots.size())+") ORDER BY k.point_key",
+                this::receiptRow,pointKeys(snapshots));
+    }
+
+    /**
+     * 一个系列仅投影本批最新可用观测，其余逐点确认状态仍全部独立保存。
+     * @param current 本事务读取的当前持久状态
+     */
+    private void recordLatestAvailable(List<Receipt> current) {
+        Map<String,Receipt> latest=new LinkedHashMap<>();
+        current.stream().filter(MetricReceiptRepository::realtimeEligible).forEach(receipt->latest.merge(
+                receipt.point().seriesKey(),receipt,(prior,next)->next.point().collectedAt()>prior.point().collectedAt() ? next : prior));
+        latest.values().forEach(this::recordAvailable);
+    }
+
+    /**
+     * 将固定点键作为 SQL 参数传递，不将身份内容拼接成 SQL。
+     * @param snapshots 有界接收快照
+     * @return 与占位符一一对应的点键参数
+     */
+    private static Object[] pointKeys(List<Receipt> snapshots) { return snapshots.stream().map(receipt->receipt.point().key()).toArray(); }
+
+    /**
+     * 只由有界列表长度生成 JDBC 占位符，长度不包含任何用户 SQL 内容。
+     * @param count 本批参数数量
+     * @return 逗号分隔的参数占位符
+     */
+    private static String placeholders(int count) { return String.join(",",Collections.nCopies(count,"?")); }
+
+    /**
+     * 提取共享身份锁的不可变分组键，凭据版本或恢复代际变化不得复用旧锁结论。
+     * @param receipt 首次接收绑定的身份快照
+     * @return 精确共享锁分组键
+     */
+    private static ConfirmationIdentity confirmationIdentity(Receipt receipt) {
+        return new ConfirmationIdentity(receipt.hostId(),receipt.agentId(),receipt.credentialVersion(),receipt.recoveryGeneration());
+    }
+
+    /**
+     * 一组共享锁覆盖的精确身份边界。
+     * @param hostId 接收绑定的主机
+     * @param agentId 接收绑定的探针
+     * @param credentialVersion 首次接收凭据版本
+     * @param recoveryGeneration 首次接收恢复代际
+     */
+    private record ConfirmationIdentity(UUID hostId,UUID agentId,long credentialVersion,String recoveryGeneration) {}
 
     /**
      * 到期 CAS 无需 payload 和摘要，可独立于 VM 健康执行。
@@ -282,18 +476,9 @@ public class MetricReceiptRepository {
         });
     }
 
-    /** 空的八天以前分区才允许删除，任何未决或仍保护的实际行都会阻止分区删除。 */
+    /** 通过受限数据库函数清理旧空分区，运行账号不持有表所有权或通用 DDL 权限。 */
     private void dropEmptyPartitions() {
-        List<String> partitions=jdbc.query("""
-                SELECT child.relname FROM pg_inherits inheritance JOIN pg_class parent ON parent.oid=inheritance.inhparent
-                JOIN pg_class child ON child.oid=inheritance.inhrelid JOIN pg_namespace namespace ON namespace.oid=child.relnamespace
-                WHERE parent.oid='metric_receipts'::regclass AND namespace.nspname=current_schema() ORDER BY child.relname LIMIT 2
-                """,(row,index)->row.getString(1));
-        String cutoff="metric_receipts_"+databaseNow().atZone(ZoneOffset.UTC).toLocalDate().minusDays(8).format(DateTimeFormatter.BASIC_ISO_DATE);
-        for (String partition:partitions) {
-            if (!partition.matches("metric_receipts_[0-9]{8}") || partition.compareTo(cutoff)>0) continue;
-            if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT NOT EXISTS (SELECT 1 FROM "+partition+" LIMIT 1)",Boolean.class))) jdbc.execute("DROP TABLE "+partition);
-        }
+        jdbc.queryForObject("SELECT drop_expired_metric_receipt_partitions()",Integer.class);
     }
 
     /**
@@ -324,9 +509,18 @@ public class MetricReceiptRepository {
      * @param receipt 已确认接收元数据
      */
     public void recordAvailable(Receipt receipt) {
-        if (!receipt.status().equals("CONFIRMED") || !receipt.quality().equals(Set.of("GOOD"))
-                || receipt.sampleAgeMs()+java.time.Duration.between(receipt.firstReceivedAt(),receipt.firstConfirmedAt()).toMillis()>30000) return;
+        if (!realtimeEligible(receipt)) return;
         saveAvailability(new Availability(receipt.point().seriesKey(),receipt.point().collectedAt(),receipt.firstReceivedAt(),"AVAILABLE",null,receipt.quality()));
+    }
+
+    /**
+     * 共享既有实时资格判断，迟到补传不得成为批量或单点可用性投影。
+     * @param receipt 当前持久接收状态
+     * @return 已及时确认且原始质量为 GOOD 时为 true
+     */
+    private static boolean realtimeEligible(Receipt receipt) {
+        return receipt.status().equals("CONFIRMED") && receipt.quality().equals(Set.of("GOOD"))
+                && receipt.sampleAgeMs()+java.time.Duration.between(receipt.firstReceivedAt(),receipt.firstConfirmedAt()).toMillis()<=30000;
     }
 
     /**
@@ -397,14 +591,12 @@ public class MetricReceiptRepository {
     }
 
     /**
-     * 每日分区名只来自数据库 UTC 日期，不接受用户传入 SQL 标识符。
+     * 仅请求数据库首次接收日的受限分区，跨 UTC 午夜时允许创建前一日分区。
      * @param received 数据库首次接收时间
      */
     private void ensurePartition(Instant received) {
-        LocalDate day=received.atZone(ZoneOffset.UTC).toLocalDate();
-        String name="metric_receipts_"+day.format(DateTimeFormatter.BASIC_ISO_DATE);
-        if (jdbc.queryForObject("SELECT to_regclass(?) IS NOT NULL",Boolean.class,name)) return;
-        jdbc.execute("CREATE TABLE IF NOT EXISTS "+name+" PARTITION OF metric_receipts FOR VALUES FROM ('"+day+" 00:00:00+00') TO ('"+day.plusDays(1)+" 00:00:00+00')");
+        jdbc.queryForObject("SELECT ensure_metric_receipt_partition(?)",Object.class,
+                java.sql.Date.valueOf(received.atZone(ZoneOffset.UTC).toLocalDate()));
     }
 
     /**
@@ -435,7 +627,7 @@ public class MetricReceiptRepository {
                 row.getString("recovery_generation"),row.getLong("credential_version"),instant(row,"first_received_at"),row.getLong("first_sample_age_ms"),
                 Set.copyOf(Arrays.asList((String[])row.getArray("quality").getArray())),row.getString("status"),row.getString("reason"),row.getString("storage_outcome"),
                 instant(row,"retry_until"),instant(row,"hard_deadline"),instant(row,"protect_until"),instant(row,"first_confirmed_at"),instant(row,"terminal_at"),
-                row.getLong("row_version"),row.getInt("reconciliation_attempts"),instant(row,"db_now"));
+                row.getLong("row_version"),row.getInt("reconciliation_attempts"),instant(row,"db_now"),row.getString("storage_hash"));
     }
 
     /**

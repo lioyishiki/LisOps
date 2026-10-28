@@ -4,15 +4,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
 import io.lisops.foundation.integration.DependencyProperties;
 import io.lisops.foundation.metrics.MetricTypes;
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 /** 验证 VM 原始响应的标签、毫秒和物理重复边界，不发起网络请求。 */
@@ -30,6 +35,33 @@ class VmMetricsClientTest {
             assertThatThrownBy(()->client.parse(bytes(encoded.replace("[1000,1000]","[1000.0,1000]")),read)).isInstanceOf(IOException.class);
             assertThatThrownBy(()->client.parse(bytes(encoded.replace("[1,1]","[1]")),read)).isInstanceOf(IOException.class);
         } finally { client.close(); }
+    }
+
+    /** 二百条内部系列共享一次表单导出，公开查询仍保持二十条限制。 */
+    @Test void internalVerificationExportsAllSelectorsInOneBoundedHttpCall() throws Exception {
+        var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        var calls=new AtomicInteger();
+        var submitted=new AtomicReference<String>();
+        server.createContext("/api/v1/export",exchange->{
+            calls.incrementAndGet();
+            submitted.set(new String(exchange.getRequestBody().readAllBytes(),StandardCharsets.UTF_8));
+            assertThat(exchange.getRequestMethod()).isEqualTo("POST");
+            exchange.sendResponseHeaders(200,-1); exchange.close();
+        });
+        server.start();
+        var configuration=new DependencyProperties(null,null,null,null,new DependencyProperties.Metrics(URI.create("http://127.0.0.1:"+server.getAddress().getPort()),Duration.ofSeconds(2)),null);
+        var client=new VmMetricsClient(configuration,new ObjectMapper());
+        try {
+            List<MetricPointIdentity.SeriesKey> series=new ArrayList<>();
+            for (int index=0;index<200;index++) series.add(MetricPointIdentity.series(UUID.randomUUID(),UUID.randomUUID(),new MetricTypes.Series("lisops_host_cpu_load1_v1",Map.of())));
+            var read=new VmMetricsClient.Read(series,1000,1002);
+            assertThat(client.readForVerification(read)).isEmpty();
+            assertThat(calls.get()).isEqualTo(1);
+            assertThat(submitted.get().split("match%5B%5D=",-1)).hasSize(201);
+            assertThat(submitted.get()).contains("reduce_mem_usage=1","start=1.000","end=1.001");
+            assertThatThrownBy(()->client.read(read)).isInstanceOf(IllegalArgumentException.class);
+            assertThat(calls.get()).isEqualTo(1);
+        } finally { client.close(); server.stop(0); }
     }
 
     /**

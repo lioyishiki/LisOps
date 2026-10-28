@@ -86,6 +86,17 @@ public final class MetricPointIdentity {
     }
 
     /**
+     * 为 VM 锁定版本的单值转换计算独立摘要，原始摘要仍保留全精度冲突检测。
+     * 公共块缩放等后续变化不在此转换内；读回值若进一步改变仍必须报告存储冲突。
+     * @param point 原始点键
+     * @param measurement 原始有限数值
+     * @return 仅供原点读回比对的 SHA-256 摘要
+     */
+    public static String storageHash(PointKey point,double measurement) {
+        return contentHash(point,VmValueIdentity.storedValue(measurement));
+    }
+
+    /**
      * 将持久化规范标签还原为受限映射。
      * @param canonical 数据库中已经规范化的标签 JSON
      * @return 标签映射

@@ -74,14 +74,23 @@ class DatabaseFoundationIntegrationTest {
     @Test void emptyMigrationIsRepeatableAndRuntimeCannotPerformDdl() throws SQLException {
         try (HikariDataSource migrations = migrations()) {
             SchemaMigrator migrator = new SchemaMigrator(database);
-            assertThat(migrator.migrate(migrations)).isEqualTo(3);
+            int availableMigrations=migrator.flyway(migrations).info().all().length;
+            assertThat(migrator.migrate(migrations)).isEqualTo(availableMigrations);
             assertThat(migrator.migrate(migrations)).isZero();
+            assertThat(new JdbcTemplate(migrations).queryForObject("SELECT count(*) FROM " + schema
+                    + ".flyway_schema_history WHERE success",Integer.class)).isEqualTo(availableMigrations);
         }
         try (Connection runtime = runtimeConnection(); var statement = runtime.createStatement()) {
             statement.execute("SET search_path TO " + schema);
-            try (var rows = statement.executeQuery("SELECT count(*) FROM flyway_schema_history WHERE success")) {
-                rows.next(); assertThat(rows.getInt(1)).isEqualTo(3);
+            try (var rows = statement.executeQuery("SELECT has_function_privilege(current_user,"
+                    + "'ensure_metric_receipt_partition(date)','EXECUTE'),has_function_privilege(current_user,"
+                    + "'drop_expired_metric_receipt_partitions()','EXECUTE'),"
+                    + "pg_get_userbyid(relowner)<>current_user FROM pg_class WHERE oid='metric_receipts'::regclass")) {
+                rows.next(); assertThat(rows.getBoolean(1)).isTrue(); assertThat(rows.getBoolean(2)).isTrue();
+                assertThat(rows.getBoolean(3)).isTrue();
             }
+            statement.execute("SELECT ensure_metric_receipt_partition((clock_timestamp() AT TIME ZONE 'UTC')::date)");
+            statement.execute("SELECT drop_expired_metric_receipt_partitions()");
             assertThatThrownBy(() -> statement.execute("CREATE TABLE forbidden (id integer)"))
                     .isInstanceOf(SQLException.class).extracting(failure -> ((SQLException) failure).getSQLState()).isEqualTo("42501");
             assertThatThrownBy(() -> statement.execute("ALTER TABLE foundation_records ADD COLUMN forbidden integer"))
@@ -96,11 +105,12 @@ class DatabaseFoundationIntegrationTest {
      */
     @Test void concurrentMigrationsCreateOnlyOneHistoryRow() throws Exception {
         try (HikariDataSource migrations = migrations(); var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            int availableMigrations=new SchemaMigrator(database).flyway(migrations).info().all().length;
             var first = executor.submit(() -> new SchemaMigrator(database).migrate(migrations));
             var second = executor.submit(() -> new SchemaMigrator(database).migrate(migrations));
-            assertThat(first.get(15, TimeUnit.SECONDS) + second.get(15, TimeUnit.SECONDS)).isEqualTo(3);
+            assertThat(first.get(15, TimeUnit.SECONDS) + second.get(15, TimeUnit.SECONDS)).isEqualTo(availableMigrations);
             JdbcTemplate jdbc = new JdbcTemplate(migrations);
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM " + schema + ".flyway_schema_history WHERE success", Integer.class)).isEqualTo(3);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM " + schema + ".flyway_schema_history WHERE success", Integer.class)).isEqualTo(availableMigrations);
         }
     }
 

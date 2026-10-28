@@ -40,7 +40,8 @@ public class MetricQualityJoiner {
             var originalKey=MetricPointIdentity.point(new MetricPointIdentity.SeriesKey(original.labels(),MetricPointIdentity.digest(original.labels())),original.collectedAt());
             var receipt=confirmed.get(originalKey.key());
             if (receipt==null) { unconfirmed.add(originalKey.key()); continue; }
-            if (!receipt.point().equals(originalKey) || !MetricPointIdentity.contentHash(originalKey,original.value()).equals(receipt.contentHash())) {
+            String expectedHash=receipt.storageHash()==null ? receipt.contentHash() : receipt.storageHash();
+            if (!receipt.point().equals(originalKey) || !MetricPointIdentity.contentHash(originalKey,original.value()).equals(expectedHash)) {
                 throw new ApiException("METRIC_STORAGE_CONFLICT","已确认指标点的原始存储存在冲突",HttpStatus.CONFLICT);
             }
             logical.putIfAbsent(original.collectedAt(),new MetricQueryService.ConfirmedPoint(series,original.collectedAt(),original.value(),

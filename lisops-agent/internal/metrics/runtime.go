@@ -17,6 +17,7 @@ type Runtime struct {
 	Logger           *slog.Logger
 	once             sync.Once
 	acknowledgements chan receipt
+	queuedReceipts   atomic.Int64
 	view             atomic.Pointer[Outbound]
 	lastScheduled    time.Time
 	skippedPeriods   uint64
@@ -45,8 +46,11 @@ func (runtime *Runtime) initialize() {
 	runtime.once.Do(func() { runtime.acknowledgements = make(chan receipt, 16) })
 }
 
-// Outbound 返回最近一秒内的准备快照，旧视图不继续发送已到期点。
+// Outbound 仅返回无待提交回执的最新快照，避免磁盘确认期间重复补传已确认的头批。
 func (runtime *Runtime) Outbound() *Outbound {
+	if runtime.queuedReceipts.Load() != 0 {
+		return nil
+	}
 	snapshot := runtime.view.Load()
 	if snapshot == nil || time.Since(snapshot.PreparedAt) > time.Second {
 		return nil
@@ -56,23 +60,24 @@ func (runtime *Runtime) Outbound() *Outbound {
 
 // QueueAck 只排队不写磁盘，队列满时返回错误供连接重试且保留未确认点。
 func (runtime *Runtime) QueueAck(ack Ack) error {
-	runtime.initialize()
-	select {
-	case runtime.acknowledgements <- receipt{metric: &ack}:
-		return nil
-	default:
-		return errors.New("METRIC_ACK_QUEUE_FULL")
-	}
+	return runtime.queueReceipt(receipt{metric: &ack}, "METRIC_ACK_QUEUE_FULL")
 }
 
 // QueueSummaryAck 独立排队摘要接收回执，不改变指标成功计数。
 func (runtime *Runtime) QueueSummaryAck(ack SummaryAck) error {
+	return runtime.queueReceipt(receipt{summary: &ack}, "SUMMARY_ACK_QUEUE_FULL")
+}
+
+// queueReceipt 先屏蔽旧发送视图再排入有界回执；排队失败不遗留未完成计数。
+func (runtime *Runtime) queueReceipt(acknowledged receipt, fullReason string) error {
 	runtime.initialize()
+	runtime.queuedReceipts.Add(1)
 	select {
-	case runtime.acknowledgements <- receipt{summary: &ack}:
+	case runtime.acknowledgements <- acknowledged:
 		return nil
 	default:
-		return errors.New("SUMMARY_ACK_QUEUE_FULL")
+		runtime.queuedReceipts.Add(-1)
+		return errors.New(fullReason)
 	}
 }
 
@@ -140,8 +145,20 @@ func (runtime *Runtime) prepare() error {
 	return nil
 }
 
-// commitReceipt 持久应用关联验证后的回执，任何磁盘故障停止后续采集而不假确认。
+// commitReceipt 在持久应用和新快照发布后才恢复发送，磁盘故障始终保留屏蔽状态。
 func (runtime *Runtime) commitReceipt(acknowledged receipt) error {
+	if err := runtime.persistReceipt(acknowledged); err != nil {
+		return err
+	}
+	if err := runtime.prepare(); err != nil {
+		return err
+	}
+	runtime.queuedReceipts.Add(-1)
+	return nil
+}
+
+// persistReceipt 只删除已关联的终态点，RETRY 和未出现在回执中的点仍由持久队列负责。
+func (runtime *Runtime) persistReceipt(acknowledged receipt) error {
 	if acknowledged.summary != nil {
 		return runtime.Spool.AcknowledgeSummary(acknowledged.summary.SpoolGeneration, acknowledged.summary.LossSeq)
 	}

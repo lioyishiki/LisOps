@@ -31,7 +31,9 @@ public final class SchemaMigrator {
         try (Connection lockConnection = migrationDataSource.getConnection()) {
             acquireLock(lockConnection);
             try {
-                return flyway(migrationDataSource).migrate().migrationsExecuted;
+                int migrationsExecuted = flyway(migrationDataSource).migrate().migrationsExecuted;
+                grantPartitionMaintenance(lockConnection);
+                return migrationsExecuted;
             } finally {
                 releaseLock(lockConnection);
             }
@@ -49,6 +51,28 @@ public final class SchemaMigrator {
                 .defaultSchema(database.schema()).locations("classpath:db/migration")
                 .cleanDisabled(true).baselineOnMigrate(false).validateOnMigrate(true)
                 .lockRetryCount(0).load();
+    }
+
+    /**
+     * 只向配置的运行角色授予两个固定维护入口，不修改角色成员关系或表的所有权。
+     *
+     * @param connection 持有迁移互斥锁的迁移账号连接
+     * @throws SQLException 维护函数缺失、角色不存在或授予权限失败
+     */
+    private void grantPartitionMaintenance(Connection connection) throws SQLException {
+        // 标识符交由 PostgreSQL 的 %I 转义，配置中的角色或 schema 不能拼接成额外 SQL。
+        try (PreparedStatement statement = connection.prepareStatement("""
+                SELECT format('GRANT EXECUTE ON FUNCTION %I.ensure_metric_receipt_partition(date),
+                    %I.drop_expired_metric_receipt_partitions() TO %I',?,?,?)
+                """)) {
+            statement.setString(1, database.schema());
+            statement.setString(2, database.schema());
+            statement.setString(3, database.username());
+            try (ResultSet grant = statement.executeQuery(); var permissions = connection.createStatement()) {
+                grant.next();
+                permissions.execute(grant.getString(1));
+            }
+        }
     }
 
     /**

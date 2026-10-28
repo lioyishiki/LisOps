@@ -37,6 +37,16 @@ class MetricQualityJoinerTest {
                 .isInstanceOf(ApiException.class).extracting(failure->((ApiException)failure).code()).isEqualTo("METRIC_STORAGE_CONFLICT");
     }
 
+    /** 真实 CPU 的已确认存储表示可以查询，同毫秒额外异值仍拒绝整个结果。 */
+    @Test void confirmedFractionalPointUsesStorageHashAndRetainsConflictDetection() {
+        var confirmed=receipt(0,7.202400800266756,"CONFIRMED");
+        var joined=new MetricQualityJoiner().join(series,List.of(raw(0,7.202400800266),raw(0,7.202400800266)),List.of(confirmed));
+        assertThat(joined.points()).hasSize(1);
+        assertThat(joined.points().getFirst().value()).isEqualTo(7.202400800266);
+        assertThatThrownBy(()->new MetricQualityJoiner().join(series,List.of(raw(0,7.202400800266),raw(0,7.202400800265)),List.of(confirmed)))
+                .isInstanceOf(ApiException.class).extracting(failure->((ApiException)failure).code()).isEqualTo("METRIC_STORAGE_CONFLICT");
+    }
+
     /** 确认延迟使旧点失去实时资格，即使最初采样质量为 GOOD。 */
     @Test void delayedConfirmationAndClockAheadCannotAdvanceRealtime() {
         var onTime=new MetricQueryService.ConfirmedPoint(series,first.toEpochMilli(),10,first,0,first.plusSeconds(30),Set.of("GOOD"));
@@ -66,7 +76,7 @@ class MetricQualityJoinerTest {
         var point=MetricPointIdentity.point(canonical,first.toEpochMilli()+offset);
         return new MetricReceiptRepository.Receipt(point,MetricPointIdentity.contentHash(point,measurement),host,agent,"generation",1,first,0,Set.of("GOOD"),
                 status,"FIXTURE","UNKNOWN",first.plusSeconds(600),first.plusSeconds(900),first.plusSeconds(605400),
-                status.equals("CONFIRMED") ? first : null,status.equals("PENDING") ? null : first,0,0,first);
+                status.equals("CONFIRMED") ? first : null,status.equals("PENDING") ? null : first,0,0,first,MetricPointIdentity.storageHash(point,measurement));
     }
 
     /**

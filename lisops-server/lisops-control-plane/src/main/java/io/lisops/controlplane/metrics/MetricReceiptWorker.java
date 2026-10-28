@@ -72,6 +72,7 @@ public class MetricReceiptWorker {
             switch (origins.verify(receipt)) {
                 case MATCH -> receipts.confirm(receipt);
                 case CONFLICT -> { receipts.rejectConflict(receipt); LOG.warn("metric.storage.conflict reason=STORAGE_CONFLICT"); }
+                case UNVERIFIABLE_LEGACY -> receipts.schedule(receipt,"VM_LEGACY_HASH_REQUIRES_REPLAY","UNKNOWN");
                 case ABSENT_AT_CHECK -> receipts.schedule(receipt,"VM_ABSENT_AT_CHECK","ABSENT_AT_CHECK");
             }
         } catch (IOException unreadable) {

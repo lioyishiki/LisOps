@@ -7,9 +7,11 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zaxxer.hikari.HikariDataSource;
 import io.lisops.controlplane.agents.AgentRouteVerifier;
 import io.lisops.controlplane.audit.HostOperationChangeWriter;
 import io.lisops.foundation.integration.DependencyProperties;
+import io.lisops.foundation.metrics.MetricCatalog;
 import io.lisops.foundation.metrics.MetricTypes;
 import io.lisops.foundation.security.TrustedRecovery;
 import java.net.URI;
@@ -17,17 +19,21 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.ArrayList;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.flywaydb.core.Flyway;
-import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -41,6 +47,7 @@ class MetricLedgerIntegrationTest {
     private final String generation="a".repeat(43);
     private final MetricTypes.Series series=new MetricTypes.Series("lisops_host_cpu_utilization_percent_v1",Map.of());
     private JdbcTemplate admin;
+    private HikariDataSource source;
     private JdbcTemplate jdbc;
     private MetricReceiptRepository receipts;
     private MetricDimensionRegistry registry;
@@ -53,14 +60,16 @@ class MetricLedgerIntegrationTest {
     private UUID agent;
     private UUID binding;
 
-    /** 在随机独立 schema 中只应用正式 V1–V4，网络地址与凭据仅从显式测试环境注入。 */
+    /** 在随机独立 schema 中应用全部正式迁移，网络地址与凭据仅从显式测试环境注入。 */
     @BeforeAll void initialize() {
         String url=System.getenv("LISOPS_METRICS_TEST_JDBC_URL");
         String username=System.getenv("LISOPS_METRICS_TEST_USER"); String password=System.getenv("LISOPS_METRICS_TEST_PASSWORD");
         admin=new JdbcTemplate(new DriverManagerDataSource(url,username,password));
         admin.execute("CREATE SCHEMA "+schema);
-        DriverManagerDataSource source=new DriverManagerDataSource(url+(url.contains("?") ? "&" : "?")+"currentSchema="+schema,username,password);
-        Flyway.configure().dataSource(source).schemas(schema).locations("classpath:db/migration").target(MigrationVersion.fromVersion("4")).load().migrate();
+        source=new HikariDataSource();
+        source.setJdbcUrl(url+(url.contains("?") ? "&" : "?")+"currentSchema="+schema);
+        source.setUsername(username); source.setPassword(password); source.setMaximumPoolSize(8); source.setMinimumIdle(0);
+        Flyway.configure().dataSource(source).schemas(schema).locations("classpath:db/migration").load().migrate();
         jdbc=new JdbcTemplate(source);
         var recovery=mock(TrustedRecovery.class); when(recovery.current()).thenReturn(new TrustedRecovery.Current(generation,1));
         var routes=mock(AgentRouteVerifier.class); when(routes.current(any())).thenReturn(true);
@@ -103,6 +112,242 @@ class MetricLedgerIntegrationTest {
         assertThat(ingestion.ingest(request(changed)).points().getFirst().status()).isEqualTo(MetricTypes.AckStatus.REJECTED);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM metric_point_keys WHERE agent_id=?",Long.class,agent)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM information_schema.columns WHERE table_schema=? AND table_name IN ('metric_receipts','metric_point_keys') AND column_name IN ('value','measurement','metric_value')",Long.class,schema)).isZero();
+    }
+
+    /** 实际失败 CPU 浮点可确认和进入曲线，原值仅差一个 ULP 的重传仍永久拒绝。 */
+    @Test void realCpuFloatConfirmsWithoutWeakeningOriginalContentConflict() throws Exception {
+        var cpu=sample(receipts.databaseNow().minusSeconds(1).toEpochMilli(),7.202400800266756);
+        assertThat(awaitStored(cpu).status()).isEqualTo(MetricTypes.AckStatus.STORED);
+        var canonical=MetricPointIdentity.series(host,agent,series);
+        var point=MetricPointIdentity.point(canonical,cpu.collectedAt());
+        var confirmed=receipts.find(point.key()).getFirst();
+        assertThat(confirmed.contentHash()).isEqualTo(MetricPointIdentity.contentHash(point,cpu.value()));
+        assertThat(confirmed.storageHash()).isNotNull().isNotEqualTo(confirmed.contentHash());
+        var changed=sample(cpu.collectedAt(),Math.nextUp(cpu.value()));
+        assertThat(ingestion.ingest(request(changed)).points().getFirst().status()).isEqualTo(MetricTypes.AckStatus.REJECTED);
+        var originals=vm.read(new VmMetricsClient.Read(List.of(canonical),cpu.collectedAt(),cpu.collectedAt()+1));
+        assertThat(new MetricQualityJoiner().join(series,originals,List.of(confirmed)).points()).hasSize(1);
+    }
+
+    /** 旧浮点未决账不被误判冲突，只有合法原 payload 重传才能补齐存储摘要并确认。 */
+    @Test void legacyFloatPendingRequiresOriginalReplayBeforeConfirmation() throws Exception {
+        var legacy=historical(receipts.databaseNow().minusSeconds(20),"PENDING",7.202400800266756);
+        vm.write(legacy.point(),7.202400800266756);
+        assertThat(awaitOrigin(legacy)).isEqualTo(MetricOriginVerifier.Outcome.UNVERIFIABLE_LEGACY);
+        assertThat(receipts.find(legacy.point().key()).getFirst().storageHash()).isNull();
+        var acknowledgement=awaitStored(sample(legacy.point().collectedAt(),7.202400800266756));
+        var afterReplay=receipts.find(legacy.point().key()).getFirst();
+        assertThat(acknowledgement.status()).withFailMessage("legacy replay ack=%s receiptStatus=%s receiptReason=%s storageHash=%s version=%s",
+                acknowledgement.reason(),afterReplay.status(),afterReplay.reason(),afterReplay.storageHash(),afterReplay.version())
+                .isEqualTo(MetricTypes.AckStatus.STORED);
+        assertThat(receipts.find(legacy.point().key()).getFirst().storageHash()).isNotNull();
+        assertThatThrownBy(()->jdbc.update("UPDATE metric_point_keys SET storage_hash=repeat('b',64) WHERE point_key=?",legacy.point().key()))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        assertThatThrownBy(()->jdbc.update("UPDATE metric_point_keys SET content_hash=repeat('b',64) WHERE point_key=?",legacy.point().key()))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+    }
+
+    /** 批量确认保留逐点期限、版本和凭据栅栏，不能将过期、旧版本或轮换身份误确认为成功。 */
+    @Test void boundedBatchConfirmationPreservesIndependentCasFences() throws Exception {
+        var active=historical(receipts.databaseNow().minusSeconds(1),"PENDING",25);
+        vm.write(active.point(),25);
+        assertThat(awaitOrigin(active)).isEqualTo(MetricOriginVerifier.Outcome.MATCH);
+        seedIdentity();
+        var expired=historical(receipts.databaseNow().minusSeconds(901),"PENDING",26);
+        receipts.expire(expired.point().key());
+        seedIdentity();
+        var stale=historical(receipts.databaseNow().minusSeconds(1),"PENDING",27);
+        receipts.schedule(stale,"VM_ABSENT_AT_CHECK","ABSENT_AT_CHECK");
+        seedIdentity();
+        var rotated=historical(receipts.databaseNow().minusSeconds(1),"PENDING",28);
+        jdbc.update("UPDATE agents SET credential_version=credential_version+1 WHERE id=?",agent);
+
+        var committed=receipts.confirmBatch(List.of(active,expired,stale,rotated)).stream()
+                .collect(java.util.stream.Collectors.toMap(receipt->receipt.point().key(),MetricReceiptRepository.Receipt::status));
+        assertThat(committed).containsEntry(active.point().key(),"CONFIRMED").containsEntry(expired.point().key(),"REJECTED")
+                .containsEntry(stale.point().key(),"PENDING").containsEntry(rotated.point().key(),"PENDING");
+        assertThat(receipts.confirmBatch(List.of())).isEmpty();
+        assertThatThrownBy(()->receipts.confirmBatch(java.util.Collections.nCopies(21,active))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /** 混批隔离原值、维度、关联和真实数据库错误，失败点的系列与身份预留全部回滚。 */
+    @Test void batchReservationSavepointsPreserveLaterPointsAndOriginalHashes() {
+        long timestamp=receipts.databaseNow().minusSeconds(1).toEpochMilli();
+        var first=sample(timestamp,7.202400800266756);
+        var changed=sample(timestamp,Math.nextUp(first.value()));
+        var unregistered=new MetricTypes.Sample(UUID.randomUUID(),"lisops_host_disk_used_bytes_v1",Map.of("mount","not_registered"),
+                timestamp+3,12d,1000,MetricTypes.Availability.AVAILABLE,null);
+        var reusedAssociation=new MetricTypes.Sample(first.sampleId(),"lisops_host_memory_total_bytes_v1",Map.of(),
+                timestamp+5,123d,1000,MetricTypes.Availability.AVAILABLE,null);
+        var databaseFailure=new MetricTypes.Sample(null,"lisops_host_memory_available_bytes_v1",Map.of(),
+                timestamp+7,456d,1000,MetricTypes.Availability.AVAILABLE,null);
+        var samples=List.of(first,changed,sample(timestamp+2,8),unregistered,sample(timestamp+4,9),
+                reusedAssociation,sample(timestamp+6,10),databaseFailure,sample(timestamp+8,11));
+        var reservations=samples.stream().map(this::reservation).toList();
+        var before=registry.budget(host,agent);
+
+        var reserved=receipts.reserveBatch(reservations);
+
+        assertThat(reserved).hasSize(9);
+        for (int index:List.of(0,2,4,6,8)) {
+            assertThat(reserved.get(index).failure()).isNull();
+            assertThat(reserved.get(index).receipt().status()).isEqualTo("PENDING");
+            assertThat(receipts.find(reservations.get(index).point().key())).hasSize(1);
+        }
+        assertThat(reserved.get(1).failure()).isInstanceOf(io.lisops.foundation.http.ApiException.class)
+                .extracting(failure->((io.lisops.foundation.http.ApiException)failure).code()).isEqualTo("METRIC_POINT_CONFLICT");
+        assertThat(reserved.get(3).failure()).isInstanceOf(io.lisops.foundation.http.ApiException.class)
+                .extracting(failure->((io.lisops.foundation.http.ApiException)failure).code()).isEqualTo("METRIC_DIMENSION_NOT_REGISTERED");
+        assertThat(reserved.get(5).failure()).isInstanceOf(io.lisops.foundation.http.ApiException.class)
+                .extracting(failure->((io.lisops.foundation.http.ApiException)failure).code()).isEqualTo("METRIC_POINT_CONFLICT");
+        assertThat(reserved.get(7).failure()).isInstanceOf(DataAccessException.class);
+        for (int index:List.of(1,3,5,7)) assertThat(reserved.get(index).receipt()).isNull();
+        for (int index:List.of(3,5,7)) assertThat(receipts.find(reservations.get(index).point().key())).isEmpty();
+        var persisted=receipts.find(reservations.getFirst().point().key()).getFirst();
+        assertThat(persisted.contentHash()).isEqualTo(reservations.getFirst().hash()).isNotEqualTo(reservations.get(1).hash());
+        assertThat(persisted.storageHash()).isEqualTo(reservations.get(1).storageHash());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM metric_sample_associations WHERE agent_id=?",Long.class,agent)).isEqualTo(5);
+        assertThat(jdbc.queryForObject("SELECT point_key FROM metric_sample_associations WHERE agent_id=? AND sample_id=?",String.class,agent,first.sampleId()))
+                .isEqualTo(reservations.getFirst().point().key());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM metric_sample_associations WHERE agent_id=? AND sample_id IN (?,?)",Long.class,
+                agent,changed.sampleId(),unregistered.sampleId())).isZero();
+        var after=registry.budget(host,agent);
+        assertThat(after.perAgentSeries()).isEqualTo(before.perAgentSeries()+1);
+        assertThat(after.fleetHostSeries()).isEqualTo(before.fleetHostSeries()+1);
+        assertThat(after.pendingRows()).isEqualTo(before.pendingRows()+5);
+    }
+
+    /** 空批次无副作用，二十一点在任何预留前被拒绝，二十个合法点可以一次提交。 */
+    @Test void batchReservationBoundsPreserveEmptyAndTwentyPointLimit() {
+        long timestamp=receipts.databaseNow().minusSeconds(1).toEpochMilli();
+        var first=reservation(sample(timestamp,1));
+        assertThat(receipts.reserveBatch(List.of())).isEmpty();
+        assertThatThrownBy(()->receipts.reserveBatch(java.util.Collections.nCopies(21,first))).isInstanceOf(IllegalArgumentException.class);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM metric_point_keys WHERE agent_id=?",Long.class,agent)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM metric_series_registry WHERE agent_id=?",Long.class,agent)).isZero();
+        List<MetricReceiptRepository.Reserve> batch=new ArrayList<>();
+        for (int index=0;index<20;index++) batch.add(reservation(sample(timestamp+index,index+1)));
+        var reserved=receipts.reserveBatch(batch);
+        assertThat(reserved).hasSize(20).allSatisfy(reservation->{
+            assertThat(reservation.failure()).isNull();
+            assertThat(reservation.receipt()).isNotNull();
+        });
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM metric_point_keys WHERE agent_id=?",Long.class,agent)).isEqualTo(20);
+    }
+
+    /**
+     * 从测试原始采样构造与生产相同的双摘要预留，非法关联仅用于真实 DB 回滚边界。
+     * @param sample 测试单点观测
+     * @return 不持有指标数值的预留输入
+     */
+    private MetricReceiptRepository.Reserve reservation(MetricTypes.Sample sample) {
+        var definition=new MetricTypes.Series(sample.metric(),sample.dimensions());
+        var point=MetricPointIdentity.point(MetricPointIdentity.series(host,agent,definition),sample.collectedAt());
+        return new MetricReceiptRepository.Reserve(request(sample),sample.sampleId(),definition,point,
+                MetricPointIdentity.contentHash(point,sample.value()),sample.sampleAgeMs(),MetricPointIdentity.storageHash(point,sample.value()));
+    }
+
+    /**
+     * 四个并发接收工人实际处理 11 台、20 系列、五分钟合成年龄的 4400 个浮点点。
+     * 该开发自检覆盖真实 PG/VM 接收与核账；不替代 WSS 真断网、长稳态或整阶段验收。
+     * @throws Exception 真实依赖失败、点被拒绝或 120 秒内没有全部确认
+     */
+    @Test void fourWorkersConfirm4400BackfillPointsWithin120Seconds() throws Exception {
+        List<MetricTypes.Ingest> backlogs=new ArrayList<>();
+        for (int index=0;index<11;index++) {
+            seedIdentity();
+            registry.register(host,new MetricDimensionRegistry.Register(agent,"mount","root","/","fixture-disk",null));
+            registry.register(host,new MetricDimensionRegistry.Register(agent,"device","aggregate","aggregate","fixture-network",null));
+            backlogs.add(backlog());
+        }
+        long started=System.nanoTime();
+        long deadline=started+Duration.ofSeconds(120).toNanos();
+        try {
+            try (var workers=Executors.newFixedThreadPool(4)) {
+                List<Callable<Integer>> uploads=backlogs.stream().map(backlog->(Callable<Integer>)()->uploadBacklog(backlog,deadline)).toList();
+                var completions=workers.invokeAll(uploads,120,TimeUnit.SECONDS);
+                int confirmed=0;
+                for (var completion:completions) confirmed+=completion.get();
+                assertThat(confirmed).isEqualTo(4400);
+            }
+            long elapsedMs=Duration.ofNanos(System.nanoTime()-started).toMillis();
+            assertThat(elapsedMs).isLessThan(120000);
+            for (var backlog:backlogs) {
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM metric_point_keys k JOIN metric_receipts r USING(point_key,first_received_at) WHERE k.agent_id=? AND r.status='CONFIRMED'",Long.class,backlog.agentId())).isEqualTo(400);
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM metric_sample_associations WHERE agent_id=?",Long.class,backlog.agentId())).isEqualTo(400);
+            }
+            System.out.println("metric.catchup.selfcheck available=4400 confirmed=4400 workers=4 elapsedMs="+elapsedMs);
+        } finally { printBacklogAccounting(backlogs,started); }
+    }
+
+    /**
+     * 无论成功、超时或工作线程异常，均输出最终实际接收分母，避免只留下取消异常。
+     * @param backlogs 本例十一台探针的固定缓存快照
+     * @param started 本例单调开始时刻，诊断耗时不改变原有验收门槛
+     */
+    private void printBacklogAccounting(List<MetricTypes.Ingest> backlogs,long started) {
+        long elapsedMs=Duration.ofNanos(System.nanoTime()-started).toMillis();
+        for (var backlog:backlogs) {
+            try {
+                var counts=jdbc.queryForMap("""
+                        SELECT count(*) AS ledger,count(*) FILTER(WHERE r.status='CONFIRMED') AS confirmed,
+                          count(*) FILTER(WHERE r.status='PENDING') AS pending,count(*) FILTER(WHERE r.status='REJECTED') AS rejected
+                        FROM metric_point_keys k JOIN metric_receipts r USING(point_key,first_received_at) WHERE k.agent_id=?
+                        """,backlog.agentId());
+                System.out.println("metric.catchup.accounting agent="+backlog.agentId()+" expected="+backlog.samples().size()
+                        +" counts="+counts+" snapshotElapsedMs="+elapsedMs);
+            } catch (DataAccessException unavailable) {
+                System.out.println("metric.catchup.accounting agent="+backlog.agentId()+" expected="+backlog.samples().size()
+                        +" unavailable="+unavailable.getClass().getSimpleName()+" snapshotElapsedMs="+elapsedMs);
+            }
+        }
+    }
+
+    /**
+     * 使用正式 20 系列目录构造五分钟合成缓存，每点保留独立 sampleId 和采样毫秒。
+     * @return 当前探针的 400 点补传请求
+     */
+    private MetricTypes.Ingest backlog() {
+        long now=receipts.databaseNow().toEpochMilli();
+        List<MetricTypes.Sample> samples=new ArrayList<>();
+        var definitions=MetricCatalog.all().stream().filter(definition->!definition.name().endsWith("bytes_per_second_v1")).toList();
+        assertThat(definitions).hasSize(20);
+        for (int cycle=0;cycle<20;cycle++) {
+            long age=300000L-cycle*15000L;
+            for (var definition:definitions) {
+                Map<String,String> dimensions=definition.dimensions().contains("mount") ? Map.of("mount","root")
+                        : definition.dimensions().contains("device") ? Map.of("device","aggregate") : Map.of();
+                samples.add(new MetricTypes.Sample(UUID.randomUUID(),definition.name(),dimensions,now-age,
+                        7.202400800266756+cycle/100.0,age,MetricTypes.Availability.AVAILABLE,null));
+            }
+        }
+        return new MetricTypes.Ingest(host,agent,1,"fixture-gateway","fixture-connection",1,generation,List.copyOf(samples));
+    }
+
+    /**
+     * 单探针按最多 200 点重传，只有持久 STORED 才从测试待发送集合移除。
+     * @param backlog 不可变当前身份与合成采样
+     * @param deadline 所有探针共用的 120 秒单调期限
+     * @return 持久确认点数
+     * @throws InterruptedException 等待异步 VM 可见时被测试运行器中断
+     */
+    private int uploadBacklog(MetricTypes.Ingest backlog,long deadline) throws InterruptedException {
+        List<MetricTypes.Sample> pending=new ArrayList<>(backlog.samples());
+        while (!pending.isEmpty() && System.nanoTime()<deadline) {
+            var batch=List.copyOf(pending.subList(0,Math.min(200,pending.size())));
+            var request=new MetricTypes.Ingest(backlog.hostId(),backlog.agentId(),backlog.connectionEpoch(),backlog.gatewayId(),
+                    backlog.connectionId(),backlog.credentialVersion(),backlog.recoveryGeneration(),batch);
+            var acknowledgements=ingestion.ingest(request).points();
+            assertThat(acknowledgements).hasSize(batch.size());
+            for (var acknowledgement:acknowledgements) {
+                assertThat(acknowledgement.status()).withFailMessage("补传点被拒绝：%s",acknowledgement.reason())
+                        .isIn(MetricTypes.AckStatus.STORED,MetricTypes.AckStatus.RETRY);
+                if (acknowledgement.status()==MetricTypes.AckStatus.STORED) pending.removeIf(sample->sample.sampleId().equals(acknowledgement.sampleId()));
+            }
+            if (!pending.isEmpty()) Thread.sleep(250);
+        }
+        assertThat(pending).as("120 秒后仍未持久确认的补传点").isEmpty();
+        return backlog.samples().size();
     }
 
     /** 原 payload 已不可重传时仍可只读确认已经写入的原点，不重新写入。 */
@@ -292,6 +537,7 @@ class MetricLedgerIntegrationTest {
     /** 只清理本例随机创建的 schema，保留独立 PG/VM 开发环境供其他模块自检。 */
     @AfterAll void cleanup() {
         if (vm!=null) vm.close();
+        if (source!=null) source.close();
         if (admin!=null) admin.execute("DROP SCHEMA "+schema+" CASCADE");
     }
 }

@@ -49,11 +49,18 @@ public class VmMetricsClient {
 
     /**
      * 有界原始导出请求。
-     * @param series 固定精确系列，最多二十条
+     * @param series 固定精确系列，查询最多二十条，内部批量核对最多二百条
      * @param from 包含的 UTC 毫秒
      * @param to 不包含的 UTC 毫秒
      */
     public record Read(List<MetricPointIdentity.SeriesKey> series,long from,long to) {}
+
+    /**
+     * 仅在当前调用栈保留的原始写入值，不进入接收元数据。
+     * @param point 精确规范点键
+     * @param measurement 原始有限数值
+     */
+    public record WritePoint(MetricPointIdentity.PointKey point,double measurement) {}
 
     /**
      * 单点写入不会被误称为跨 PG/VM 事务，必须随后精确原点核对。
@@ -62,16 +69,37 @@ public class VmMetricsClient {
      * @throws IOException VM 返回失败、调用超时或响应超限
      */
     public void write(MetricPointIdentity.PointKey point,double measurement) throws IOException {
-        Map<String,String> labels=MetricPointIdentity.labels(point.labels());
+        write(List.of(new WritePoint(point,measurement)));
+    }
+
+    /**
+     * 将最多二百个原始点合并为一次有界导入，结果仍须逐点原始核对。
+     * @param points 本次已预留的原始数值及身份
+     * @throws IllegalArgumentException 批次为空或超过二百个点
+     * @throws IOException VM 返回失败、调用超时或响应超限
+     */
+    public void write(List<WritePoint> points) throws IOException {
+        if (points.isEmpty() || points.size()>200) throw new IllegalArgumentException("VM_WRITE_INVALID");
+        StringBuilder payload=new StringBuilder();
+        for (var point:points) payload.append(sampleText(point));
+        exchange(new Request.Builder().url(endpoint.resolve("/api/v1/import/prometheus").toString())
+                .post(RequestBody.create(payload.toString(),MediaType.get("text/plain; charset=utf-8"))).build());
+    }
+
+    /**
+     * 仅编码服务端规范标签，保留原始全精度数值供 VM 按锁定版本转换。
+     * @param write 原始点身份及有限数值
+     * @return 单行 Prometheus 导入文本
+     */
+    private static String sampleText(WritePoint write) {
+        Map<String,String> labels=MetricPointIdentity.labels(write.point().labels());
         String metric=labels.get("__name__");
         StringBuilder sample=new StringBuilder(metric).append('{');
         labels.entrySet().stream().filter(label->!label.getKey().equals("__name__")).sorted(Map.Entry.comparingByKey()).forEach(label->{
             if (sample.charAt(sample.length()-1)!='{') sample.append(',');
             sample.append(label.getKey()).append("=\"").append(label.getValue()).append('"');
         });
-        sample.append("} ").append(MetricPointIdentity.number(measurement)).append(' ').append(point.collectedAt()).append('\n');
-        exchange(new Request.Builder().url(endpoint.resolve("/api/v1/import/prometheus").toString())
-                .post(RequestBody.create(sample.toString(),MediaType.get("text/plain; charset=utf-8"))).build());
+        return sample.append("} ").append(MetricPointIdentity.number(write.measurement())).append(' ').append(write.point().collectedAt()).append('\n').toString();
     }
 
     /**
@@ -82,10 +110,33 @@ public class VmMetricsClient {
      */
     public List<RawPoint> read(Read read) throws IOException {
         if (read.series().isEmpty() || read.series().size()>20 || read.from()>=read.to()) throw new IllegalArgumentException("VM_READ_INVALID");
-        StringBuilder query=new StringBuilder("/api/v1/export?reduce_mem_usage=1&max_rows_per_line=1000&start=")
+        return export(read);
+    }
+
+    /**
+     * 将内部最多二百条系列合并为一次 HTTP 调用，共享两秒、十六 MiB 及十万物理点预算。
+     * @param read 当前有界接收批次的精确系列和时间范围
+     * @return 未经聚合、过滤或去重的原始物理点
+     * @throws IllegalArgumentException 系列为空、超过二百条或时间区间无效
+     * @throws IOException VM 不可读、超限或响应协议无效
+     */
+    public List<RawPoint> readForVerification(Read read) throws IOException {
+        if (read.series().isEmpty() || read.series().size()>200 || read.from()>=read.to()) throw new IllegalArgumentException("VM_VERIFY_INVALID");
+        return export(read);
+    }
+
+    /**
+     * 用表单承载精确 selector，避免大量内部系列超过 URL 长度，同时只有一次总调用期限。
+     * @param read 已校验容量和边界的原始请求
+     * @return 已完成精确边界解析的物理点
+     * @throws IOException HTTP 请求或原始解析失败
+     */
+    private List<RawPoint> export(Read read) throws IOException {
+        StringBuilder form=new StringBuilder("reduce_mem_usage=1&max_rows_per_line=1000&start=")
                 .append(seconds(read.from())).append("&end=").append(seconds(read.to()-1));
-        for (var series:read.series()) query.append("&match%5B%5D=").append(URLEncoder.encode(selector(series.labels()),StandardCharsets.UTF_8));
-        byte[] body=exchange(new Request.Builder().url(endpoint.resolve(query.toString()).toString()).get().build());
+        for (var series:read.series()) form.append("&match%5B%5D=").append(URLEncoder.encode(selector(series.labels()),StandardCharsets.UTF_8));
+        byte[] body=exchange(new Request.Builder().url(endpoint.resolve("/api/v1/export").toString())
+                .post(RequestBody.create(form.toString(),MediaType.get("application/x-www-form-urlencoded; charset=utf-8"))).build());
         return parse(body,read);
     }
 

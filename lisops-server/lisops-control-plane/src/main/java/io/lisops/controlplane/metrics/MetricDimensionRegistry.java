@@ -140,8 +140,11 @@ public class MetricDimensionRegistry {
         MetricPointIdentity.SeriesKey canonical=MetricPointIdentity.series(hostId,agentId,series);
         List<String> existing=jdbc.query("SELECT canonical_labels FROM metric_series_registry WHERE series_key=?",(row,index)->row.getString(1),canonical.key());
         if (!existing.isEmpty() && !existing.getFirst().equals(canonical.labels())) throw rejected("METRIC_IDENTITY_COLLISION");
-        Budget budget=budget(hostId,agentId);
-        if (existing.isEmpty() && (budget.perAgentSeries()>=200 || budget.fleetHostSeries()>=2200)) throw rejected("METRIC_SERIES_BUDGET_EXCEEDED");
+        // 已登记系列不增加基数；新点的未决背压仍由预留入口单独检查。
+        if (existing.isEmpty()) {
+            Budget budget=budget(hostId,agentId);
+            if (budget.perAgentSeries()>=200 || budget.fleetHostSeries()>=2200) throw rejected("METRIC_SERIES_BUDGET_EXCEEDED");
+        }
         jdbc.update("""
                 INSERT INTO metric_series_registry(series_key,canonical_labels,host_id,agent_id,metric,retain_until)
                 VALUES (?,?,?,?,?,clock_timestamp()+interval '7 days 10 minutes')
@@ -157,17 +160,20 @@ public class MetricDimensionRegistry {
      * @return 预算快照
      */
     public Budget budget(UUID hostId,UUID agentId) {
-        long perAgent=jdbc.queryForObject("SELECT count(*) FROM metric_series_registry WHERE agent_id=?",Long.class,agentId);
-        long fleet=jdbc.queryForObject("SELECT count(*) FROM metric_series_registry",Long.class);
-        Pending pending=jdbc.queryForObject("""
-                SELECT count(*) AS points,coalesce(sum(pg_column_size(r)+pg_column_size(k)+256),0) AS bytes,
+        return jdbc.queryForObject("""
+                SELECT (SELECT count(*) FROM metric_series_registry WHERE agent_id=?) AS agent_series,
+                  (SELECT count(*) FROM metric_series_registry) AS fleet_series,
+                  count(*) AS points,coalesce(sum(pg_column_size(r)+pg_column_size(k)+256),0) AS bytes,
                   coalesce(extract(epoch FROM clock_timestamp()-min(r.first_received_at)),0)::bigint AS age,
                   coalesce(bool_or(r.hard_deadline<=clock_timestamp()),false) AS overdue
                 FROM metric_receipts r JOIN metric_point_keys k USING(point_key,first_received_at) WHERE r.status='PENDING'
-                """,(row,index)->new Pending(row.getLong("points"),row.getLong("bytes"),row.getLong("age"),row.getBoolean("overdue")));
-        long pendingBytes=Math.max(pending.bytes(),pending.points()*3355L);
-        return new Budget(perAgent,200,fleet,2200,2000,5000,pending.points(),20000,pendingBytes,pending.age(),pending.overdue(),
-                pending.points()>=17000 || pendingBytes>=57042534L || pending.overdue());
+                """,(row,index)->{
+                    Pending pending=new Pending(row.getLong("points"),row.getLong("bytes"),row.getLong("age"),row.getBoolean("overdue"));
+                    long pendingBytes=Math.max(pending.bytes(),pending.points()*3355L);
+                    return new Budget(row.getLong("agent_series"),200,row.getLong("fleet_series"),2200,2000,5000,
+                            pending.points(),20000,pendingBytes,pending.age(),pending.overdue(),
+                            pending.points()>=17000 || pendingBytes>=57042534L || pending.overdue());
+                },agentId);
     }
 
     /** 以统一事务锁串行化主机系列与未决预留，避免多实例各自低估配额。 */
