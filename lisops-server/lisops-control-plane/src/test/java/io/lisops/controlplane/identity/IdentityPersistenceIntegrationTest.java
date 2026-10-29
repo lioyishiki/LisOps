@@ -7,12 +7,18 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import io.lisops.controlplane.audit.service.impl.AuditWriterImpl;
+import io.lisops.controlplane.audit.mapper.AuditMapper;
+import io.lisops.controlplane.audit.repository.AuditRepository;
 import io.lisops.controlplane.identity.dto.AuthenticationTypes;
 import io.lisops.controlplane.identity.dto.IdentityDtos;
 import io.lisops.controlplane.identity.integration.BootstrapAdminRunner;
 import io.lisops.controlplane.identity.integration.LoginRateLimiter;
 import io.lisops.controlplane.identity.repository.IdentityManagementRepository;
 import io.lisops.controlplane.identity.repository.IdentityRepository;
+import io.lisops.controlplane.identity.mapper.IdentityUserMapper;
+import io.lisops.controlplane.identity.mapper.IdentityRoleMapper;
+import io.lisops.controlplane.identity.mapper.IdentitySessionMapper;
+import io.lisops.controlplane.support.MybatisPersistenceTestSupport;
 import io.lisops.controlplane.identity.service.AuthenticationService;
 import io.lisops.controlplane.identity.service.BootstrapAdminService;
 import io.lisops.controlplane.identity.service.IdentityManagementService;
@@ -140,6 +146,39 @@ class IdentityPersistenceIntegrationTest {
         assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM audit_events WHERE action='identity:bootstrap'", Long.class));
     }
 
+    /** 验证同一事务内的身份查询仍读取数据库变化，不复用框架的旧账户快照。 */
+    @Test void authorityQueriesRefreshWithinTheSameTransaction() {
+        bootstrap();
+        UUID userId = jdbc.queryForObject("SELECT id FROM iam_users WHERE username='admin'", UUID.class);
+        var identities = context.getBean(IdentityRepository.class);
+        var transactions = new org.springframework.transaction.support.TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        transactions.executeWithoutResult(status -> {
+            long originalVersion = identities.account(userId).authenticationVersion();
+            jdbc.update("UPDATE iam_users SET authentication_version=authentication_version+1 WHERE id=?", userId);
+            assertEquals(originalVersion + 1, identities.account(userId).authenticationVersion());
+        });
+    }
+
+    /** 验证八小时会话边界、撤销归属和重复撤销的数据库权威保持原合同。 */
+    @Test void sessionsKeepAbsoluteExpiryAndOwnerScopedRevocation() {
+        bootstrap();
+        var login = login("admin");
+        var subject = sessions.subject(login.session().token());
+        var identities = context.getBean(IdentityRepository.class);
+        assertTrue(identities.sessionActive(subject, clock.instant().plusSeconds(28800).minusMillis(1)));
+        assertFalse(identities.sessionActive(subject, clock.instant().plusSeconds(28800)));
+        var revocations = context.getBean(io.lisops.controlplane.identity.service.SessionRevocationService.class);
+        UUID sessionId = UUID.fromString(subject.sessionId());
+        revocations.revoke(sessionId, UUID.randomUUID());
+        assertTrue(identities.sessionActive(subject, clock.instant()));
+        revocations.revoke(sessionId, subject.userId());
+        assertFalse(identities.sessionActive(subject, clock.instant()));
+        Instant revokedAt = jdbc.queryForObject("SELECT revoked_at FROM iam_sessions WHERE session_id=?", java.sql.Timestamp.class, sessionId).toInstant();
+        clock.advance(Duration.ofSeconds(1));
+        revocations.revoke(sessionId, subject.userId());
+        assertEquals(revokedAt, jdbc.queryForObject("SELECT revoked_at FROM iam_sessions WHERE session_id=?", java.sql.Timestamp.class, sessionId).toInstant());
+    }
+
     /**
      * 注入一次性密码文件删除失败，验证管理员、角色关系与审计一并回滚。
      *
@@ -214,7 +253,7 @@ class IdentityPersistenceIntegrationTest {
         var reader = login("reader");
         attach(reader.session().token());
         var first = context.getBean(SecurityAccess.class);
-        var second = new SecurityAccessImpl(sessions, new IdentityRepository(jdbc), recovery, context.getBean(AccessAudit.class), clock);
+        var second = new SecurityAccessImpl(sessions, new IdentityRepository(context.getBean(IdentityUserMapper.class), context.getBean(IdentitySessionMapper.class)), recovery, context.getBean(AccessAudit.class), clock);
         assertDoesNotThrow(() -> first.requireAction("host:read"));
         assertDoesNotThrow(() -> second.requireAction("host:read"));
         attach(administrator.session().token());
@@ -289,11 +328,17 @@ class IdentityPersistenceIntegrationTest {
     }
 
     /** 装配真实事务、可推进时钟、恢复代际和 Redis 会话服务。 */
-    private void configureContext() {
+    private void configureContext() throws Exception {
         context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("role", java.util.Map.of("lisops.role", "control-plane")));
         context.register(TransactionConfiguration.class);
         context.registerBean(JdbcTemplate.class, () -> jdbc);
+        var sql = MybatisPersistenceTestSupport.sqlSession(jdbc.getDataSource(), IdentityUserMapper.class,
+                IdentityRoleMapper.class, IdentitySessionMapper.class, AuditMapper.class);
+        context.registerBean(IdentityUserMapper.class, () -> sql.getMapper(IdentityUserMapper.class));
+        context.registerBean(IdentityRoleMapper.class, () -> sql.getMapper(IdentityRoleMapper.class));
+        context.registerBean(IdentitySessionMapper.class, () -> sql.getMapper(IdentitySessionMapper.class));
+        context.registerBean(AuditMapper.class, () -> sql.getMapper(AuditMapper.class));
         context.registerBean(Clock.class, () -> clock);
         recovery = mock(TrustedRecovery.class);
         when(recovery.current()).thenReturn(new TrustedRecovery.Current(generation, 1));
@@ -301,9 +346,10 @@ class IdentityPersistenceIntegrationTest {
         redis = realRedis();
         context.registerBean(SecurityRedis.class, () -> redis);
         context.registerBean(BrowserSessions.class, this::trackedSessions);
-        context.register(AuditWriterImpl.class, PasswordHasher.class, IdentityRepository.class, LoginRateLimiter.class,
+        context.register(AuditRepository.class, AuditWriterImpl.class, PasswordHasher.class, IdentityRepository.class, LoginRateLimiter.class,
                 LoginDependencies.class, AuthenticationServiceImpl.class, BootstrapAdminServiceImpl.class, BootstrapAdminRunner.class, AccessAudit.class,
-                SecurityAccessImpl.class, IdentityManagementRepository.class, IdentityManagementServiceImpl.class);
+                SecurityAccessImpl.class, IdentityManagementRepository.class, IdentityManagementServiceImpl.class,
+                io.lisops.controlplane.identity.service.impl.SessionRevocationServiceImpl.class);
         context.refresh();
     }
     /**
@@ -478,6 +524,11 @@ class IdentityPersistenceIntegrationTest {
     }
     private static final java.util.List<org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory> testConnections = new java.util.ArrayList<>();
 
+    /**
+     * 创建本测试拥有的真实 Redis 连接，供统一清理顺序关闭。
+     * @param dependencies 隔离 Redis 配置
+     * @return 使用该连接的 Redis 模板
+     */
     private static org.springframework.data.redis.core.StringRedisTemplate testRedisTemplate(DependencyProperties dependencies) {
         var connection = new io.lisops.foundation.integration.RedisInfrastructureConfiguration().redisConnectionFactory(dependencies);
         connection.afterPropertiesSet();
@@ -485,7 +536,8 @@ class IdentityPersistenceIntegrationTest {
         return new org.springframework.data.redis.core.StringRedisTemplate(connection);
     }
 
-    @org.junit.jupiter.api.AfterEach void closeTestConnections() {
+    /** 在撤销令牌、清理隔离命名空间后关闭本测试拥有的连接。 */
+    private static void closeTestConnections() {
         testConnections.forEach(org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory::destroy);
         testConnections.clear();
     }

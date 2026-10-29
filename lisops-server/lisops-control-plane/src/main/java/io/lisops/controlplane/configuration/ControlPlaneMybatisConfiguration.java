@@ -3,6 +3,7 @@ package io.lisops.controlplane.configuration;
 import com.baomidou.mybatisplus.autoconfigure.ConfigurationCustomizer;
 import java.util.UUID;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.session.LocalCacheScope;
 import org.apache.ibatis.type.ObjectTypeHandler;
 import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -15,12 +16,16 @@ import org.springframework.context.annotation.Configuration;
 @MapperScan(basePackages = "io.lisops.controlplane", annotationClass = Mapper.class)
 public class ControlPlaneMybatisConfiguration {
     /**
-     * 让框架生成的 UUID 参数同样复用 PostgreSQL 原生对象绑定。
+     * 让 UUID 使用原生绑定，并使每次权威查询保留直接读库语义。
      *
-     * @return 将 UUID 注册到框架已有 ObjectTypeHandler 的配置回调
+     * @return 注册官方类型处理器和语句级本地缓存的配置回调
      */
     @Bean
     public ConfigurationCustomizer uuidTypeHandler() {
-        return configuration -> configuration.getTypeHandlerRegistry().register(UUID.class, ObjectTypeHandler.class);
+        return configuration -> {
+            configuration.getTypeHandlerRegistry().register(UUID.class, ObjectTypeHandler.class);
+            // 权限、行锁和数据库时间都参与实时裁决，不能复用同事务内先前查询结果。
+            configuration.setLocalCacheScope(LocalCacheScope.STATEMENT);
+        };
     }
 }

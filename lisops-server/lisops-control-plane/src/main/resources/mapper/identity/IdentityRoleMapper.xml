@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.lisops.controlplane.identity.mapper.IdentityRoleMapper">
+    <resultMap id="role" type="io.lisops.controlplane.identity.entity.IdentityRoleEntity">
+        <constructor>
+            <idArg column="id" javaType="java.util.UUID"/>
+            <arg column="code" javaType="java.lang.String"/>
+            <arg column="name" javaType="java.lang.String"/>
+            <arg column="builtin" javaType="java.lang.Boolean"/>
+            <arg column="created_at" javaType="java.time.Instant"/>
+            <arg column="updated_at" javaType="java.time.Instant"/>
+        </constructor>
+    </resultMap>
+    <select id="findAll" resultMap="role">SELECT * FROM iam_roles ORDER BY code,id</select>
+    <select id="userRoles" resultType="java.util.UUID">SELECT role_id FROM iam_user_roles WHERE user_id=#{userId}</select>
+    <select id="actions" resultType="java.lang.String">SELECT action FROM iam_role_actions WHERE role_id=#{roleId}</select>
+    <delete id="removeUserRoles">DELETE FROM iam_user_roles WHERE user_id=#{userId}</delete>
+    <insert id="assignUserRole">INSERT INTO iam_user_roles(user_id,role_id) VALUES (#{userId},#{roleId})</insert>
+    <insert id="assignAdministrator">INSERT INTO iam_user_roles(user_id,role_id) SELECT #{userId},id FROM iam_roles WHERE code='ADMIN'</insert>
+    <delete id="removeActions">DELETE FROM iam_role_actions WHERE role_id=#{roleId}</delete>
+    <insert id="assignAction">INSERT INTO iam_role_actions(role_id,action) VALUES (#{roleId},#{action})</insert>
+    <update id="rename">UPDATE iam_roles SET name=#{name},updated_at=CURRENT_TIMESTAMP WHERE id=#{roleId}</update>
+    <select id="assignments" resultType="java.lang.Long">
+        SELECT (SELECT count(*) FROM iam_user_roles WHERE role_id=#{roleId})+(SELECT count(*) FROM host_grants WHERE role_id=#{roleId})
+    </select>
+</mapper>
