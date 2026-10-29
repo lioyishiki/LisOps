@@ -1,49 +1,36 @@
-"""本机运行探测端口，提供健康、就绪、指标与仅测试可用的运行查询。"""
-import asyncio
-import json
+"""使用 Starlette 暴露本机健康、就绪和标准指标端点。"""
+from prometheus_client.exposition import CONTENT_TYPE_PLAIN_0_0_4
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+
+from lisops_ai.observability.telemetry import RpcTelemetry
+from lisops_ai.rpc.diagnostic_service import DiagnosticService
 
 
-async def runtime_response(reader, writer, service) -> None:
-    """限时读取本机运行探测请求，发送响应后始终关闭连接。
+def runtime_app(service: DiagnosticService, telemetry: RpcTelemetry) -> Starlette:
+    """装配运行路由，测试观测入口仅在显式 test 模式注册。"""
+    async def health(request: Request) -> Response:
+        """按诊断容量报告就绪；存活探测反映当前运行进程。"""
+        if request.url.path == "/readyz" and not service.can_accept_run():
+            return JSONResponse({"status": "DOWN"}, status_code=503)
+        return JSONResponse({"status": "UP", "capability": "SYNTHETIC_ONLY"})
 
-    Args:
-        reader: 读取当前连接字节流的异步 StreamReader。
-        writer: 发送当前连接字节流并负责关闭连接的异步 StreamWriter。
-        service: 提供就绪状态和遥测内容的 DiagnosticService。
-    """
-    try:
-        request_line = await asyncio.wait_for(reader.readline(), 1)
-        path = request_line.decode("ascii", errors="replace").split(" ")[1]
-        writer.write(runtime_http_response(path, service))
-        await writer.drain()
-    except (TimeoutError, ConnectionError, IndexError):
-        # 探测连接已失效或请求行不完整，直接结束连接，不将其当作业务请求执行。
-        pass
-    finally:
-        writer.close()
-        await writer.wait_closed()
+    async def metrics(request: Request) -> Response:
+        """导出隔离注册表，格式与转义由 Prometheus 官方客户端负责。"""
+        return Response(telemetry.prometheus(),
+                        headers={"content-type": CONTENT_TYPE_PLAIN_0_0_4})
 
+    async def active_runs(request: Request) -> Response:
+        """提供测试取消与清理观测，不返回业务请求或秘密。"""
+        return JSONResponse({"active": len(service.active), "cancelled": service.cancelled_count})
 
-def runtime_http_response(path, service) -> bytes:
-    """生成本机健康、就绪与指标响应，测试运行观测入口只在测试模式可用。
+    async def not_found(request: Request, exception) -> Response:
+        """保持运行端口未知路径的稳定错误信封。"""
+        return JSONResponse({"code": "NOT_FOUND"}, status_code=404)
 
-    Args:
-        path: 本机运行探测请求的路径，例如 /livez、/readyz 或 /metrics。
-        service: 提供运行模式、活动数、容量及指标的 DiagnosticService。
-
-    Returns:
-        带 HTTP 状态行、内容头和响应体的完整字节串。
-    """
-    content_type, status = "application/json", "200 OK"
-    if path == "/metrics":
-        body, content_type = service.telemetry.prometheus().encode(), "text/plain; version=0.0.4"
-    elif path == "/readyz" and not service.can_accept_run():
-        status, body = "503 Service Unavailable", b'{"status":"DOWN"}'
-    elif path in {"/livez", "/readyz"}:
-        body = b'{"status":"UP","capability":"SYNTHETIC_ONLY"}'
-    elif path == "/__test/active" and service.profile == "test":
-        body = json.dumps({"active": len(service.active), "cancelled": service.cancelled_count}).encode()
-    else:
-        status, body = "404 Not Found", b'{"code":"NOT_FOUND"}'
-    headers = f"HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n"
-    return headers.encode() + body
+    routes = [Route("/livez", health), Route("/readyz", health), Route("/metrics", metrics)]
+    if service.profile == "test":
+        routes.append(Route("/__test/active", active_runs))
+    return Starlette(routes=routes, exception_handlers={404: not_found})

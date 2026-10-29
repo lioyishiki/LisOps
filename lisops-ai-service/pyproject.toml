@@ -7,7 +7,19 @@ name = "lisops-ai-service"
 version = "0.1.0"
 description = "Synthetic-only LisOps diagnosis transport foundation"
 requires-python = ">=3.12,<3.13"
-dependencies = ["grpcio==1.84.0", "protobuf==7.36.2", "langgraph==1.2.16"]
+dependencies = [
+    "grpcio==1.84.0",
+    "protobuf==7.36.2",
+    "langgraph==1.2.16",
+    "starlette==1.9.0",
+    "uvicorn==0.54.0",
+    "prometheus-client==0.26.0",
+    "opentelemetry-sdk==1.45.1",
+    "python-json-logger==4.2.0",
+]
+
+[project.optional-dependencies]
+dev = ["grpcio-tools==1.84.0", "import-linter==2.15", "setuptools==84.2.1", "httpx==0.28.1"]
 
 [project.scripts]
 lisops-ai-service = "lisops_ai.runtime.server:main"
@@ -18,3 +30,18 @@ namespaces = true
 
 [tool.setuptools.package-data]
 lisops_ai = ["*.json"]
+
+[tool.importlinter]
+root_package = "lisops_ai"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "启动层依赖协议边界与共享遥测"
+type = "layers"
+layers = ["lisops_ai.runtime", "lisops_ai.rpc", "lisops_ai.workflows"]
+
+[[tool.importlinter.contracts]]
+name = "可观测性不依赖业务与启动"
+type = "forbidden"
+source_modules = ["lisops_ai.observability"]
+forbidden_modules = ["lisops_ai.runtime", "lisops_ai.rpc", "lisops_ai.workflows"]

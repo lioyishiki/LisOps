@@ -8,9 +8,9 @@ from langgraph.errors import GraphRecursionError
 from lisops.ai.v1 import diagnosis_pb2 as protocol
 from lisops.ai.v1 import diagnosis_pb2_grpc as rpc
 from lisops_ai.rpc.request_validation import (
-    OPAQUE_ID, validate_deadline, validate_diagnosis, validated_trace,
+    OPAQUE_ID, validate_diagnosis,
 )
-from lisops_ai.runtime.telemetry import RpcTelemetry
+from lisops_ai.observability.tracing import current_trace
 from lisops_ai.workflows.synthetic_graph import compile_synthetic_graph
 
 
@@ -18,26 +18,20 @@ class DiagnosticService(rpc.DiagnosisServiceServicer):
     """实现合成诊断 gRPC 边界、运行去重与取消管理，当前不执行真实业务诊断。
 
     Attributes:
-        profile: 控制身份与测试注入规则的运行模式。
-        telemetry: 记录 RPC 结果的遥测实例。
-        allowed_client: 允许访问的客户端证书公共名称；None 表示不检查名称。
+        profile: 控制测试注入规则的运行模式；身份由 RPC 拦截器校验。
         graph: 已经编译的两节点合成诊断图。
         active: 以诊断与运行标识二元组索引的活动任务。
         terminal: 已结束运行的标识集合，用于拒绝运行标识复用。
         cancelled_count: 已捕获任务取消的次数，供测试观测。
     """
 
-    def __init__(self, profile: str, telemetry: RpcTelemetry, allowed_client: str | None):
-        """编译合成图并初始化运行容量、终态记录与遥测依赖。
+    def __init__(self, profile: str):
+        """编译合成图并初始化运行容量与终态记录。
 
         Args:
-            profile: 服务运行模式，用于控制生产身份校验和仅测试可用的注入行为。
-            telemetry: 记录当前 RPC 日志、次数与耗时的 RpcTelemetry 实例。
-            allowed_client: 生产模式允许的客户端证书公共名称；为 None 时不检查工作负载名称。
+            profile: 服务运行模式，用于控制仅测试可用的注入行为。
         """
         self.profile = profile
-        self.telemetry = telemetry
-        self.allowed_client = allowed_client
         self.graph = compile_synthetic_graph()
         self.active: dict[tuple[str, str], asyncio.Task] = {}
         self.terminal: set[tuple[str, str]] = set()
@@ -57,23 +51,18 @@ class DiagnosticService(rpc.DiagnosisServiceServicer):
             grpc.aio.AbortError: 身份、元数据、期限、输入或容量不满足要求，或图执行发生失败；RPC 以对应状态终止。
             asyncio.CancelledError: 调用方取消或截止时间使当前任务被取消；运行槽仍在 finally 中释放。
         """
-        trace = await validated_trace(context, self.allowed_client)
-        await validate_deadline(context, 60)
+        trace = current_trace()
         await validate_diagnosis(request, context, trace)
         delay = await self._test_delay(context)
         key = (request.diagnosis_id, request.run_id)
         await self._claim_run(key, context)
-        started = time.monotonic()
-        outcome = "failure"
         try:
             await context.send_initial_metadata((("x-request-id", trace.request_id),))
             await asyncio.sleep(delay)
             async for event in self._synthetic_events(request):
                 yield event
-            outcome = "success"
         except asyncio.CancelledError:
             self.cancelled_count += 1
-            outcome = "cancelled"
             raise
         except GraphRecursionError:
             await context.abort(grpc.StatusCode.RESOURCE_EXHAUSTED, "SUPERSTEP_BUDGET_EXCEEDED")
@@ -83,7 +72,6 @@ class DiagnosticService(rpc.DiagnosisServiceServicer):
         finally:
             # 成功、图异常与取消都必须走同一路径释放槽位，终态标识继续阻止重复执行。
             self._release_run(key)
-            self.telemetry.record("Diagnose", outcome, time.monotonic() - started, trace)
 
     async def _claim_run(self, key, context) -> None:
         """在事件循环中占用唯一运行标识，同时限制活动数与累计内存容量。
@@ -200,8 +188,7 @@ class DiagnosticService(rpc.DiagnosisServiceServicer):
         Raises:
             grpc.aio.AbortError: 调用身份、追踪、截止时间或取消标识无效，或请求标识不匹配。
         """
-        trace = await validated_trace(context, self.allowed_client)
-        await validate_deadline(context, 5)
+        trace = current_trace()
         identifiers = (request.diagnosis_id, request.run_id, request.request_id)
         if not all(OPAQUE_ID.fullmatch(identifier) for identifier in identifiers):
             await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "INVALID_IDENTIFIER")
@@ -214,7 +201,6 @@ class DiagnosticService(rpc.DiagnosisServiceServicer):
             state = protocol.CancelResponse.REQUESTED
         elif key in self.terminal:
             state = protocol.CancelResponse.ALREADY_TERMINAL
-        self.telemetry.record("Cancel", "success", 0, trace)
         return protocol.CancelResponse(diagnosis_id=key[0], run_id=key[1], state=state)
 
     async def Health(self, request, context):
@@ -230,11 +216,8 @@ class DiagnosticService(rpc.DiagnosisServiceServicer):
         Raises:
             grpc.aio.AbortError: 调用上下文无效，或查询了不支持的服务名称。
         """
-        trace = await validated_trace(context, self.allowed_client)
-        await validate_deadline(context, 2)
         if request.service not in {"", "lisops.ai.v1.DiagnosisService"}:
             await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "UNKNOWN_SERVICE")
-        self.telemetry.record("Health", "success", 0, trace)
         status = protocol.HealthResponse.SERVING if self.can_accept_run() else protocol.HealthResponse.NOT_SERVING
         return protocol.HealthResponse(status=status,
                                        contract_version="lisops.ai.v1")

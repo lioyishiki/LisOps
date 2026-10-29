@@ -40,7 +40,8 @@ def locked_dependency_versions() -> dict[str, str]:
         锁定清单中依赖包名称到精确版本号的映射。
     """
     manifest = json.loads((ROOT / "lisops-ai-service/dependencies.lock.json").read_text(encoding="utf-8"))
-    return {artifact["name"]: artifact["version"] for artifact in manifest["artifacts"]}
+    return {artifact["name"]: artifact["version"]
+            for artifact in manifest["artifacts"] + manifest["developmentArtifacts"]}
 
 
 class BuildContractChecks:
@@ -74,7 +75,7 @@ class BuildContractChecks:
         require(not virtual_environment.exists(), "CLEAN_AI_ENVIRONMENT_REQUIRED")
         self.command([sys.executable, "-m", "venv", str(virtual_environment)], timeout=120)
         self.ai_python = virtual_environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-        requirements = ROOT / "lisops-ai-service" / ("requirements.windows.lock.txt" if os.name == "nt" else "requirements.linux.lock.txt")
+        requirements = ROOT / "lisops-ai-service" / ("requirements-dev.windows.lock.txt" if os.name == "nt" else "requirements-dev.linux.lock.txt")
         self.command([str(self.ai_python), "-m", "pip", "install", "--no-cache-dir", "--require-hashes", "--index-url", "https://pypi.org/simple", "-r", str(requirements)], timeout=1200)
         package_copy = self.workspace / "ai-package"
         shutil.copytree(ROOT / "lisops-ai-service", package_copy, ignore=shutil.ignore_patterns("__pycache__", "*.egg-info", "build", ".venv"))
@@ -84,6 +85,8 @@ class BuildContractChecks:
         tests = self.command([str(self.ai_python), "-m", "unittest", "discover", "-s", str(ROOT / "lisops-ai-service/tests"), "-v"], timeout=120)
         matched = re.search(r"Ran (\d+) tests?", tests)
         require(matched is not None and int(matched[1]) >= 14 and "skipped=" not in tests, "PYTHON_FOUNDATION_TESTS_MISSING_OR_SKIPPED")
+        import_linter = virtual_environment / ("Scripts/lint-imports.exe" if os.name == "nt" else "bin/lint-imports")
+        self.command([str(import_linter), "--config", str(ROOT / "lisops-ai-service/pyproject.toml"), "--no-cache"], timeout=60)
         return self.update_build_report("python", {"status": "PASS", "freshVirtualEnvironment": True, "packageCacheUsed": False, "hashLockedPackages": len(actual), "versions": actual, "tests": int(matched[1]), "requirementsSha256LF": hashlib.sha256(requirements.read_text(encoding="utf-8").encode()).hexdigest()})
 
     def python_versions(self) -> dict:

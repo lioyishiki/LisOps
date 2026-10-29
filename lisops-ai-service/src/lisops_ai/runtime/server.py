@@ -1,26 +1,29 @@
 """AI 服务启动入口，同时管理 gRPC 与本机健康指标端口。"""
 import asyncio
-import logging
 import os
+import socket
+from contextlib import ExitStack
 
 import grpc
+import uvicorn
 
 from lisops.ai.v1.diagnosis_pb2_grpc import add_DiagnosisServiceServicer_to_server
-from lisops_ai.configuration import configuration_from_environment
+from lisops_ai.configuration import ServerConfiguration, configuration_from_environment
 from lisops_ai.protocol_fingerprint import verified_source_sha256
 from lisops_ai.rpc.diagnostic_service import DiagnosticService
-from lisops_ai.runtime.probes import runtime_response
-from lisops_ai.runtime.telemetry import RpcTelemetry
+from lisops_ai.rpc.interceptor import RpcBoundaryInterceptor
+from lisops_ai.runtime.probes import runtime_app
+from lisops_ai.observability.telemetry import RpcTelemetry, configure_logging
 
 
-def build_server(configuration):
+def build_server(configuration: ServerConfiguration):
     """核对配置与协议指纹，注册异步 gRPC 服务，并按模式绑定回环明文或生产双向 TLS。
 
     Args:
         configuration: 已经构造的 AI 服务启动配置，包含监听、运行模式和 TLS 文件路径。
 
     Returns:
-        尚未启动的 grpc.aio.Server 与对应 DiagnosticService 二元组。
+        尚未启动的 grpc.aio.Server、DiagnosticService 与 RpcTelemetry 三元组。
 
     Raises:
         ValueError: 启动配置违反运行模式、监听或 TLS 约束。
@@ -29,27 +32,30 @@ def build_server(configuration):
     """
     configuration.validate()
     verified_source_sha256()
-    server = grpc.aio.server(options=(
-        ("grpc.max_receive_message_length", 65536),
-        ("grpc.max_send_message_length", 262144),
-    ), maximum_concurrent_rpcs=64)
-    telemetry = RpcTelemetry(configuration.environment)
-    allowed_client = configuration.allowed_client if configuration.profile == "production" else None
-    service = DiagnosticService(configuration.profile, telemetry, allowed_client)
-    add_DiagnosisServiceServicer_to_server(service, server)
-    host = f"[{configuration.host}]" if ":" in configuration.host else configuration.host
-    address = f"{host}:{configuration.port}"
-    if configuration.profile in {"local", "test"}:
-        bound_port = server.add_insecure_port(address)
-    else:
-        # 生产链路要求客户端证书；业务入口还会核验调用方的工作负载名称。
-        credentials = grpc.ssl_server_credentials(
-            ((configuration.private_key.read_bytes(), configuration.certificate.read_bytes()),),
-            root_certificates=configuration.client_ca.read_bytes(), require_client_auth=True)
-        bound_port = server.add_secure_port(address, credentials)
-    if bound_port != configuration.port:
-        raise RuntimeError("LISOPS_AI_PORT: unable to bind configured port")
-    return server, service
+    with ExitStack() as pending_cleanup:
+        telemetry = RpcTelemetry(configuration.environment)
+        pending_cleanup.callback(telemetry.close)
+        allowed_client = configuration.allowed_client if configuration.profile == "production" else None
+        server = grpc.aio.server(interceptors=[RpcBoundaryInterceptor(telemetry, allowed_client)], options=(
+            ("grpc.max_receive_message_length", 65536),
+            ("grpc.max_send_message_length", 262144),
+        ), maximum_concurrent_rpcs=64)
+        service = DiagnosticService(configuration.profile)
+        add_DiagnosisServiceServicer_to_server(service, server)
+        host = f"[{configuration.host}]" if ":" in configuration.host else configuration.host
+        address = f"{host}:{configuration.port}"
+        if configuration.profile in {"local", "test"}:
+            bound_port = server.add_insecure_port(address)
+        else:
+            # 生产链路要求客户端证书；业务入口还会核验调用方的工作负载名称。
+            credentials = grpc.ssl_server_credentials(
+                ((configuration.private_key.read_bytes(), configuration.certificate.read_bytes()),),
+                root_certificates=configuration.client_ca.read_bytes(), require_client_auth=True)
+            bound_port = server.add_secure_port(address, credentials)
+        if bound_port != configuration.port:
+            raise RuntimeError("LISOPS_AI_PORT: unable to bind configured port")
+        pending_cleanup.pop_all()
+        return server, service, telemetry
 
 
 async def serve() -> None:
@@ -61,20 +67,38 @@ async def serve() -> None:
         RuntimeError: 协议指纹或 gRPC 绑定检查失败。
     """
     configuration = configuration_from_environment()
-    server, service = build_server(configuration)
     runtime_port = int(os.environ.get("LISOPS_AI_RUNTIME_PORT", "50052"))
-    # 健康与指标端口只监听回环地址，外部诊断请求仍必须走 gRPC 身份边界。
-    runtime = await asyncio.start_server(
-        lambda reader, writer: runtime_response(reader, writer, service), "127.0.0.1", runtime_port)
+    server, service, telemetry = build_server(configuration)
     try:
-        await server.start()
-        service.telemetry.log_startup()
-        async with runtime:
-            await server.wait_for_termination()
+        # 先绑定回环端口；HTTP 协议、连接和有界退出由 Uvicorn 管理。
+        runtime = uvicorn.Server(uvicorn.Config(
+            runtime_app(service, telemetry), host="127.0.0.1", port=runtime_port, log_config=None,
+            access_log=False, server_header=False, proxy_headers=False, http="h11", ws="none",
+            timeout_keep_alive=1, timeout_graceful_shutdown=1,
+            limit_concurrency=64, h11_max_incomplete_event_size=65536))
+        with socket.create_server(("127.0.0.1", runtime_port), backlog=64) as listener:
+            await _serve_transports(server, runtime, listener, telemetry)
     finally:
-        runtime.close()
-        await runtime.wait_closed()
         await server.stop(1)
+        telemetry.close()
+
+
+async def _serve_transports(server: grpc.aio.Server, runtime: uvicorn.Server,
+                            listener: socket.socket, telemetry: RpcTelemetry) -> None:
+    """任一传输结束后关闭另一个，避免探测端口或 gRPC 留在后台。"""
+    await server.start()
+    runtime_task = asyncio.create_task(runtime.serve(sockets=[listener]))
+    rpc_task = asyncio.create_task(server.wait_for_termination())
+    telemetry.log_startup()
+    try:
+        completed, _ = await asyncio.wait({runtime_task, rpc_task}, return_when=asyncio.FIRST_COMPLETED)
+        for task in completed:
+            await task
+    finally:
+        runtime.should_exit = True
+        rpc_task.cancel()
+        await asyncio.gather(rpc_task, return_exceptions=True)
+        await runtime_task
 
 
 def main() -> None:
@@ -83,7 +107,7 @@ def main() -> None:
     Raises:
         SystemExit: 配置值或操作系统相关启动错误发生时，以固定说明结束进程。
     """
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    configure_logging()
     try:
         asyncio.run(serve())
     except (ValueError, OSError):

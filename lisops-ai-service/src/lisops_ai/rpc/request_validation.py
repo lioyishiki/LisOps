@@ -3,21 +3,21 @@ import re
 
 import grpc
 
-from lisops_ai.runtime.telemetry import RpcTrace
+from lisops_ai.observability.tracing import RpcParent, RpcTrace, extracted_parent
 
 OPAQUE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
 TRACEPARENT = re.compile(r"00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})\Z")
 
 
-async def validated_trace(context, allowed_client: str | None) -> RpcTrace:
-    """校验生产工作负载证书身份及唯一追踪元数据，再创建本地 RPC 子 span。
+async def validated_trace(context, allowed_client: str | None) -> RpcParent:
+    """校验生产工作负载证书身份及唯一追踪元数据，再提取标准上游上下文。
 
     Args:
         context: 当前 RPC 的 ServicerContext，提供认证、元数据、期限与终止操作。
         allowed_client: 生产模式允许的客户端证书公共名称；为 None 时不检查工作负载名称。
 
     Returns:
-        沿用已验证 trace_id 和 request_id、并带新子 span 的 RpcTrace。
+        通过严格校验后由 OpenTelemetry 提取的上游上下文与请求标识。
 
     Raises:
         grpc.aio.AbortError: 工作负载证书名称不允许，追踪头不唯一、缺失或格式无效。
@@ -36,7 +36,7 @@ async def validated_trace(context, allowed_client: str | None) -> RpcTrace:
     if (not trace_match or trace_match[1] == "0" * 32 or
             trace_match[2] == "0" * 16 or not OPAQUE_ID.fullmatch(request_ids[0])):
         await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "INVALID_TRACE_CONTEXT")
-    return RpcTrace.child(trace_match[1], request_ids[0])
+    return extracted_parent(traceparents[0], request_ids[0])
 
 
 async def validate_deadline(context, maximum_seconds: float) -> None:
