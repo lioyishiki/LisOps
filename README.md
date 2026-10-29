@@ -53,16 +53,16 @@ Go 探针主动建立 WSS 连接，上报主机数据并接收任务；Java 服�
 
 | 领域 | 当前实现 | 使用边界与后续工作 |
 | --- | --- | --- |
-| Java 工程 | JDK 21、Maven Wrapper 3.9.11、Spring Boot 3.5.16、Spring MVC、Bean Validation | 四个运行角色；Cloud 2025.0.0 / Alibaba 2025.0.0.0；内部调用已接 OpenFeign，浏览器 Gateway 迁移进行中 |
+| Java 工程 | JDK 21、Maven Wrapper 3.9.11、Spring Boot 3.5.16、Spring MVC、Bean Validation | 四个运行角色；Cloud 2025.0.0 / Alibaba 2025.0.0.0；OpenFeign / LoadBalancer、Nacos 官方发现集成与 Servlet Gateway MVC |
 | 认证授权 | Sa-Token 1.46.0、会话 Cookie、CSRF、服务端动作及主机授权 | 业务授权由 control-plane 裁决 |
-| 数据访问 | PostgreSQL、JdbcTemplate、Flyway；MyBatis-Plus 3.5.17 基础示例 | 现有业务 SQL 主要由 JdbcTemplate 执行，业务层尚未全面迁移 MyBatis-Plus |
+| 数据访问 | PostgreSQL、Flyway、MyBatis-Plus 3.5.17 | 按业务维护 Mapper / Entity；复杂查询显式映射，保留事务、行锁和乐观锁边界 |
 | 服务通信 | OpenFeign / LoadBalancer / OkHttp、Nacos Discovery Starter、gRPC Java 1.84.0 / Protobuf 4.35.1、WSS | 探针内部 HTTP 使用官方声明式客户端与发现；精确连接归属由业务核验；Java → Python 使用 gRPC，探针主动连接 WSS |
-| 主机探针 | Go 1.27.3、coder/websocket 1.8.14、x/sys 0.38.0 | Linux `/proc` / 系统调用、Windows Win32 只读采集；尚未接入 gopsutil |
-| Python AI | Python 3.12、grpcio 1.84.0、Protobuf 7.36.2、LangGraph 1.2.16 | 当前为 `grpc.aio` 与两节点合成图；尚无真实模型诊断。锁文件中的 FastAPI / Uvicorn 未用于运行入口 |
-| 管理界面 | Vue 3.5.44、TypeScript 5.9.3、Vite 8.3.5、Fetch、有类型业务 API | 当前使用页面状态切换与 SVG 图表；Vue Router、Pinia、组件库和 ECharts 尚未接入 |
+| 主机探针 | Go 1.27.3、coder/websocket 1.8.14、gopsutil/v4 4.26.9、sigs.k8s.io/json、x/sys | 官方系统采集与严格 JSON；平台适配保留身份、期限、口径、缺失质量和文件权限 |
+| Python AI | Python 3.12、grpcio 1.84.0、Protobuf 7.36.2、LangGraph 1.2.16 | `grpc.aio` 与两节点合成图；Starlette / Uvicorn 探测，prometheus-client、OpenTelemetry SDK、python-json-logger；尚无真实模型诊断 |
+| 管理界面 | Vue 3.5.44、TypeScript 5.9.3、Vite 8.3.5、Vue Router、Element Plus、ECharts、Ajv、VueUse | 页面通过领域 API 使用 Fetch；openapi-typescript 生成类型；会话为组合式单例，无共享服务端缓存 |
 | 缓存与连接路由 | Redis、Spring Data Redis / Lettuce | 缓存、认证与路由租约共用 Spring 管理的单一连接工厂和字符串模板；键命名空间及 Lua 栅栏保留 |
-| 消息 | RabbitMQ、RabbitMQ Java Client | 已有告警 outbox / inbox；虽有 Spring AMQP 依赖，运行链路尚未迁移其模板和监听容器 |
-| 指标与观测 | VictoriaMetrics、Actuator、Micrometer / Prometheus | VM 保存主机时序值；Python 探测与指标仍由现有实现提供，尚未统一监控 SDK |
+| 消息 | RabbitMQ、Spring AMQP | 官方 RabbitTemplate 确认与监听容器；outbox / inbox 保留持久重试、去重和提交后 ACK |
+| 指标与观测 | VictoriaMetrics、Actuator、Micrometer / Prometheus、OpenTelemetry | VM 保存主机时序值；Java HTTP / gRPC 与 Python 使用标准 SDK，默认没有外部 trace exporter |
 | 证据对象 | MinIO Java SDK 8.5.17 | 私有证据对象；权限与读取期限由业务接口核验 |
 | 本地部署 | Docker Compose、PostgreSQL + pgvector、Redis、RabbitMQ、Nacos、VictoriaMetrics、MinIO | pgvector 环境已准备，向量检索业务尚未实现 |
 
@@ -78,5 +78,6 @@ Go 探针主动建立 WSS 连接，上报主机数据并接收任务；Java 服�
 | `lisops-web` | 登录、资产、权限、审计、探针连接、指标图表、规则告警和证据查询界面 |
 | `contracts` | HTTP、WSS 和 gRPC 的跨语言协议 |
 | `deploy` | 部署配置 |
-| `scripts` | 项目辅助脚本 |
+| `scripts` | 契约生成、构建和架构边界检查等项目辅助脚本 |
+| `lisops-tools` | 锁定官方 Gitleaks 等工程工具，工具依赖与探针运行依赖分离 |
 | `tests` | 集成、端到端及性能测试与合成测试数据 |
