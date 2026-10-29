@@ -2,7 +2,9 @@ package io.lisops.foundation.health;
 
 import io.lisops.foundation.http.ApiResponse;
 import io.lisops.foundation.http.RequestContext;
-import io.lisops.foundation.registry.ServiceRegistry;
+import java.util.function.Supplier;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -12,15 +14,17 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class HealthController {
     private final ReadinessState readiness;
-    private final ServiceRegistry registry;
+    private final Supplier<String> registryFailureCode;
     /**
      * 注入依赖就绪聚合器和服务注册状态。
      *
      * @param readiness 按服务角色聚合依赖状态的组件
-     * @param registry 按当前环境注册及发现健康服务实例的组件
+     * @param registryFailureCode 实际发现模块提供的固定错误码查询，缺失时保持不可用
      */
-    public HealthController(ReadinessState readiness, ServiceRegistry registry) {
-        this.readiness = readiness; this.registry = registry;
+    public HealthController(ReadinessState readiness,
+                            @Qualifier("registryFailureCode") ObjectProvider<Supplier<String>> registryFailureCode) {
+        this.readiness = readiness;
+        this.registryFailureCode = registryFailureCode.getIfAvailable(() -> () -> "GRPC_UNAVAILABLE");
     }
 
     /**
@@ -53,6 +57,6 @@ public class HealthController {
      */
     @GetMapping("/internal/diagnostics")
     public ApiResponse<?> diagnostics() {
-        return ApiResponse.success(Map.of("dependencies", readiness.diagnosticStates(), "registryCode", registry.failureCode()));
+        return ApiResponse.success(Map.of("dependencies", readiness.diagnosticStates(), "registryCode", registryFailureCode.get()));
     }
 }

@@ -4,12 +4,11 @@ spring:
   config:
     import:
       - classpath:application-runtime.yaml
-      - classpath:application-ai.yaml
-      - classpath:application-ai-tls.yaml
-      - classpath:application-database.yaml
       - classpath:application-logging.yaml
       - classpath:application-agent.properties
-      - optional:classpath:foundation-dependencies.properties
+      - classpath:foundation-dependencies.properties
+      - classpath:foundation-nacos.properties
+      - classpath:foundation-redis.properties
 lisops:
   role: agent-gateway
   database:

@@ -31,6 +31,23 @@
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <groupId>io.lisops</groupId>
+            <artifactId>lisops-starter-discovery-remote</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>io.lisops</groupId>
+            <artifactId>lisops-starter-redis</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>io.lisops</groupId>
+            <artifactId>lisops-starter-browser-security</artifactId>
+            <version>${project.version}</version>
+        </dependency>
     </dependencies>
 
     <build>
@@ -40,6 +57,29 @@
                 <artifactId>maven-enforcer-plugin</artifactId>
 
                 <executions>
+                    <execution>
+                        <id>gateway-without-unselected-infrastructure</id>
+                        <goals><goal>enforce</goal></goals>
+                        <configuration><rules><bannedDependencies>
+                            <excludes>
+                                <exclude>org.springframework:spring-jdbc</exclude>
+                                <exclude>com.zaxxer:HikariCP</exclude>
+                                <exclude>org.flywaydb:*</exclude>
+                                <exclude>org.postgresql:*</exclude>
+                                <exclude>com.baomidou:*</exclude>
+                                <exclude>org.mybatis:*</exclude>
+                                <exclude>org.mybatis.spring.boot:*</exclude>
+                                <exclude>org.springframework.amqp:*</exclude>
+                                <exclude>com.rabbitmq:*</exclude>
+                                <exclude>io.minio:*</exclude>
+                                <exclude>io.grpc:grpc-netty-shaded</exclude>
+                                <exclude>io.lisops:lisops-starter-ai-grpc</exclude>
+                            </excludes>
+                            <searchTransitive>true</searchTransitive>
+                            <message>Role-selected infrastructure must not leak across module boundaries.</message>
+                        </bannedDependencies></rules></configuration>
+                    </execution>
+
                     <execution>
                         <id>role-entrypoint</id>
                         <phase>prepare-package</phase>

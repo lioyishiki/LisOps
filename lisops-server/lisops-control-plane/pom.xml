@@ -32,6 +32,53 @@
             <artifactId>archunit-junit5</artifactId>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <groupId>io.lisops</groupId>
+            <artifactId>lisops-starter-discovery-remote</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>io.lisops</groupId>
+            <artifactId>lisops-starter-redis</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>io.lisops</groupId>
+            <artifactId>lisops-starter-amqp</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>io.lisops</groupId>
+            <artifactId>lisops-starter-persistence</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>io.lisops</groupId>
+            <artifactId>lisops-starter-ai-grpc</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>io.lisops</groupId>
+            <artifactId>lisops-starter-object-storage</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>io.lisops</groupId>
+            <artifactId>lisops-starter-timeseries</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>io.lisops</groupId>
+            <artifactId>lisops-starter-browser-security</artifactId>
+            <version>${project.version}</version>
+        </dependency>
     </dependencies>
 
     <build>

@@ -34,6 +34,14 @@
     <modules>
         <module>lisops-shared-contracts</module>
         <module>lisops-platform-starter</module>
+        <module>lisops-starter-discovery-remote</module>
+        <module>lisops-starter-redis</module>
+        <module>lisops-starter-amqp</module>
+        <module>lisops-starter-persistence</module>
+        <module>lisops-starter-ai-grpc</module>
+        <module>lisops-starter-object-storage</module>
+        <module>lisops-starter-timeseries</module>
+        <module>lisops-starter-browser-security</module>
         <module>lisops-api-gateway</module>
         <module>lisops-control-plane</module>
         <module>lisops-agent-gateway</module>

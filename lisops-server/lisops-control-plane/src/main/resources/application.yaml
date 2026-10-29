@@ -13,7 +13,12 @@ spring:
       - classpath:application-bootstrap.properties
       - classpath:application-agent.properties
       - classpath:application-observability.properties
-      - optional:classpath:foundation-dependencies.properties
+      - classpath:foundation-dependencies.properties
+      - classpath:foundation-nacos.properties
+      - classpath:foundation-redis.properties
+      - classpath:foundation-broker.properties
+      - classpath:foundation-storage.properties
+      - classpath:foundation-metrics.properties
 lisops:
   role: control-plane
   database:

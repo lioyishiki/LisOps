@@ -60,7 +60,7 @@ class PersistenceChecks:
                 JOIN pg_namespace area ON area.oid=relation.relnamespace
                 WHERE area.nspname='lisops' ORDER BY relation.relname,pg_get_constraintdef(rule.oid)""").fetchall()
             versions = connection.execute("SELECT version,success,count(*) FROM lisops.flyway_schema_history GROUP BY version,success ORDER BY version,success").fetchall()
-        migration_root = ROOT / "lisops-server/lisops-platform-starter/src/main/resources/db/migration"
+        migration_root = ROOT / "lisops-server/lisops-starter-persistence/src/main/resources/db/migration"
         expected_versions = sorted(path.name[1:].split("__", 1)[0] for path in migration_root.glob("V*__*.sql"))
         require(bool(expected_versions) and versions == [(version, True, 1) for version in expected_versions],
                 "MIGRATION_HISTORY_DOES_NOT_MATCH_VERSIONED_RESOURCES")
@@ -131,7 +131,7 @@ class PersistenceChecks:
         with zipfile.ZipFile(source) as packaged, zipfile.ZipFile(destination, "w") as altered:
             for entry in packaged.infolist():
                 content = packaged.read(entry.filename)
-                if entry.filename.startswith("BOOT-INF/lib/lisops-platform-starter-"):
+                if entry.filename.startswith("BOOT-INF/lib/lisops-starter-persistence-"):
                     changed = io.BytesIO()
                     with zipfile.ZipFile(io.BytesIO(content)) as shared, zipfile.ZipFile(changed, "w") as replacement:
                         for nested in shared.infolist():

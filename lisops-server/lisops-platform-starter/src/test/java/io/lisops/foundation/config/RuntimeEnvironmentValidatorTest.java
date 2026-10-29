@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
 import org.springframework.core.env.MapPropertySource;
@@ -22,8 +21,7 @@ class RuntimeEnvironmentValidatorTest {
 
     /** 验证非法字段报错只包含字段约束，不包含私密配置值。 */
     @Test void malformedInputsExposeOnlyFieldConstraints() {
-        for (var entry : Map.of("lisops.http.port", "-1", "lisops.ai.deadline", "-1ms",
-                "lisops.ai.target", "invalid-target", "lisops.database.url", "").entrySet()) {
+        for (var entry : Map.of("lisops.http.port", "-1", "lisops.http.host", "invalid host").entrySet()) {
             Map<String, Object> configuration = configuration();
             configuration.put(entry.getKey(), entry.getValue());
             assertThatThrownBy(() -> validate(configuration)).isInstanceOf(IllegalStateException.class)
@@ -31,22 +29,13 @@ class RuntimeEnvironmentValidatorTest {
         }
     }
 
-    /** 验证空密码和常见占位密码在属性绑定前即被拒绝。 */
-    @Test void placeholderAndMissingSecretsAreRejectedBeforeBinding() {
-        for (String secret : new String[]{"", "changeme", "<runtime-secret>", "replace_me"}) {
-            Map<String, Object> configuration = configuration();
-            configuration.put("lisops.database.password", secret);
-            assertThatThrownBy(() -> validate(configuration)).hasMessageContaining("lisops.database.password");
-        }
-    }
-
     /** 验证更高优先级运行环境属性覆盖文件属性并接受最终结果。 */
     @Test void environmentSourceOverridesTheFileSource() {
         StandardEnvironment environment = environment(configuration());
         environment.getPropertySources().addFirst(new MapPropertySource("runtime-environment",
-                Map.of("lisops.ai.target", "https://ai.runtime.invalid:443")));
+                Map.of("lisops.http.host", "http.runtime.invalid")));
         validator.postProcessEnvironment(environment, new SpringApplication());
-        assertThat(environment.getProperty("lisops.ai.target")).isEqualTo("https://ai.runtime.invalid:443");
+        assertThat(environment.getProperty("lisops.http.host")).isEqualTo("http.runtime.invalid");
     }
 
     /**
@@ -82,19 +71,6 @@ class RuntimeEnvironmentValidatorTest {
         configuration.put("lisops.environment", "test");
         configuration.put("lisops.http.host", "http.invalid");
         configuration.put("lisops.http.port", "443");
-        configuration.put("lisops.ai.target", "https://ai.file.invalid:443");
-        configuration.put("lisops.ai.deadline", "500ms");
-        configuration.put("lisops.database.enabled", "true");
-        configuration.put("lisops.database.migrate", "true");
-        configuration.put("lisops.database.url", "jdbc:postgresql://database.invalid/test");
-        configuration.put("lisops.database.username", "runtime_test");
-        configuration.put("lisops.database.password", UUID.randomUUID().toString());
-        configuration.put("lisops.database.migration-username", "migration_test");
-        configuration.put("lisops.database.migration-password", UUID.randomUUID().toString());
-        configuration.put("lisops.database.schema", "test_foundation");
-        configuration.put("lisops.database.maximum-pool-size", "4");
-        configuration.put("lisops.database.connection-timeout", "500ms");
-        configuration.put("lisops.database.migration-lock-timeout", "2s");
         return configuration;
     }
 }

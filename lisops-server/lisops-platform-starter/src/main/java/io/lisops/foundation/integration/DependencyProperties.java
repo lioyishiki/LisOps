@@ -64,23 +64,59 @@ public record DependencyProperties(Nacos nacos, Redis redis, Broker broker, Stor
      */
     public record Metrics(URI endpoint, Duration timeout) {}
 
-    /** 验证完整依赖集合的地址、认证、HTTP 原点和请求超时约束。 */
+    /** 验证显式要求的完整依赖集合，供完整配置边界测试使用。 */
     public void validate() {
         require(nacos != null && redis != null && broker != null && store != null && metrics != null,
                 "lisops.dependencies required");
+        validateNacos();
+        validateRedis();
+        validateBroker();
+        validateStore();
+        validateMetrics();
+        validateDiagnosticToken();
+    }
+
+    /** 验证所有运行角色共用的独立诊断令牌。 */
+    public void validateDiagnosticToken() { secret(diagnosticToken, "diagnostic-token"); }
+
+    /** 仅在选择发现设施时验证注册地址与外部密码。 */
+    public void validateNacos() {
+        require(nacos != null, "lisops.dependencies.nacos required");
         endpoint(nacos.host(), nacos.port());
-        endpoint(redis.host(), redis.port());
-        endpoint(broker.host(), broker.port());
         secret(nacos.password(), "nacos.password");
+    }
+
+    /** 仅在选择缓存设施时验证连接地址、外部密码和期限。 */
+    public void validateRedis() {
+        require(redis != null, "lisops.dependencies.redis required");
+        endpoint(redis.host(), redis.port());
         secret(redis.password(), "redis.password");
+        duration(redis.timeout());
+    }
+
+    /** 仅在选择消息设施时验证连接地址、外部密码和期限。 */
+    public void validateBroker() {
+        require(broker != null, "lisops.dependencies.broker required");
+        endpoint(broker.host(), broker.port());
         secret(broker.password(), "broker.password");
+        duration(broker.timeout());
+    }
+
+    /** 仅在选择对象设施时验证原点、外部身份和期限。 */
+    public void validateStore() {
+        require(store != null, "lisops.dependencies.store required");
         require(store.accessKey() != null && store.accessKey().matches("[A-Za-z0-9_-]{3,128}"),
                 "lisops.dependencies.store.access-key invalid");
         secret(store.secretKey(), "store.secret-key");
-        secret(diagnosticToken, "diagnostic-token");
-        duration(redis.timeout()); duration(broker.timeout());
-        duration(store.timeout()); duration(metrics.timeout());
-        httpEndpoint(store.endpoint()); httpEndpoint(metrics.endpoint());
+        duration(store.timeout());
+        httpEndpoint(store.endpoint());
+    }
+
+    /** 仅在选择时序设施时验证无认证原点和有界期限。 */
+    public void validateMetrics() {
+        require(metrics != null, "lisops.dependencies.metrics required");
+        duration(metrics.timeout());
+        httpEndpoint(metrics.endpoint());
     }
 
     /**

@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.integration.DependencyProperties;
-import io.lisops.foundation.security.SecurityRedis;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import java.net.ServerSocket;
 import java.time.Duration;
 import java.time.Instant;
@@ -41,7 +41,7 @@ class RouteLeaseIntegrationTest {
             AgentRoute current = second.current(agentId);
             assertEquals("200", current.epoch());
             assertTrue(second.release(current)); assertNull(first.current(agentId));
-        } finally { assertAll(() -> cleanup.delete("agent-route:" + agentId)); }
+        } finally { assertAll(() -> cleanup.delete("lisops:" + environment + ":agent-route:" + agentId)); }
     }
 
     /** 验证最大安全整数附近代次精确比较，路由删除后旧心跳不能重建。 */
@@ -55,9 +55,9 @@ class RouteLeaseIntegrationTest {
             assertTrue(routes.register(beforeMaximum)); assertTrue(routes.register(maximum));
             assertFalse(routes.register(beforeMaximum)); assertFalse(routes.release(beforeMaximum));
             assertEquals("9007199254740991", routes.current(agentId).epoch());
-            cleanup.delete("agent-route:" + agentId);
+            cleanup.delete("lisops:" + environment + ":agent-route:" + agentId);
             assertFalse(routes.renew(maximum.renewed(Instant.now()))); assertNull(routes.current(agentId));
-        } finally { assertAll(() -> cleanup.delete("agent-route:" + agentId)); }
+        } finally { assertAll(() -> cleanup.delete("lisops:" + environment + ":agent-route:" + agentId)); }
     }
 
     /**
@@ -104,7 +104,7 @@ class RouteLeaseIntegrationTest {
      * @param environment 项目运行环境标识，用于隔离服务注册和 Redis 键空间
      * @return 仅用于删除本例环境路由键的认证 Redis 客户端
      */
-    private static SecurityRedis cleanup(String environment) { return new SecurityRedis(runtime(environment), testRedisTemplate(dependencies(port()))); }
+    private static StringRedisTemplate cleanup(String environment) { return testRedisTemplate(dependencies(port())); }
     /**
      * 构造测试网关身份及独立环境配置。
      *

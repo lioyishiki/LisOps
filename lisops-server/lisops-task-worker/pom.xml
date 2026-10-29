@@ -20,6 +20,23 @@
             <artifactId>lisops-platform-starter</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <dependency>
+            <groupId>io.lisops</groupId>
+            <artifactId>lisops-starter-discovery-remote</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>io.lisops</groupId>
+            <artifactId>lisops-starter-amqp</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>io.lisops</groupId>
+            <artifactId>lisops-starter-persistence</artifactId>
+            <version>${project.version}</version>
+        </dependency>
     </dependencies>
 
     <build>
