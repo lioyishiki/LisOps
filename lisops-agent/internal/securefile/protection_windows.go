@@ -1,4 +1,4 @@
-package identity
+package securefile
 
 import (
 	"errors"
@@ -8,7 +8,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// currentSID 读取当前进程用户 SID，用于身份文件所有权与授权校验。
+// currentSID 读取当前进程用户 SID，用于受保护文件所有权与授权校验。
 func currentSID() (*windows.SID, error) {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
@@ -94,7 +94,7 @@ func allowedSID(candidate, current *windows.SID) bool {
 	return candidate.Equals(current) || candidate.IsWellKnown(windows.WinBuiltinAdministratorsSid) || candidate.IsWellKnown(windows.WinLocalSystemSid)
 }
 
-// replaceFile 调用带替换与写穿标志的 Windows 文件移动，避免分段覆盖身份内容。
+// replaceFile 调用带替换与写穿标志的 Windows 文件移动，避免分段覆盖已有内容。
 func replaceFile(source, target string) error {
 	from, err := windows.UTF16PtrFromString(source)
 	if err != nil {

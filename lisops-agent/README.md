@@ -2,6 +2,12 @@
 
 Go 主机探针，支持 Linux amd64 和 Windows amd64。通过一次性注册凭证交换独立身份，主动连接 Agent Gateway 的 WSS 服务，提供心跳、基础信息、十五秒主机指标与按需只读进程快照。仅当管理员显式登记日志 source 时提供受限日志窗口；不提供命令执行、终端、文件管理或 Docker 操作。
 
+## 包职责
+
+`cmd/` 负责正式探针与模拟器入口；`internal/connection` 管理会话、重连和消息关联；`internal/protocol` 持有协议校验与类型化回执；`internal/metrics` 管理采样、持久缓冲及补传；`internal/evidence` 提供受控证据采集。`internal/identity` 管理身份内容，`internal/securefile` 统一受保护文件读取、平台权限、原子替换及遗留项清理，供身份和缓冲复用。
+
+采集目前使用标准库、Linux `/proc` / 系统调用及 Windows Win32 API，尚未接入 gopsutil。协议源仍由 `contracts/agent` 管理，探针的连接与业务代码复用协议层已验证的回执模型。
+
 ## 构建
 
 使用 Go 1.27.3，禁止构建时自动更换工具链：

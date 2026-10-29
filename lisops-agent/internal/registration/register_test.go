@@ -15,6 +15,7 @@ import (
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/config"
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/identity"
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/protocol"
+	"github.com/lioyishiki/LisOps/lisops-agent/internal/securefile"
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/strictjson"
 )
 
@@ -50,7 +51,7 @@ func TestRegistrationOverTrustedHTTPS(t *testing.T) {
 	defer server.Close()
 	directory := t.TempDir()
 	bootstrapPath := filepath.Join(directory, "bootstrap.token")
-	if err := identity.ReplaceProtected(bootstrapPath, []byte(bootstrap)); err != nil {
+	if err := securefile.Replace(bootstrapPath, []byte(bootstrap)); err != nil {
 		t.Fatal(err)
 	}
 	caPath := filepath.Join(directory, "ca.pem")

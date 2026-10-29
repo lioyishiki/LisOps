@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/lioyishiki/LisOps/lisops-agent/internal/protocol"
 )
 
 // Runtime 在连接之外持续采集与刷盘，离线期间也保留原始点身份。
@@ -37,8 +39,8 @@ type Outbound struct {
 
 // receipt 在有界通道中传递已由当前连接关联验证的逐点和摘要回执。
 type receipt struct {
-	metric  *Ack
-	summary *SummaryAck
+	metric  *protocol.MetricAck
+	summary *protocol.SummaryAck
 }
 
 // initialize 为当前运行实例创建唯一有界回执通道。
@@ -59,12 +61,12 @@ func (runtime *Runtime) Outbound() *Outbound {
 }
 
 // QueueAck 只排队不写磁盘，队列满时返回错误供连接重试且保留未确认点。
-func (runtime *Runtime) QueueAck(ack Ack) error {
+func (runtime *Runtime) QueueAck(ack protocol.MetricAck) error {
 	return runtime.queueReceipt(receipt{metric: &ack}, "METRIC_ACK_QUEUE_FULL")
 }
 
 // QueueSummaryAck 独立排队摘要接收回执，不改变指标成功计数。
-func (runtime *Runtime) QueueSummaryAck(ack SummaryAck) error {
+func (runtime *Runtime) QueueSummaryAck(ack protocol.SummaryAck) error {
 	return runtime.queueReceipt(receipt{summary: &ack}, "SUMMARY_ACK_QUEUE_FULL")
 }
 
@@ -202,22 +204,4 @@ func (runtime *Runtime) capture(ctx context.Context, at time.Time) error {
 // Batch 是仅含冻结样本字段的批量负载，不把主机身份作为可自报标签上传。
 type Batch struct {
 	Samples []Point `json:"samples"`
-}
-
-// PointAck 承载服务端明确逐点结果，不等同于 transport 心跳确认。
-type PointAck struct {
-	SampleID string `json:"sampleId"`
-	Status   string `json:"status"`
-	Reason   string `json:"reason"`
-}
-
-// Ack 对批次中的每点分别确认，缺失回执点继续保留。
-type Ack struct {
-	Points []PointAck `json:"points"`
-}
-
-// SummaryAck 只确认持久丢弃摘要接收，不能移除指标值。
-type SummaryAck struct {
-	SpoolGeneration string `json:"spoolGeneration"`
-	LossSeq         uint64 `json:"lossSeq"`
 }

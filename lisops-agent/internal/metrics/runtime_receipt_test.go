@@ -3,6 +3,8 @@ package metrics
 import (
 	"testing"
 	"time"
+
+	"github.com/lioyishiki/LisOps/lisops-agent/internal/protocol"
 )
 
 // TestReceiptHidesStaleOutboundUntilDurableRefresh 验证回执排队后旧头批不可发送，部分确认持久后立即暴露下一批。
@@ -23,7 +25,7 @@ func TestReceiptHidesStaleOutboundUntilDurableRefresh(t *testing.T) {
 	if len(runtime.Outbound().Points) != 3 {
 		t.Fatal("initial pending view missing")
 	}
-	ack := Ack{Points: []PointAck{{SampleID: points[0].SampleID, Status: "STORED"}, {SampleID: points[1].SampleID, Status: "RETRY"}}}
+	ack := protocol.MetricAck{Points: []protocol.PointAck{{SampleID: points[0].SampleID, Status: "STORED"}, {SampleID: points[1].SampleID, Status: "RETRY"}}}
 	if err := runtime.QueueAck(ack); err != nil {
 		t.Fatal(err)
 	}
@@ -60,11 +62,11 @@ func TestReceiptQueueBoundAndFailureSuppression(t *testing.T) {
 	}
 	runtime := Runtime{Spool: spool}
 	for round := 0; round < 16; round++ {
-		if err := runtime.QueueAck(Ack{Points: []PointAck{{SampleID: point.SampleID, Status: "RETRY"}}}); err != nil {
+		if err := runtime.QueueAck(protocol.MetricAck{Points: []protocol.PointAck{{SampleID: point.SampleID, Status: "RETRY"}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := runtime.QueueAck(Ack{}); err == nil || runtime.queuedReceipts.Load() != 16 {
+	if err := runtime.QueueAck(protocol.MetricAck{}); err == nil || runtime.queuedReceipts.Load() != 16 {
 		t.Fatal("full acknowledgement queue changed bounded receipt accounting")
 	}
 	for round := 0; round < 16; round++ {
@@ -75,7 +77,7 @@ func TestReceiptQueueBoundAndFailureSuppression(t *testing.T) {
 	if runtime.Outbound() == nil || runtime.queuedReceipts.Load() != 0 {
 		t.Fatal("drained acknowledgement queue remained blocked")
 	}
-	if err := runtime.QueueAck(Ack{Points: []PointAck{{SampleID: point.SampleID, Status: "INVALID"}}}); err != nil {
+	if err := runtime.QueueAck(protocol.MetricAck{Points: []protocol.PointAck{{SampleID: point.SampleID, Status: "INVALID"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := runtime.commitReceipt(<-runtime.acknowledgements); err == nil || runtime.Outbound() != nil {
@@ -107,7 +109,7 @@ func TestSummaryReceiptRefreshesOutbound(t *testing.T) {
 	if len(summaries) != 1 {
 		t.Fatal("expired point summary missing")
 	}
-	if err := runtime.QueueSummaryAck(SummaryAck{SpoolGeneration: summaries[0].SpoolGeneration, LossSeq: summaries[0].LossSeq}); err != nil {
+	if err := runtime.QueueSummaryAck(protocol.SummaryAck{SpoolGeneration: summaries[0].SpoolGeneration, LossSeq: summaries[0].LossSeq}); err != nil {
 		t.Fatal(err)
 	}
 	if runtime.Outbound() != nil {

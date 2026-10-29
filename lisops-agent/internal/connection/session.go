@@ -28,9 +28,11 @@ type session struct {
 
 // receivedFrame 在读取协程和会话循环之间传递解码信封、原始字节或固定失败原因。
 type receivedFrame struct {
-	envelope protocol.Envelope
-	encoded  []byte
-	err      error
+	envelope   protocol.Envelope
+	metricAck  *protocol.MetricAck
+	summaryAck *protocol.SummaryAck
+	encoded    []byte
+	err        error
 }
 
 // ready 校验 READY 的身份、恢复代际和递增连接代次，拒绝旧连接上下文。
@@ -135,9 +137,9 @@ func (session *session) accept(ctx context.Context, frame receivedFrame) error {
 		_, err := session.send(ctx, "PROBE_RESPONSE", &envelope.MessageID, protocol.ProbeResponse{BasicInfo: session.client.Basic, Nonce: probe.Nonce})
 		return err
 	case "METRICS_ACK":
-		return session.acceptMetricAck(envelope)
+		return session.acceptMetricAck(envelope, *frame.metricAck)
 	case "METRICS_DISCARD_ACK":
-		return session.acceptSummaryAck(envelope)
+		return session.acceptSummaryAck(envelope, *frame.summaryAck)
 	case "EVIDENCE_REQUEST":
 		return session.startEvidence(ctx, envelope)
 	default:
@@ -205,11 +207,11 @@ func readFrame(ctx context.Context, socket *websocket.Conn) receivedFrame {
 	if messageType != websocket.MessageText {
 		return receivedFrame{err: errors.New("FRAME_REJECTED")}
 	}
-	envelope, err := protocol.Decode(encoded)
+	message, err := protocol.DecodeMessage(encoded)
 	if err != nil {
 		return receivedFrame{err: errors.New("FRAME_REJECTED")}
 	}
-	return receivedFrame{envelope: envelope, encoded: encoded}
+	return receivedFrame{envelope: message.Envelope, metricAck: message.MetricAck, summaryAck: message.SummaryAck, encoded: encoded}
 }
 
 // readFrames 持续读取会话帧，通过可取消通道交给会话循环；读取失败后停止。

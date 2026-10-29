@@ -113,17 +113,13 @@ func (session *session) batchFits(batch metrics.Batch) bool {
 }
 
 // acceptMetricAck 只接受实际发出点的单次关联回执，丢失或 RETRY 点仍在持久队列。
-func (session *session) acceptMetricAck(envelope protocol.Envelope) error {
+func (session *session) acceptMetricAck(envelope protocol.Envelope, ack protocol.MetricAck) error {
 	if session.client.Metrics == nil || envelope.CorrelationID == nil {
 		return errors.New("FRAME_REJECTED")
 	}
 	pending := session.metricPending
 	if pending == nil || *envelope.CorrelationID != pending.messageID {
 		return nil
-	}
-	var ack metrics.Ack
-	if strictjson.Decode(envelope.Payload, &ack) != nil || len(ack.Points) == 0 {
-		return errors.New("FRAME_REJECTED")
 	}
 	seen := make(map[string]bool)
 	for _, point := range ack.Points {
@@ -140,7 +136,7 @@ func (session *session) acceptMetricAck(envelope protocol.Envelope) error {
 }
 
 // acceptSummaryAck 只接受相同代际和序号的摘要接收，不调用任何逐点确认路径。
-func (session *session) acceptSummaryAck(envelope protocol.Envelope) error {
+func (session *session) acceptSummaryAck(envelope protocol.Envelope, ack protocol.SummaryAck) error {
 	if session.client.Metrics == nil || envelope.CorrelationID == nil {
 		return errors.New("FRAME_REJECTED")
 	}
@@ -148,8 +144,7 @@ func (session *session) acceptSummaryAck(envelope protocol.Envelope) error {
 	if pending == nil || *envelope.CorrelationID != pending.messageID {
 		return nil
 	}
-	var ack metrics.SummaryAck
-	if strictjson.Decode(envelope.Payload, &ack) != nil || ack.SpoolGeneration != pending.generation || ack.LossSeq != pending.sequence {
+	if ack.SpoolGeneration != pending.generation || ack.LossSeq != pending.sequence {
 		return errors.New("FRAME_REJECTED")
 	}
 	if err := session.client.Metrics.QueueSummaryAck(ack); err != nil {

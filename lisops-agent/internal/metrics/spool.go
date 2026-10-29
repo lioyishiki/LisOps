@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lioyishiki/LisOps/lisops-agent/internal/identity"
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/protocol"
+	"github.com/lioyishiki/LisOps/lisops-agent/internal/securefile"
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/strictjson"
 )
 
@@ -115,7 +115,7 @@ func OpenSpool(directory string) (*Spool, error) {
 	if err != nil {
 		return nil, errors.New("SPOOL_ALLOCATION_UNAVAILABLE")
 	}
-	encoded, err := identity.ReadProtected(filepath.Join(directory, "state.json"), 4096)
+	encoded, err := securefile.Read(filepath.Join(directory, "state.json"), 4096)
 	if errors.Is(err, os.ErrNotExist) {
 		generation, entropyErr := protocol.NewMessageID()
 		if entropyErr != nil {
@@ -160,8 +160,8 @@ func (spool *Spool) restore() error {
 			totalBytes += metadata.Size()
 			continue
 		}
-		if strings.HasPrefix(entry.Name(), ".lisops-identity-") {
-			if err := os.Remove(filepath.Join(spool.directory, entry.Name())); err != nil {
+		if temporary, err := securefile.RemoveTemporary(spool.directory, entry.Name()); temporary {
+			if err != nil {
 				return err
 			}
 			continue
@@ -186,7 +186,7 @@ func (spool *Spool) restoreEntry(name string, size int) error {
 	if allocationErr != nil {
 		return allocationErr
 	}
-	encoded, err := identity.ReadProtected(filepath.Join(spool.directory, name), 16384)
+	encoded, err := securefile.Read(filepath.Join(spool.directory, name), 16384)
 	if err != nil {
 		return errors.New("SPOOL_ENTRY_UNREADABLE")
 	}
@@ -287,7 +287,7 @@ func (spool *Spool) enqueuePoint(record storedPoint) error {
 
 // writeCharged 共用受保护原子写与真实 allocation 核算，写失败不发布内存成功状态。
 func (spool *Spool) writeCharged(path string, encoded []byte) (int, error) {
-	if identity.ReplaceProtected(path, encoded) != nil {
+	if securefile.Replace(path, encoded) != nil {
 		return 0, errors.New("SPOOL_WRITE_FAILED")
 	}
 	charged, err := spool.fileCharge(path, len(encoded))
@@ -585,7 +585,7 @@ func (spool *Spool) persistState() error {
 	if err != nil {
 		return err
 	}
-	return identity.ReplaceProtected(filepath.Join(spool.directory, "state.json"), encoded)
+	return securefile.Replace(filepath.Join(spool.directory, "state.json"), encoded)
 }
 
 // lossPath 将内部单调整数编码为固定安全文件名。

@@ -116,7 +116,7 @@ func exchangeEvidenceAndTelemetry(ctx context.Context, socket *websocket.Conn, a
 				return errors.New("metric batch missing")
 			}
 			ack.Type = "METRICS_ACK"
-			if err := writeFixtureFrame(ctx, socket, ack, metrics.Ack{Points: []metrics.PointAck{{SampleID: batch.Samples[0].SampleID, Status: "STORED", Reason: "COMMITTED"}}}); err != nil {
+			if err := writeFixtureFrame(ctx, socket, ack, protocol.MetricAck{Points: []protocol.PointAck{{SampleID: batch.Samples[0].SampleID, Status: "STORED", Reason: "COMMITTED"}}}); err != nil {
 				return err
 			}
 		case "EVIDENCE_RESPONSE":

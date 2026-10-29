@@ -1,4 +1,4 @@
-package identity
+package securefile
 
 import (
 	"errors"
@@ -23,7 +23,7 @@ func validateProtection(file *os.File) error {
 	return nil
 }
 
-// replaceFile 原子重命名身份文件后同步父目录，使替换结果落盘。
+// replaceFile 原子重命名受保护文件后同步父目录，使替换结果落盘。
 func replaceFile(source, target string) error {
 	if err := os.Rename(source, target); err != nil {
 		return errors.New("IDENTITY_REPLACE_FAILED")

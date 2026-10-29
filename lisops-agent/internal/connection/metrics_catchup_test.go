@@ -141,7 +141,7 @@ func serveCatchup(ctx context.Context, socket *websocket.Conn, enrolled identity
 		if json.Unmarshal(frame.envelope.Payload, &batch) != nil || len(batch.Samples) == 0 || len(batch.Samples) > 200 {
 			return errors.New("catchup batch exceeded bounded size")
 		}
-		acks := make([]metrics.PointAck, 0, len(batch.Samples))
+		acks := make([]protocol.PointAck, 0, len(batch.Samples))
 		for index, point := range batch.Samples {
 			original, exists := expected[point.SampleID]
 			if !exists || confirmed[point.SampleID] || point.CollectedAt != original.CollectedAt || point.Value == nil || *point.Value != *original.Value || point.SampleAgeMs < original.SampleAgeMs {
@@ -153,11 +153,11 @@ func serveCatchup(ctx context.Context, socket *websocket.Conn, enrolled identity
 			} else {
 				confirmed[point.SampleID] = true
 			}
-			acks = append(acks, metrics.PointAck{SampleID: point.SampleID, Status: status, Reason: "FIXTURE"})
+			acks = append(acks, protocol.PointAck{SampleID: point.SampleID, Status: status, Reason: "FIXTURE"})
 		}
 		batchCount++
 		ack.Type = "METRICS_ACK"
-		if err := writeFixtureFrame(ctx, socket, ack, metrics.Ack{Points: acks}); err != nil {
+		if err := writeFixtureFrame(ctx, socket, ack, protocol.MetricAck{Points: acks}); err != nil {
 			return err
 		}
 	}
