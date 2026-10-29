@@ -72,7 +72,7 @@ Windows使用 `mvnw.cmd`。集成验证使用 `./mvnw -Pintegration verify`，�
 
 API gateway 与 agent gateway 不建立数据库连接；control-plane 执行 Flyway 迁移；task-worker 使用运行账户。迁移账户应预先为运行账户设置业务 schema 的 USAGE、普通业务表的 SELECT/INSERT/UPDATE/DELETE 及序列的 USAGE/SELECT；不授予 CREATE 或表所有权。审计表只允许应用 SELECT/INSERT，迁移会撤销其 UPDATE/DELETE/TRUNCATE，并以数据库触发器保护。
 
-公开基础入口为 `/api/v1/identity`、`/livez`、`/readyz` 与 `/openapi.json`；身份和资产合同从 `/openapi/identity-hosts.json` 导出。业务入口 `/api/v1/auth`、`/users`、`/roles`、`/hosts`、`/host-groups` 和 `/audit-events` 使用独立的浏览器身份与服务端授权。HTTP 返回统一包含 `code`、`message`、`data`、`requestId`、`traceId`。W3C `traceparent` 优先，服务生成新的 span 并向 RPC 传播。明文 AI 连接仅允许显式 `local` 或 `foundation-test` profile 下的 loopback 目标；其他环境使用 TLS。
+公开基础入口为 `/api/v1/identity`、`/livez`、`/readyz` 与 `/openapi.json`；身份和资产合同从 `/openapi/identity-hosts.json` 导出。业务入口 `/api/v1/auth`、`/users`、`/roles`、`/hosts`、`/host-groups` 和 `/audit-events` 使用独立的浏览器身份与服务端授权。HTTP 返回统一包含 `code`、`message`、`data`、`requestId`、`traceId`。HTTP 与 AI gRPC 共用 OpenTelemetry SDK：合法 W3C `traceparent` 优先，SDK 创建服务端 span，官方 gRPC instrumentation 创建和结束客户端子 span；默认未配置外部 exporter。明文 AI 连接仅允许显式 `local` 或 `foundation-test` profile 下的 loopback 目标；其他环境使用 TLS。
 
 拥有 `audit:read` 权限的用户可通过 `GET /api/v1/audit-events/export` 下载当前页审计 JSON。导出与查询共用 `traceId`、`action`、`outcome`、`actorId` 过滤条件及 `page`、`size` 分页；`page` 为 1–100000，`size` 为 1–100，默认分别为 1、20。响应 `data` 包含 `items`、`total`、`page`、`size`，明确标明当前页范围；如需其他页，应分别请求，连续请求不保证跨页快照一致。每条记录仅含 `id`、`occurredAt`、`actorId`、`action`、`target`、`outcome`、`traceId`、`requestId`，下载响应禁止缓存。
 

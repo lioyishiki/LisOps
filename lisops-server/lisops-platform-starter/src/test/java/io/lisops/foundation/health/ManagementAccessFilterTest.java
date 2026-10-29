@@ -7,6 +7,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.http.TraceFilter;
 import io.lisops.foundation.integration.DependencyProperties;
+import io.lisops.foundation.observability.TracePropagation;
+import io.lisops.foundation.observability.TracingTestSupport;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.servlet.FilterChain;
 import java.util.List;
@@ -74,8 +76,8 @@ class ManagementAccessFilterTest {
     private void filtered(MockHttpServletRequest request, MockHttpServletResponse response, FilterChain chain) throws Exception {
         var runtime = new RuntimeProperties("agent-gateway", "test-instance", "test", null, null, null);
         var metrics = new SimpleMeterRegistry();
-        try {
-            new TraceFilter(runtime, metrics).doFilter(request, response,
+        try (var telemetry = TracingTestSupport.sdk()) {
+            new TraceFilter(runtime, metrics, new TracePropagation(telemetry)).doFilter(request, response,
                     (incoming, outgoing) -> filter.doFilter(incoming, outgoing, chain));
         } finally {
             metrics.close();

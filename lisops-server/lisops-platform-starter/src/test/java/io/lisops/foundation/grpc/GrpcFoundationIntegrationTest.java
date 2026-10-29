@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lisops.contracts.ai.v1.Terminal;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.http.RequestContext;
+import io.lisops.foundation.observability.TracePropagation;
+import io.lisops.foundation.observability.TracingTestSupport;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.net.URI;
 import java.net.ServerSocket;
@@ -33,8 +35,8 @@ class GrpcFoundationIntegrationTest {
         URI runtime = URI.create(requiredEnvironment("LISOPS_TEST_AI_RUNTIME"));
         var configuration = new RuntimeProperties.Ai(target, Duration.ofMillis(500));
         var registry = new SimpleMeterRegistry();
-        try (var client = new AiDiagnosticClient(configuration,
-                registry, "control-plane", AiDiagnosticClient.TransportPolicy.LOCAL_LOOPBACK)) {
+        try (var telemetry = TracingTestSupport.sdk(); var client = new AiDiagnosticClient(new AiDiagnosticClient.ClientConfiguration(configuration,
+                "control-plane", AiDiagnosticClient.TransportPolicy.LOCAL_LOOPBACK, new GrpcTlsProperties(null, null, null)), registry, new TracePropagation(telemetry))) {
             assertTrue(client.health());
             assertSuccessful(client);
             assertInvalidArgument(client);
@@ -128,8 +130,8 @@ class GrpcFoundationIntegrationTest {
         }
         var configuration = new RuntimeProperties.Ai(URI.create("http://127.0.0.1:" + unusedPort), Duration.ofMillis(500));
         var registry = new SimpleMeterRegistry();
-        try (var client = new AiDiagnosticClient(configuration,
-                registry, "control-plane", AiDiagnosticClient.TransportPolicy.LOCAL_LOOPBACK)) {
+        try (var telemetry = TracingTestSupport.sdk(); var client = new AiDiagnosticClient(new AiDiagnosticClient.ClientConfiguration(configuration,
+                "control-plane", AiDiagnosticClient.TransportPolicy.LOCAL_LOOPBACK, new GrpcTlsProperties(null, null, null)), registry, new TracePropagation(telemetry))) {
             long startedAt = System.nanoTime();
             var failure = assertThrows(AiDiagnosticException.class, () -> client.diagnose(
                     SyntheticDiagnosticController.syntheticRequest("CPU", TRACE_ID), CONTEXT));

@@ -5,6 +5,8 @@ import io.grpc.Status;
 import io.lisops.contracts.ai.v1.DiagnoseRequest;
 import io.lisops.contracts.ai.v1.Diagnosis;
 import io.lisops.foundation.config.RuntimeProperties;
+import io.lisops.foundation.observability.TracePropagation;
+import io.lisops.foundation.observability.TracingTestSupport;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.ByteArrayOutputStream;
 import java.net.URI;
@@ -50,11 +52,12 @@ class GrpcContractTest {
         var remote = new RuntimeProperties.Ai(URI.create("http://192.0.2.10:50051"), Duration.ofMillis(500));
         var local = new RuntimeProperties.Ai(URI.create("http://127.0.0.1:50051"), Duration.ofMillis(500));
         var registry = new SimpleMeterRegistry();
-        try {
-            assertThrows(IllegalArgumentException.class, () -> new AiDiagnosticClient(remote, registry,
-                    "control-plane", AiDiagnosticClient.TransportPolicy.LOCAL_LOOPBACK));
-            assertThrows(IllegalArgumentException.class, () -> new AiDiagnosticClient(local, registry,
-                    "control-plane", AiDiagnosticClient.TransportPolicy.TLS));
+        try (var telemetry = TracingTestSupport.sdk()) {
+            var tracing = new TracePropagation(telemetry);
+            assertThrows(IllegalArgumentException.class, () -> new AiDiagnosticClient(new AiDiagnosticClient.ClientConfiguration(remote,
+                    "control-plane", AiDiagnosticClient.TransportPolicy.LOCAL_LOOPBACK, new GrpcTlsProperties(null, null, null)), registry, tracing));
+            assertThrows(IllegalArgumentException.class, () -> new AiDiagnosticClient(new AiDiagnosticClient.ClientConfiguration(local,
+                    "control-plane", AiDiagnosticClient.TransportPolicy.TLS, new GrpcTlsProperties(null, null, null)), registry, tracing));
         } finally {
             registry.close();
         }

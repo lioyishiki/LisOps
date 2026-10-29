@@ -7,6 +7,8 @@ import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.http.ApiExceptionHandler;
 import io.lisops.foundation.http.TraceFilter;
+import io.lisops.foundation.observability.TracePropagation;
+import io.lisops.foundation.observability.TracingConfiguration;
 import io.lisops.foundation.security.BrowserBoundaryFilter;
 import io.lisops.foundation.security.BrowserSecurityProperties;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -362,14 +364,14 @@ class GatewayForwardingTest {
         context.setServletContext(new MockServletContext());
         context.getEnvironment().setActiveProfiles(profile);
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of("test.local-http", localHttp)));
-        context.register(MvcConfiguration.class, GatewayRoutesConfiguration.class, GatewayForwardingHandler.class, ApiExceptionHandler.class);
+        context.register(MvcConfiguration.class, GatewayRoutesConfiguration.class, GatewayForwardingHandler.class, ApiExceptionHandler.class, TracingConfiguration.class, TracePropagation.class);
         context.refresh();
         balancing = context.getBean(LoadBalancerClient.class);
         when(balancing.choose(anyString())).thenReturn(new DefaultServiceInstance("local", "control-plane", "127.0.0.1", upstream.getAddress().getPort(), false));
         meters = new SimpleMeterRegistry();
         var runtime = context.getBean(RuntimeProperties.class);
         var security = context.getBean(BrowserSecurityProperties.class);
-        mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(new TraceFilter(runtime, meters),
+        mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(new TraceFilter(runtime, meters, context.getBean(TracePropagation.class)),
                 new BrowserBoundaryFilter(security, runtime, context.getBean("handlerExceptionResolver", HandlerExceptionResolver.class))).build();
     }
 

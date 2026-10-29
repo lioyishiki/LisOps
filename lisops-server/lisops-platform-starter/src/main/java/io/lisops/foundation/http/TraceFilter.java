@@ -1,8 +1,12 @@
 package io.lisops.foundation.http;
 
 import io.lisops.foundation.config.RuntimeProperties;
+import io.lisops.foundation.observability.TracePropagation;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Tags;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.StatusCode;
+import io.opentelemetry.context.Scope;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -27,22 +31,23 @@ import org.springframework.web.servlet.HandlerMapping;
 @Order(Ordered.HIGHEST_PRECEDENCE + 20)
 public class TraceFilter extends OncePerRequestFilter {
     private static final Logger LOG = LoggerFactory.getLogger(TraceFilter.class);
-    private static final Pattern TRACEPARENT = Pattern.compile("00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}");
-    private static final Pattern TRACE_ID = Pattern.compile("[0-9a-f]{32}");
     private static final Pattern REQUEST_ID = Pattern.compile("[a-zA-Z0-9._-]{1,64}");
     private static final Set<String> METHODS = Set.of("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS");
     private final RuntimeProperties properties;
     private final MeterRegistry registry;
+    private final TracePropagation tracing;
 
     /**
      * 注入服务身份和指标注册表，用于记录请求观测信息。
      *
      * @param properties 当前服务角色、实例和运行边界配置
      * @param registry 记录应用计数、耗时和连接数量的指标注册表
+     * @param tracing 使用唯一 SDK 的真实跨度与标准传播边界
      */
-    public TraceFilter(RuntimeProperties properties, MeterRegistry registry) {
+    public TraceFilter(RuntimeProperties properties, MeterRegistry registry, TracePropagation tracing) {
         this.properties = properties;
         this.registry = registry;
+        this.tracing = tracing;
     }
 
     /**
@@ -57,53 +62,59 @@ public class TraceFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        RequestContext context = requestContext(request);
-        attach(context, response);
-        long started = System.nanoTime();
-        try {
-            chain.doFilter(request, response);
-        } finally {
-            recordRequest(request, response, System.nanoTime() - started);
-            RequestContext.clear();
-            MDC.clear();
+        Span span = tracing.serverSpan(method(request), request.getHeader("traceparent"), request.getHeader("X-Trace-Id"));
+        try (Scope ignored = span.makeCurrent()) {
+            long started = System.nanoTime();
+            try {
+                attach(tracing.requestContext(span, requestId(request)), response);
+                chain.doFilter(request, response);
+            }
+            catch (IOException | ServletException | RuntimeException failure) {
+                span.setStatus(StatusCode.ERROR);
+                throw failure;
+            } finally {
+                try { completeRequest(request, response, started, span); }
+                finally { RequestContext.clear(); MDC.clear(); span.end(); }
+            }
         }
     }
 
     /**
-     * 优先采纳合法 W3C 追踪头，生成新服务端跨度并规范化请求标识。
+     * 请求标识独立于 trace ID，沿用已有安全格式及替换策略。
      *
      * @param request 需要由当前边界验证的原始 Servlet 请求
-     * @return 带安全请求标识、有效链路标识及新服务端跨度的请求上下文
+     * @return 已验证的请求标识，非法或缺失时生成新标识
      */
-    private static RequestContext requestContext(HttpServletRequest request) {
-        String incoming = request.getHeader("traceparent");
-        String traceId = compatibleTraceId(request.getHeader("X-Trace-Id"));
-        String flags = "01";
-        if (incoming != null && TRACEPARENT.matcher(incoming).matches()
-                && !incoming.substring(3, 35).equals("0".repeat(32))
-                && !incoming.substring(36, 52).equals("0".repeat(16))) {
-            traceId = incoming.substring(3, 35);
-            flags = incoming.substring(53);
-        }
-        String spanId = identifier().substring(0, 16);
+    private static String requestId(HttpServletRequest request) {
         String requestId = request.getHeader("X-Request-Id");
-        if (requestId == null || !REQUEST_ID.matcher(requestId).matches()) requestId = identifier();
-        return new RequestContext(requestId, traceId, spanId, "00-" + traceId + "-" + spanId + "-" + flags);
+        return requestId != null && REQUEST_ID.matcher(requestId).matches() ? requestId : identifier();
     }
 
     /**
-     * 仅复用合法且非全零的链路标识，其余情况生成新值。
+     * 以路由模板结束跨度属性与既有指标，不记录原始 URL 或异常正文。
      *
-     * @param incoming 可能缺失或格式不合法的 X-Trace-Id 头值
-     * @return 合法且非全零的传入链路标识，否则为新生成标识
+     * @param request 已完成路由的 Servlet 请求
+     * @param response 已记录状态的 Servlet 响应
+     * @param started 请求开始时的纳秒时钟
+     * @param span 本次必须结束的真实服务端跨度
      */
-    private static String compatibleTraceId(String incoming) {
-        return incoming != null && TRACE_ID.matcher(incoming).matches() && !incoming.equals("0".repeat(32))
-                ? incoming : identifier();
+    private void completeRequest(HttpServletRequest request, HttpServletResponse response, long started, Span span) {
+        span.updateName(method(request) + " " + route(request));
+        span.setAttribute("http.request.method", method(request));
+        span.setAttribute("http.route", route(request));
+        span.setAttribute("http.response.status_code", response.getStatus());
+        if (response.getStatus() >= 500) span.setStatus(StatusCode.ERROR);
+        recordRequest(request, response, System.nanoTime() - started);
     }
 
     /**
-     * 生成不带分隔符的随机十六进制标识，供请求与链路使用。
+     * @param request 原始 Servlet 请求
+     * @return 只保留固定已知方法，防止未知方法扩张指标和跨度名称
+     */
+    private static String method(HttpServletRequest request) { return METHODS.contains(request.getMethod()) ? request.getMethod() : "OTHER"; }
+
+    /**
+     * 请求标识沿用原规则；trace/span 标识只由 SDK 创建。
      *
      * @return 新生成的无分隔符 32 位十六进制 UUID 文本
      */
@@ -136,7 +147,7 @@ public class TraceFilter extends OncePerRequestFilter {
         if (request.getRequestURI().equals("/livez") || request.getRequestURI().equals("/readyz")
                 || request.getRequestURI().startsWith("/actuator/") || request.getRequestURI().startsWith("/internal/")) return;
         String route = route(request);
-        String method = METHODS.contains(request.getMethod()) ? request.getMethod() : "OTHER";
+        String method = method(request);
         String outcome = response.getStatus() < 400 ? "success" : "error";
         Tags tags = Tags.of("service", properties.role(), "route", route, "method", method,
                 "statusClass", response.getStatus() / 100 + "xx", "outcome", outcome);

@@ -1,5 +1,6 @@
 package io.lisops.foundation.grpc;
 
+import io.grpc.ClientInterceptor;
 import io.grpc.ManagedChannel;
 import io.grpc.Metadata;
 import io.grpc.Status;
@@ -16,9 +17,12 @@ import io.lisops.contracts.ai.v1.HealthResponse;
 import io.lisops.contracts.ai.v1.Terminal;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.http.RequestContext;
+import io.lisops.foundation.observability.TracePropagation;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
-import jakarta.annotation.PreDestroy;
+import io.opentelemetry.context.Context;
+import io.opentelemetry.context.Scope;
+import io.opentelemetry.instrumentation.grpc.v1_6.GrpcTelemetry;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.util.ArrayList;
@@ -28,13 +32,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import javax.net.ssl.SSLException;
-import org.springframework.core.env.Environment;
-import org.springframework.core.env.Profiles;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
 /** 管理 AI gRPC 连接和流式诊断边界，验证事件顺序与终态并提供取消及调用指标。 */
-@Component
 public final class AiDiagnosticClient implements AutoCloseable {
     /** 限定 gRPC 传输策略；明文只可用于明确本地回环场景。 */
     public enum TransportPolicy { LOCAL_LOOPBACK, TLS }
@@ -55,78 +54,51 @@ public final class AiDiagnosticClient implements AutoCloseable {
      * @param policy 明文回环或双向 TLS 的明确传输策略
      * @param tls 外部提供的客户端证书、私钥及信任包配置
      */
-    private record ClientConfiguration(RuntimeProperties.Ai ai, String service,
-                                       TransportPolicy policy, GrpcTlsProperties tls) {}
+    public record ClientConfiguration(RuntimeProperties.Ai ai, String service,
+                                      TransportPolicy policy, GrpcTlsProperties tls) {}
 
     private final ManagedChannel channel;
     private final RuntimeProperties.Ai configuration;
     private final MeterRegistry registry;
     private final String service;
-
-    /**
-     * 根据运行配置和传输策略建立受限通道，启动前校验共享协议生成指纹。
-     *
-     * @param properties 当前服务角色、实例和运行边界配置
-     * @param registry 记录应用计数、耗时和连接数量的指标注册表
-     * @param environment 用于明确区分本地测试与正式 TLS 策略的 Spring 环境
-     * @param tls 外部提供的客户端证书、私钥及信任包配置
-     */
-    @Autowired
-    public AiDiagnosticClient(RuntimeProperties properties, MeterRegistry registry, Environment environment,
-                              GrpcTlsProperties tls) {
-        this(new ClientConfiguration(properties.ai(), properties.role(),
-                environment.acceptsProfiles(Profiles.of("local", "foundation-test"))
-                        ? TransportPolicy.LOCAL_LOOPBACK : TransportPolicy.TLS, tls), registry);
-    }
-
-    /**
-     * 根据运行配置和传输策略建立受限通道，启动前校验共享协议生成指纹。
-     *
-     * @param configuration AI 目标地址和诊断调用期限
-     * @param registry 记录应用计数、耗时和连接数量的指标注册表
-     * @param service 记录 RPC 指标时使用的固定服务角色
-     * @param policy 明文回环或双向 TLS 的明确传输策略
-     */
-    public AiDiagnosticClient(RuntimeProperties.Ai configuration, MeterRegistry registry,
-                              String service, TransportPolicy policy) {
-        this(new ClientConfiguration(configuration, service, policy,
-                new GrpcTlsProperties(null, null, null)), registry);
-    }
+    private final TracePropagation tracing;
 
     /**
      * 根据运行配置和传输策略建立受限通道，启动前校验共享协议生成指纹。
      *
      * @param settings 聚合 AI 地址、服务身份、传输策略及证书的内部配置
      * @param registry 记录应用计数、耗时和连接数量的指标注册表
+     * @param tracing 与 HTTP 共用的标准 SDK 和传播器
+     * @throws IllegalArgumentException 明文目标违反明确回环策略，或 TLS 材料缺失、无效
      */
-    private AiDiagnosticClient(ClientConfiguration settings, MeterRegistry registry) {
+    public AiDiagnosticClient(ClientConfiguration settings, MeterRegistry registry, TracePropagation tracing) {
         this.configuration = settings.ai();
         ProtocolFingerprint.sourceSha256();
         this.registry = registry;
         this.service = settings.service();
-        channel = configuredChannel(settings.ai(), settings.policy(), settings.tls());
+        this.tracing = tracing;
+        channel = configuredChannel(settings, GrpcTelemetry.create(tracing.telemetry()).newClientInterceptor());
     }
 
     /**
      * 按明确策略建立本地回环明文或双向 TLS 通道，限制消息大小并禁用隐式重试。
      *
-     * @param configuration AI 目标地址和诊断调用期限
-     * @param policy 明文回环或双向 TLS 的明确传输策略
-     * @param tls 外部提供的客户端证书、私钥及信任包配置
+     * @param settings AI 目标、明确策略和外部证书材料
+     * @param interceptor 官方追踪拦截器，管理异步与取消的真实客户端跨度
      * @return 满足传输策略及入站消息上限、禁用自动重试的已建立管理通道
-     * @throws IllegalArgumentException 明文地址没有显式本地策略或不是回环地址
+     * @throws IllegalArgumentException 明文地址违反明确回环策略，或 TLS 材料缺失、无效
      */
-    private static ManagedChannel configuredChannel(RuntimeProperties.Ai configuration, TransportPolicy policy, GrpcTlsProperties tls) {
-        var target = configuration.target();
+    private static ManagedChannel configuredChannel(ClientConfiguration settings, ClientInterceptor interceptor) {
+        var target = settings.ai().target();
         var builder = NettyChannelBuilder.forAddress(target.getHost(), target.getPort())
-                .maxInboundMessageSize(262144).disableRetry();
+                .maxInboundMessageSize(262144).disableRetry().intercept(interceptor);
         if ("http".equals(target.getScheme())) {
-            if (policy != TransportPolicy.LOCAL_LOOPBACK || !isLoopback(target.getHost())) {
+            if (settings.policy() != TransportPolicy.LOCAL_LOOPBACK || !isLoopback(target.getHost())) {
                 throw new IllegalArgumentException("lisops.ai.target: plaintext requires explicit local loopback profile");
             }
             builder.usePlaintext();
         } else {
-            configureMutualTls(builder, tls);
+            configureMutualTls(builder, settings.tls());
         }
         return builder.build();
     }
@@ -171,12 +143,10 @@ public final class AiDiagnosticClient implements AutoCloseable {
      * @return 健康 RPC 明确报告 SERVING 时为 true；其它状态或传输失败为 false
      */
     public boolean health() {
-        String traceId = UUID.randomUUID().toString().replace("-", "");
-        var context = new RequestContext("health-" + UUID.randomUUID(), traceId,
-                "1111111111111111", "00-" + traceId + "-1111111111111111-01");
-        try {
+        // 健康检查是独立 RPC，由官方拦截器创建根跨度，不再手造固定 span ID。
+        try (Scope ignored = Context.root().makeCurrent()) {
             return DiagnosisServiceGrpc.newBlockingStub(channel)
-                    .withInterceptors(MetadataUtils.newAttachHeadersInterceptor(metadata(context, Scenario.NORMAL)))
+                    .withInterceptors(MetadataUtils.newAttachHeadersInterceptor(metadata("health-" + UUID.randomUUID(), Scenario.NORMAL)))
                     .withDeadlineAfter(1500, TimeUnit.MILLISECONDS)
                     .health(HealthRequest.getDefaultInstance()).getStatus() == HealthResponse.Status.SERVING;
         } catch (io.grpc.StatusRuntimeException exception) {
@@ -214,25 +184,26 @@ public final class AiDiagnosticClient implements AutoCloseable {
      */
     public DiagnosisCall startDiagnosis(DiagnoseRequest request, RequestContext context, Scenario scenario) {
         var observer = new DiagnosisObserver(request, registry, service);
-        DiagnosisServiceGrpc.newStub(channel)
-                .withInterceptors(MetadataUtils.newAttachHeadersInterceptor(metadata(context, scenario)))
-                .withMaxOutboundMessageSize(65536)
-                .withDeadlineAfter(configuration.deadline().toMillis(), TimeUnit.MILLISECONDS)
-                .diagnose(request, observer);
+        try (Scope ignored = tracing.parent(context).makeCurrent()) {
+            DiagnosisServiceGrpc.newStub(channel)
+                    .withInterceptors(MetadataUtils.newAttachHeadersInterceptor(metadata(context.requestId(), scenario)))
+                    .withMaxOutboundMessageSize(65536)
+                    .withDeadlineAfter(configuration.deadline().toMillis(), TimeUnit.MILLISECONDS)
+                    .diagnose(request, observer);
+        }
         return new DiagnosisCall(observer.completion, observer::cancel);
     }
 
     /**
-     * 传播 W3C 链路和请求标识，测试延迟仅由显式场景加入。
+     * 只传播项目请求标识和显式测试场景，W3C 头由官方拦截器唯一注入。
      *
-     * @param context 当前调用的请求和 W3C 链路上下文
+     * @param requestId 当前调用已验证的请求标识
      * @param scenario 是否明确添加合成延迟测试头的场景
-     * @return 携带 W3C 追踪与请求标识的 gRPC 元数据，显式测试场景另含延迟头
+     * @return 仅含项目关联及显式测试头的元数据，不含重复 W3C 头
      */
-    private static Metadata metadata(RequestContext context, Scenario scenario) {
+    private static Metadata metadata(String requestId, Scenario scenario) {
         var metadata = new Metadata();
-        metadata.put(Metadata.Key.of("traceparent", Metadata.ASCII_STRING_MARSHALLER), context.traceparent());
-        metadata.put(Metadata.Key.of("x-request-id", Metadata.ASCII_STRING_MARSHALLER), context.requestId());
+        metadata.put(Metadata.Key.of("x-request-id", Metadata.ASCII_STRING_MARSHALLER), requestId);
         if (scenario == Scenario.TEST_DELAY) {
             metadata.put(Metadata.Key.of("x-lisops-test-delay-ms", Metadata.ASCII_STRING_MARSHALLER), "2000");
         }
@@ -241,7 +212,6 @@ public final class AiDiagnosticClient implements AutoCloseable {
 
     /** 中止 gRPC 通道及未完成调用，释放传输线程资源。 */
     @Override
-    @PreDestroy
     public void close() {
         channel.shutdownNow();
     }

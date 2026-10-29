@@ -13,6 +13,8 @@ import io.lisops.controlplane.identity.service.impl.SecurityAccessImpl;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.http.ApiExceptionHandler;
 import io.lisops.foundation.http.TraceFilter;
+import io.lisops.foundation.observability.TracePropagation;
+import io.lisops.foundation.observability.TracingConfiguration;
 import io.lisops.foundation.security.BrowserBoundaryFilter;
 import io.lisops.foundation.security.BrowserSecurityProperties;
 import io.lisops.foundation.security.BrowserSessions;
@@ -284,7 +286,7 @@ class AuditExportHttpTest {
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
     @Import({AuditController.class, AuditQueryServiceImpl.class, AuthorizationConfiguration.class,
-            AuthorizationInterceptor.class, SecurityAccessImpl.class, ApiExceptionHandler.class})
+            AuthorizationInterceptor.class, SecurityAccessImpl.class, ApiExceptionHandler.class, TracingConfiguration.class, TracePropagation.class})
     static class HttpConfiguration {
         /**
          * 创建仅监听回环地址的随机端口 Tomcat 测试服务。
@@ -323,9 +325,10 @@ class AuditExportHttpTest {
          * 注册真实追踪过滤器，验证经过完整请求链的导出行为。
          *
          * @param runtime 当前组件角色、环境与监听地址等运行配置
+         * @param tracing 与生产相同的 SDK 传播边界
          * @return 使用独立指标注册表的真实请求追踪过滤器
          */
-        @Bean TraceFilter trace(RuntimeProperties runtime) { return new TraceFilter(runtime, new SimpleMeterRegistry()); }
+        @Bean TraceFilter trace(RuntimeProperties runtime, TracePropagation tracing) { return new TraceFilter(runtime, new SimpleMeterRegistry(), tracing); }
         /**
          * 启用真实浏览器边界校验，并显式允许本地测试回环传输。
          *

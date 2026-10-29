@@ -15,7 +15,10 @@ import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lisops.foundation.config.RuntimeProperties;
+import io.lisops.foundation.observability.TracePropagation;
+import io.lisops.foundation.observability.TracingTestSupport;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -23,6 +26,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.AfterEach;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.slf4j.event.KeyValuePair;
@@ -35,10 +39,14 @@ import org.springframework.web.servlet.HandlerMapping;
 
 /** 通过真实 Logstash 编码器验证事件字段、MDC 唯一性和异常后的上下文清理。 */
 class StructuredLoggingTest {
+    private final OpenTelemetrySdk telemetry = TracingTestSupport.sdk();
     private static final RuntimeProperties RUNTIME = new RuntimeProperties("control-plane", "logging-fixture", "test",
             new RuntimeProperties.Http("http.invalid", 443), null, null);
     private static final ObjectMapper JSON = new ObjectMapper(new JsonFactory()
             .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION));
+
+    /** 每个测试独占 SDK，关闭后不遗留全局提供者。 */
+    @AfterEach void closeTelemetry() { telemetry.close(); }
 
     /**
      * 验证启动事件使用框架级别、UTC 业务时间及明确为空的关联字段。
@@ -70,7 +78,7 @@ class StructuredLoggingTest {
         try (var captured = new LogstashCapture(TraceFilter.class)) {
             var request = request();
             var response = new MockHttpServletResponse();
-            new TraceFilter(RUNTIME, metrics).doFilter(request, response, (incoming, outgoing) -> {});
+            new TraceFilter(RUNTIME, metrics, new TracePropagation(telemetry)).doFilter(request, response, (incoming, outgoing) -> {});
             JsonNode record = captured.singleRecord();
             assertCommonFields(record, "http_request");
             assertThat(record.path("requestId").asText()).isEqualTo("logging-request");
@@ -92,7 +100,7 @@ class StructuredLoggingTest {
         try (var captured = new LogstashCapture(TraceFilter.class)) {
             var response = new MockHttpServletResponse();
             response.setStatus(500);
-            var filter = new TraceFilter(RUNTIME, metrics);
+            var filter = new TraceFilter(RUNTIME, metrics, new TracePropagation(telemetry));
             assertThatThrownBy(() -> filter.doFilter(request(), response, (incoming, outgoing) -> {
                 throw new IOException("synthetic-failure");
             })).isInstanceOf(IOException.class);
