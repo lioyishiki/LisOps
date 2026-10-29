@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // 告警详情保留触发规则版本和生命周期时间线，数值证据仍从受控 VM 查询取得。
 import { shallowRef } from 'vue';
-import { request } from '../api/client';
+import { acknowledgeAlert, getAlert, getAlertEvidence, retryAlertDelivery } from '../api/alerts';
+import { queryMetrics } from '../api/metrics';
 import { metricName } from '../api/metric-display';
 import { useLiveRefresh } from '../composables/live-refresh';
 import { useOperation } from '../composables/operation';
@@ -25,22 +26,22 @@ const deliveryMessage = shallowRef('');
 /** 每次读取重新授权，详情刷新不会从告警数据库补造任何观测值。 */
 async function load(): Promise<void> {
   const [current, reference] = await Promise.all([
-    request(`/alerts/${props.alertId}`, 'AlertRecord'),
-    request(`/alerts/${props.alertId}/evidence`, 'AlertEvidence')
+    getAlert(props.alertId),
+    getAlertEvidence(props.alertId)
   ]);
   alert.value = current; evidence.value = reference;
 }
 
 /** 人工确认与自动恢复独立，重复点击由服务端幂等处理。 */
 function acknowledge(): void {
-  void action.execute(async () => { alert.value = await request(`/alerts/${props.alertId}/acknowledge`, 'AlertRecord', { method: 'POST' }); updates.refresh(); });
+  void action.execute(async () => { alert.value = await acknowledgeAlert(props.alertId); updates.refresh(); });
 }
 
 /** 仅重新安排已耗尽的投递项，保留事件身份，避免生成新的逻辑通知。 */
 function retryDelivery(): void {
   deliveryMessage.value = '';
   void action.execute(async () => {
-    const resumed = await request(`/alerts/${props.alertId}/delivery-retry`, 'AlertDeliveryRetry', { method: 'POST' });
+    const resumed = await retryAlertDelivery(props.alertId);
     deliveryMessage.value = `已恢复 ${resumed.publishEvents} 项发布和 ${resumed.consumeEvents} 项消费；通知仍需等待交付。`;
     updates.refresh();
   });
@@ -51,7 +52,7 @@ function queryValues(): void {
   void values.execute(async () => {
     observations.value = null;
     if (alert.value && evidence.value?.metricQuery)
-      observations.value = await request(`/hosts/${alert.value.hostId}/metrics/query`, 'MetricQueryResult', { method: 'POST', body: evidence.value.metricQuery });
+      observations.value = await queryMetrics(alert.value.hostId, evidence.value.metricQuery);
   });
 }
 </script>

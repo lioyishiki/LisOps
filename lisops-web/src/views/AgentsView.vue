@@ -2,11 +2,12 @@
 // 探针列表入口：查询授权范围内的连接状态、有效能力和接收时间，并打开探针详情。
 import { reactive, ref, shallowRef } from 'vue';
 import { agentStatusLabels, disconnectLabel, receiveTime } from '../api/agent-display';
-import { queryString, request } from '../api/client';
+import { listAgents } from '../api/agents';
 import AgentDetail from '../components/AgentDetail.vue';
 import OperationFeedback from '../components/OperationFeedback.vue';
 import PageControls from '../components/PageControls.vue';
 import { useLiveRefresh } from '../composables/live-refresh';
+import { availablePage } from '../composables/page-range';
 import type { AgentPage } from '../generated/identity-hosts-api';
 
 const agents = shallowRef<AgentPage>({ items: [], total: 0, page: 1, size: 20 });
@@ -17,11 +18,11 @@ const { pending, failure, stale, updatedAt, refresh } = useLiveRefresh(loadAgent
 
 /** 查询探针分页；总数收缩导致页码越界时回到最后一个合法页。 */
 async function loadAgents(): Promise<void> {
-  const nextPage = await request('/agents' + queryString({ ...filters, page: page.value }), 'AgentPage');
+  const nextPage = await listAgents({ ...filters, page: page.value });
   agents.value = nextPage;
-  const lastPage = Math.max(1, Math.ceil(nextPage.total / nextPage.size));
-  if (page.value > lastPage) {
-    page.value = lastPage;
+  const nextAvailablePage = availablePage(page.value, nextPage.total, nextPage.size);
+  if (page.value > nextAvailablePage) {
+    page.value = nextAvailablePage;
     await loadAgents();
   }
 }

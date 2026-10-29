@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 一次性注册凭证入口：管理凭证元数据，并限制新签发原文的展示生命周期。
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import { queryString, request } from '../api/client';
+import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { issueHostCredential, listHostCredentials, revokeHostCredential } from '../api/credentials';
 import { useOperation } from '../composables/operation';
 import { useSession } from '../composables/session';
 import type {
@@ -21,17 +21,13 @@ const { pending, failure, success, execute } = useOperation();
 const credentials = shallowRef<CredentialPage>({ items: [], total: 0, page: 1, size: 10 });
 const issued = shallowRef<IssuedCredential | null>(null);
 const page = ref(1);
-const basePath = computed(() => `/hosts/${props.host.id}/registration-credentials`);
 let secretGeneration = 0;
 let mounted = false;
 
 /** 在具有读取权限时查询当前主机的凭证元数据，不查询秘密原文。 */
 async function loadCredentials(): Promise<void> {
   if (can('credential:read'))
-    credentials.value = await request(
-      basePath.value + queryString({ page: page.value, size: 10 }),
-      'CredentialPage'
-    );
+    credentials.value = await listHostCredentials(props.host.id, { page: page.value, size: 10 });
 }
 
 /** 立即清除一次性凭证原文，并递增展示代次以拒绝迟到的签发响应。 */
@@ -63,7 +59,7 @@ watch(() => props.host.id, forgetSecret, { flush: 'sync' });
 function issueCredential(): void {
   void execute(async () => {
     const issuanceGeneration = secretGeneration;
-    const credential = await request(basePath.value, 'IssuedCredential', { method: 'POST', body: {} });
+    const credential = await issueHostCredential(props.host.id);
     // 用户隐藏或关闭后即使请求成功，也不能恢复一次性凭证原文。
     if (!mounted || document.hidden || issuanceGeneration !== secretGeneration) return;
     issued.value = credential;
@@ -74,7 +70,7 @@ function issueCredential(): void {
 /** 撤销指定注册凭证；若正在展示该凭证，立即清除其原文。 */
 function revokeCredential(credential: CredentialMetadata): void {
   void execute(async () => {
-    await request(`${basePath.value}/${credential.id}`, 'CredentialMetadata', { method: 'DELETE' });
+    await revokeHostCredential(props.host.id, credential.id);
     if (issued.value?.metadata.id === credential.id) forgetSecret();
     await loadCredentials();
     success.value = '注册凭证已撤销。';

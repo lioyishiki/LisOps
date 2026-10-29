@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 用户编辑入口：创建账号或更新启用状态与角色分配，提交后清除表单密码。
 import { reactive } from 'vue';
-import { request } from '../api/client';
+import { createUser, updateUser } from '../api/identity';
 import { useOperation } from '../composables/operation';
 import type { Role, User } from '../generated/identity-hosts-api';
 import DialogPanel from './DialogPanel.vue';
@@ -21,15 +21,9 @@ const form = reactive({
 function saveUser(): void {
   void execute(async () => {
     if (props.user)
-      await request(`/users/${props.user.id}`, 'User', {
-        method: 'PATCH',
-        body: { enabled: form.enabled, roleIds: form.roleIds }
-      });
+      await updateUser(props.user.id, { enabled: form.enabled, roleIds: form.roleIds });
     else
-      await request('/users', 'User', {
-        method: 'POST',
-        body: { username: form.username, password: form.password, roleIds: form.roleIds }
-      });
+      await createUser({ username: form.username, password: form.password, roleIds: form.roleIds });
     form.password = '';
     emit('saved');
   });

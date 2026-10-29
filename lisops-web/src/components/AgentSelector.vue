@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 授权探针选择器：分页读取可见资源，业务页不能通过手填主机标识扩大范围。
 import { onMounted, ref, shallowRef } from 'vue';
-import { request, queryString } from '../api/client';
+import { listAgents } from '../api/agents';
 import { useOperation } from '../composables/operation';
 import type { Agent, AgentPage } from '../generated/identity-hosts-api';
 import OperationFeedback from './OperationFeedback.vue';
@@ -17,7 +17,7 @@ const { pending, failure, execute } = useOperation();
 async function load(page = 1): Promise<void> {
   selected.value = '';
   emit('select', null);
-  agents.value = await request('/agents' + queryString({ page, size: 20, sort: 'name', order: 'asc' }), 'AgentPage');
+  agents.value = await listAgents({ page, size: 20, sort: 'name', order: 'asc' });
   if (agents.value.items[0]) {
     selected.value = agents.value.items[0].id;
     choose();

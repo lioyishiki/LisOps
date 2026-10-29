@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // 告警工作台按授权主机查询生命周期，规则维护和人工确认分别受动作权限约束。
 import { ref, shallowRef } from 'vue';
-import { request, queryString } from '../api/client';
+import { deleteAlertRule, listAlertNotifications, listAlertRules, listAlerts, updateAlertRule } from '../api/alerts';
+import { getMetricSeriesSources } from '../api/metrics';
 import { metricName, metricOptions } from '../api/metric-display';
 import AgentSelector from '../components/AgentSelector.vue';
 import AlertRuleEditor from '../components/AlertRuleEditor.vue';
@@ -11,6 +12,7 @@ import PageControls from '../components/PageControls.vue';
 import OperationFeedback from '../components/OperationFeedback.vue';
 import { useLiveRefresh } from '../composables/live-refresh';
 import { useOperation } from '../composables/operation';
+import { createResponseGeneration } from '../composables/response-generation';
 import { useSession } from '../composables/session';
 import type { Agent, AlertRule, AlertRules, AlertPage, AlertNotificationPage, MetricSeries } from '../generated/identity-hosts-api';
 
@@ -27,11 +29,11 @@ const editor = shallowRef<{ rule: AlertRule | null } | null>(null);
 const deleting = shallowRef<AlertRule | null>(null);
 const action = useOperation();
 const updates = useLiveRefresh(load);
-let generation = 0;
+const responses = createResponseGeneration();
 
 /** 切换资源时使旧异步读取失效，清除原主机列表和编辑上下文。 */
 function selectAgent(next: Agent | null): void {
-  generation += 1;
+  responses.invalidate();
   agent.value = next; rules.value = []; alerts.value = { items: [], page: 1, size: 20, total: 0 };
   availableSeries.value = []; editor.value = null; deleting.value = null; detail.value = null; page.value = 1;
   updates.refresh();
@@ -40,14 +42,14 @@ function selectAgent(next: Agent | null): void {
 /** 读取主机告警、规则和用户通知，异步完成后核对原始资源代次。 */
 async function load(): Promise<void> {
   const current = agent.value;
-  const expected = generation;
+  const expected = responses.current();
   if (!current) return;
   const [nextRules, nextAlerts, nextNotifications] = await Promise.all([
-    request('/alert-rules' + queryString({ hostId: current.hostId }), 'AlertRules'),
-    request('/alerts' + queryString({ hostId: current.hostId, status: status.value, page: page.value, size: 20 }), 'AlertPage'),
-    request('/notifications?size=20', 'AlertNotificationPage')
+    listAlertRules(current.hostId),
+    listAlerts({ hostId: current.hostId, status: status.value, page: page.value, size: 20 }),
+    listAlertNotifications(20)
   ]);
-  if (expected !== generation) return;
+  if (!responses.isCurrent(expected)) return;
   rules.value = nextRules; alerts.value = nextAlerts; notifications.value = nextNotifications;
 }
 
@@ -55,13 +57,10 @@ async function load(): Promise<void> {
 function editRule(rule: AlertRule | null): void {
   void action.execute(async () => {
     const current = agent.value;
-    const expected = generation;
+    const expected = responses.current();
     if (!current) return;
-    const [catalog, registrations] = await Promise.all([
-      request('/metrics/catalog', 'MetricCatalog'),
-      request(`/hosts/${current.hostId}/metrics/registrations?agentId=${rule?.configuration.agentId ?? current.id}`, 'MetricRegistrations')
-    ]);
-    if (expected !== generation) return;
+    const { catalog, registrations } = await getMetricSeriesSources(current.hostId, rule?.configuration.agentId ?? current.id);
+    if (!responses.isCurrent(expected)) return;
     availableSeries.value = metricOptions(catalog, registrations);
     editor.value = { rule };
   });
@@ -70,7 +69,7 @@ function editRule(rule: AlertRule | null): void {
 /** 规则修改采用版本锁，刷新后保留冲突结果而不覆盖他人更新。 */
 function toggleRule(rule: AlertRule): void {
   void action.execute(async () => {
-    await request(`/alert-rules/${rule.id}`, 'AlertRule', { method: 'PUT', body: { ...rule.configuration, enabled: !rule.configuration.enabled } });
+    await updateAlertRule(rule.id, { ...rule.configuration, enabled: !rule.configuration.enabled });
     updates.refresh();
   });
 }
@@ -79,13 +78,13 @@ function toggleRule(rule: AlertRule): void {
 function removeRule(): void {
   void action.execute(async () => {
     if (!deleting.value) return;
-    await request(`/alert-rules/${deleting.value.id}?version=${deleting.value.configuration.version}`, 'NullResult', { method: 'DELETE' });
+    await deleteAlertRule(deleting.value.id, deleting.value.configuration.version);
     deleting.value = null; updates.refresh();
   });
 }
 
 /** 筛选和翻页变化使旧读取失效，避免旧分页响应回填。 */
-function filter(nextPage = 1): void { generation += 1; page.value = nextPage; updates.refresh(); }
+function filter(nextPage = 1): void { responses.invalidate(); page.value = nextPage; updates.refresh(); }
 </script>
 
 <template>

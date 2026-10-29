@@ -1,9 +1,11 @@
 <script setup lang="ts">
 // 诊断证据入口：Java统一授权和归档，浏览器只提交类型、登记源和有界窗口。
 import { ref, shallowRef } from 'vue';
-import { request } from '../api/client';
+import { collectDiagnosticEvidence, getEvidenceContent, getEvidenceMetadata } from '../api/evidence';
+import { getMetricSeriesSources } from '../api/metrics';
 import { metricName, metricOptions, seriesKey } from '../api/metric-display';
 import { useOperation } from '../composables/operation';
+import { createResponseGeneration } from '../composables/response-generation';
 import { useSession } from '../composables/session';
 import AgentSelector from '../components/AgentSelector.vue';
 import OperationFeedback from '../components/OperationFeedback.vue';
@@ -24,22 +26,20 @@ const document = shallowRef<EvidenceDocument | null>(null);
 const reference = ref('');
 const action = useOperation();
 const setup = useOperation();
-let generation = 0;
+const responses = createResponseGeneration();
 
 /** 切换主机立即清除证据，旧来源不得混入新主机查询。 */
 function selectAgent(next: Agent | null): void {
-  generation += 1; agent.value = next; series.value = []; selectedSeries.value = ''; clearEvidence();
+  responses.invalidate(); agent.value = next; series.value = []; selectedSeries.value = ''; clearEvidence();
   if (next && can('metric:read')) void setup.execute(loadSeries);
 }
 
 /** 从目录及登记映射中建立可选指标，不向用户开放任意表达式。 */
 async function loadSeries(): Promise<void> {
-  const current = agent.value; const expected = generation;
+  const current = agent.value; const expected = responses.current();
   if (!current) return;
-  const [catalog, registrations] = await Promise.all([
-    request('/metrics/catalog', 'MetricCatalog'), request(`/hosts/${current.hostId}/metrics/registrations?agentId=${current.id}`, 'MetricRegistrations')
-  ]);
-  if (expected !== generation) return;
+  const { catalog, registrations } = await getMetricSeriesSources(current.hostId, current.id);
+  if (!responses.isCurrent(expected)) return;
   series.value = metricOptions(catalog, registrations);
   selectedSeries.value = series.value[0] ? seriesKey(series.value[0]) : '';
 }
@@ -63,11 +63,11 @@ function query(): DiagnosticQuery | null {
 /** 经Java执行只读查询并读取归档对象，来源缺失时明确保留不可用结果。 */
 function collect(): void {
   void action.execute(async () => {
-    const current = agent.value; const body = query(); const expected = generation;
+    const current = agent.value; const body = query(); const expected = responses.current();
     if (!current || !body) return;
     clearEvidence();
-    const response = await request(`/hosts/${current.hostId}/diagnostic-query`, 'DiagnosticQueryResult', { method: 'POST', body });
-    if (expected !== generation) return;
+    const response = await collectDiagnosticEvidence(current.hostId, body);
+    if (!responses.isCurrent(expected)) return;
     result.value = response;
     if (response.evidence) { metadata.value = response.evidence; reference.value = response.evidence.evidenceId; await readContent(response.evidence.evidenceId, expected); }
   });
@@ -75,16 +75,16 @@ function collect(): void {
 
 /** 每次内容读取重新授权并由服务端校验哈希和七天有效期，不使用对象存储直链。 */
 async function readContent(id: string, expected: number): Promise<void> {
-  const content = await request(`/evidence/${encodeURIComponent(id)}/content`, 'EvidenceDocument');
-  if (expected === generation) document.value = content;
+  const content = await getEvidenceContent(id);
+  if (responses.isCurrent(expected)) document.value = content;
 }
 
 /** 按证据标识重新读取不可变快照，过期、撤权和篡改均通过安全错误展示。 */
 function readReference(): void {
   void action.execute(async () => {
-    clearEvidence(); const expected = generation;
-    const record = await request(`/evidence/${encodeURIComponent(reference.value)}`, 'EvidenceMetadata');
-    if (expected !== generation) return;
+    clearEvidence(); const expected = responses.current();
+    const record = await getEvidenceMetadata(reference.value);
+    if (!responses.isCurrent(expected)) return;
     metadata.value = record; await readContent(record.evidenceId, expected);
   });
 }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 角色编辑入口：维护角色名称和明确选定的动作权限集合。
 import { reactive } from 'vue';
-import { request } from '../api/client';
+import { createRole, updateRole } from '../api/identity';
 import { useOperation } from '../composables/operation';
 import type { Role } from '../generated/identity-hosts-api';
 import DialogPanel from './DialogPanel.vue';
@@ -20,11 +20,8 @@ const form = reactive({
 function saveRole(): void {
   void execute(async () => {
     if (props.role)
-      await request(`/roles/${props.role.id}`, 'Role', {
-        method: 'PUT',
-        body: { name: form.name, actions: form.actions }
-      });
-    else await request('/roles', 'Role', { method: 'POST', body: form });
+      await updateRole(props.role.id, { name: form.name, actions: form.actions });
+    else await createRole(form);
     emit('saved');
   });
 }

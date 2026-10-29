@@ -1,6 +1,7 @@
 // 共享会话状态：同步登录身份与 CSRF 令牌，供导航和页面动作权限判断使用。
 import { shallowRef } from 'vue';
-import { ApiError, bindSessionExpiry, request, setCsrfToken } from '../api/client';
+import { getLoginNonce, getSession, loginWithNonce, revokeSession } from '../api/auth';
+import { ApiError, bindSessionExpiry, setCsrfToken } from '../api/client';
 import type { Session } from '../generated/identity-hosts-api';
 
 const session = shallowRef<Session | null>(null);
@@ -23,7 +24,7 @@ bindSessionExpiry(clearSession);
 /** 从服务端恢复当前身份；仅允许未登录结果作为正常空会话返回。 */
 async function restoreSession(): Promise<void> {
   try {
-    acceptSession(await request('/auth/session', 'Session'));
+    acceptSession(await getSession());
   } catch (failure) {
     if (!(failure instanceof ApiError && failure.status === 401)) throw failure;
   } finally {
@@ -33,18 +34,13 @@ async function restoreSession(): Promise<void> {
 
 /** 先取得一次性登录挑战，再提交凭据并接收服务端签发的会话。 */
 async function login(credentials: { username: string; password: string }): Promise<void> {
-  const challenge = await request('/auth/login-nonce', 'LoginNonce');
-  acceptSession(
-    await request('/auth/login', 'Session', {
-      method: 'POST',
-      body: { ...credentials, nonce: challenge.nonce }
-    })
-  );
+  const challenge = await getLoginNonce();
+  acceptSession(await loginWithNonce({ ...credentials, nonce: challenge.nonce }));
 }
 
 /** 通知服务端撤销当前会话，成功后清理浏览器内存中的身份。 */
 async function logout(): Promise<void> {
-  await request('/auth/logout', 'NullResult', { method: 'POST', body: {} });
+  await revokeSession();
   clearSession();
 }
 

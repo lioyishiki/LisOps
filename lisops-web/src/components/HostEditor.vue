@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 主机编辑入口：复用同一表单创建资产或携带版本号更新已有资产。
 import { reactive } from 'vue';
-import { request } from '../api/client';
+import { createHost, updateHost } from '../api/hosts';
 import { useOperation } from '../composables/operation';
 import type { Host, HostGroup } from '../generated/identity-hosts-api';
 import DialogPanel from './DialogPanel.vue';
@@ -24,11 +24,8 @@ function saveHost(): void {
   void execute(async () => {
     const payload = { ...form, groupId: form.groupId || null };
     if (props.host)
-      await request(`/hosts/${props.host.id}`, 'Host', {
-        method: 'PUT',
-        body: { ...payload, version: props.host.version }
-      });
-    else await request('/hosts', 'Host', { method: 'POST', body: payload });
+      await updateHost(props.host.id, { ...payload, version: props.host.version });
+    else await createHost(payload);
     emit('saved');
   });
 }

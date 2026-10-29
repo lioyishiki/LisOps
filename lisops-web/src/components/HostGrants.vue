@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // 主机范围授权入口：管理用户或角色可访问的主机，不替代角色的动作权限。
 import { onMounted, ref } from 'vue';
-import { request } from '../api/client';
+import { createHostGrant, deleteHostGrant, listHostGrants } from '../api/grants';
+import { listRoles, listUsers } from '../api/identity';
 import { useOperation } from '../composables/operation';
 import { useSession } from '../composables/session';
 import type { Host, HostGrant, Role, User } from '../generated/identity-hosts-api';
@@ -17,11 +18,11 @@ const users = ref<User[]>([]);
 const roles = ref<Role[]>([]);
 const subjectType = ref<'user' | 'role'>('user');
 const subjectId = ref('');
-const basePath = `/hosts/${props.host.id}/grants`;
+const hostId = props.host.id;
 
 /** 查询目标主机的现有资源范围授权。 */
 async function loadGrants(): Promise<void> {
-  grants.value = await request(basePath, 'HostGrants');
+  grants.value = await listHostGrants(hostId);
 }
 
 onMounted(() =>
@@ -29,8 +30,8 @@ onMounted(() =>
     await loadGrants();
     if (can('identity:manage'))
       [users.value, roles.value] = await Promise.all([
-        request('/users', 'Users'),
-        request('/roles', 'Roles')
+        listUsers(),
+        listRoles()
       ]);
   })
 );
@@ -38,12 +39,9 @@ onMounted(() =>
 /** 为选定用户或角色授予主机范围，成功后重新读取授权列表。 */
 function addGrant(): void {
   void execute(async () => {
-    await request(basePath, 'HostGrant', {
-      method: 'POST',
-      body: {
-        userId: subjectType.value === 'user' ? subjectId.value : null,
-        roleId: subjectType.value === 'role' ? subjectId.value : null
-      }
+    await createHostGrant(hostId, {
+      userId: subjectType.value === 'user' ? subjectId.value : null,
+      roleId: subjectType.value === 'role' ? subjectId.value : null
     });
     subjectId.value = '';
     await loadGrants();
@@ -54,7 +52,7 @@ function addGrant(): void {
 /** 撤销指定主机授权，并读取服务端最新列表。 */
 function removeGrant(grant: HostGrant): void {
   void execute(async () => {
-    await request(`${basePath}/${grant.id}`, 'NullResult', { method: 'DELETE' });
+    await deleteHostGrant(hostId, grant.id);
     await loadGrants();
     success.value = '授权已撤销。';
   });

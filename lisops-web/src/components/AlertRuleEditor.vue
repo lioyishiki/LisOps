@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 规则编辑器使用登记系列和乐观锁版本，触发/恢复阈值独立配置迟滞。
 import { computed, reactive, ref } from 'vue';
-import { request } from '../api/client';
+import { createAlertRule, updateAlertRule } from '../api/alerts';
 import { metricName, seriesKey } from '../api/metric-display';
 import { useOperation } from '../composables/operation';
 import type { Agent, AlertRule, AlertRuleRequest, MetricSeries } from '../generated/identity-hosts-api';
@@ -23,7 +23,8 @@ function save(): void {
   if (!available.value && !props.rule) return;
   void execute(async () => {
     const body = { ...form, ...(props.rule ? {} : available.value) };
-    await request(`/alert-rules${props.rule ? '/' + props.rule.id : ''}`, 'AlertRule', { method: props.rule ? 'PUT' : 'POST', body });
+    if (props.rule) await updateAlertRule(props.rule.id, body);
+    else await createAlertRule(body);
     emit('saved');
   });
 }

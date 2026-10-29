@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 主机指标页面：按明确系列和有限时间窗查询 VM 已确认点，保留缺口和质量信息。
 import { computed, ref, shallowRef } from 'vue';
-import { request, queryString } from '../api/client';
+import { getMetricBudget, getMetricCatalog, listMetricRegistrations, queryMetrics } from '../api/metrics';
 import { metricName, metricOptions, seriesKey } from '../api/metric-display';
 import AgentSelector from '../components/AgentSelector.vue';
 import MetricChart from '../components/MetricChart.vue';
@@ -9,6 +9,7 @@ import MetricRegistrationForm from '../components/MetricRegistrationForm.vue';
 import OperationFeedback from '../components/OperationFeedback.vue';
 import { useLiveRefresh } from '../composables/live-refresh';
 import { useOperation } from '../composables/operation';
+import { createResponseGeneration } from '../composables/response-generation';
 import { useSession } from '../composables/session';
 import type { Agent, MetricBudget, MetricCatalog, MetricQueryResult, MetricRegistrations, MetricAggregation } from '../generated/identity-hosts-api';
 
@@ -24,11 +25,11 @@ const aggregation = ref<MetricAggregation>('AVG');
 const options = computed(() => metricOptions(catalog.value, registrations.value));
 const setup = useOperation();
 const updates = useLiveRefresh(loadMetrics);
-let generation = 0;
+const responses = createResponseGeneration();
 
 /** 切换主机即清除旧结果；迟到响应不能覆盖新主机的数据。 */
 function selectAgent(next: Agent | null): void {
-  generation += 1;
+  responses.invalidate();
   agent.value = next;
   loaded.value = null;
   registrations.value = [];
@@ -40,15 +41,15 @@ function selectAgent(next: Agent | null): void {
 /** 读取目录、登记和预算后选择常用四图，其余系列由用户明确选择。 */
 async function initialize(): Promise<void> {
   const current = agent.value;
-  const expected = generation;
+  const expected = responses.current();
   if (!current) return;
-  const suffix = queryString({ agentId: current.id });
+  // 保持原有平铺并发顺序；嵌套聚合会改变同轮多项失败时页面显示的首个错误。
   const [definitions, mappings, quota] = await Promise.all([
-    request('/metrics/catalog', 'MetricCatalog'),
-    request(`/hosts/${current.hostId}/metrics/registrations${suffix}`, 'MetricRegistrations'),
-    request(`/hosts/${current.hostId}/metrics/budget${suffix}`, 'MetricBudget')
+    getMetricCatalog(),
+    listMetricRegistrations(current.hostId, current.id),
+    getMetricBudget(current.hostId, current.id)
   ]);
-  if (expected !== generation) return;
+  if (!responses.isCurrent(expected)) return;
   catalog.value = definitions; registrations.value = mappings; budget.value = quota;
   const preferred = ['cpu_utilization_percent', 'memory_utilization_percent', 'disk_utilization_percent', 'network_receive_bytes_per_second'];
   selection.value = options.value.filter((series) => preferred.some((name) => series.metric === `lisops_host_${name}_v1`)).slice(0, 5).map(seriesKey);
@@ -58,21 +59,21 @@ async function initialize(): Promise<void> {
 /** 查询最多五图，使用与窗口相容的步长，结果只关联发起时的主机及筛选。 */
 async function loadMetrics(): Promise<void> {
   const current = agent.value;
-  const expected = generation;
+  const expected = responses.current();
   const selected = options.value.filter((series) => selection.value.includes(seriesKey(series))).slice(0, 5);
   if (!current || !selected.length) return;
   const to = Date.now();
   const from = to - windowMinutes.value * 60_000;
   const step = windowMinutes.value <= 60 ? 15 : windowMinutes.value <= 1440 ? 60 : 600;
-  const result = await request(`/hosts/${current.hostId}/metrics/query`, 'MetricQueryResult', { method: 'POST', body: {
+  const result = await queryMetrics(current.hostId, {
     agentId: current.id, series: selected, from: new Date(from).toISOString(), to: new Date(to).toISOString(), stepSeconds: step, aggregation: aggregation.value
-  } });
-  if (expected === generation) loaded.value = { result, from, to, step };
+  });
+  if (responses.isCurrent(expected)) loaded.value = { result, from, to, step };
 }
 
 /** 筛选变化使旧图立即失效，避免用新时间标签解释旧查询结果。 */
 function applyFilters(): void {
-  generation += 1;
+  responses.invalidate();
   loaded.value = null;
   updates.refresh();
 }

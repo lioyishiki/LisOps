@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // 主机资产入口：管理筛选分页、资产编辑、批量分组、资源授权与注册凭证。
 import { computed, onMounted, reactive, ref, shallowRef } from 'vue';
-import { queryString, request } from '../api/client';
+import { listHostGroups } from '../api/groups';
+import { deleteHost as removeHost, listHosts, moveHostsToGroup } from '../api/hosts';
 import DialogPanel from '../components/DialogPanel.vue';
 import HostEditor from '../components/HostEditor.vue';
 import HostGrants from '../components/HostGrants.vue';
@@ -9,6 +10,7 @@ import OperationFeedback from '../components/OperationFeedback.vue';
 import PageControls from '../components/PageControls.vue';
 import RegistrationCredentials from '../components/RegistrationCredentials.vue';
 import { useOperation } from '../composables/operation';
+import { availablePage } from '../composables/page-range';
 import { useSession } from '../composables/session';
 import type { Host, HostGroup, HostPage } from '../generated/identity-hosts-api';
 
@@ -38,10 +40,10 @@ const hasCredentialAction = computed(() =>
 
 /** 查询当前资产页，修正越界页码，并清除不再适用的批量选择。 */
 async function loadHosts(): Promise<void> {
-  hosts.value = await request('/hosts' + queryString({ ...filters, page: page.value }), 'HostPage');
-  const lastPage = Math.max(1, Math.ceil(hosts.value.total / hosts.value.size));
-  if (page.value > lastPage) {
-    page.value = lastPage;
+  hosts.value = await listHosts({ ...filters, page: page.value });
+  const nextAvailablePage = availablePage(page.value, hosts.value.total, hosts.value.size);
+  if (page.value > nextAvailablePage) {
+    page.value = nextAvailablePage;
     await loadHosts();
   }
   selectedIds.value = [];
@@ -50,7 +52,7 @@ async function loadHosts(): Promise<void> {
 /** 加载主机列表，并在有权限时同步分组选项。 */
 async function loadPage(): Promise<void> {
   await loadHosts();
-  if (can('group:read')) groups.value = await request('/host-groups', 'HostGroups');
+  if (can('group:read')) groups.value = await listHostGroups();
 }
 
 onMounted(() => execute(loadPage));
@@ -81,9 +83,7 @@ function deleteHost(): void {
   const host = deleteTarget.value;
   if (!host) return;
   void execute(async () => {
-    await request(`/hosts/${host.id}` + queryString({ version: host.version }), 'NullResult', {
-      method: 'DELETE'
-    });
+    await removeHost(host.id, host.version);
     deleteTarget.value = null;
     await loadPage();
     success.value = '主机资产已删除。';
@@ -94,12 +94,9 @@ function deleteHost(): void {
 function batchMove(): void {
   void execute(async () => {
     const selection = hosts.value.items.filter((host) => selectedIds.value.includes(host.id));
-    await request('/hosts/batch-group', 'NullResult', {
-      method: 'POST',
-      body: {
-        hosts: selection.map((host) => ({ id: host.id, version: host.version })),
-        groupId: batchGroupId.value || null
-      }
+    await moveHostsToGroup({
+      hosts: selection.map((host) => ({ id: host.id, version: host.version })),
+      groupId: batchGroupId.value || null
     });
     await loadPage();
     success.value = '所选主机分组已更新。分组不会改变主机授权。';

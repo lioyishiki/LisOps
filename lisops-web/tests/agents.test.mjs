@@ -7,12 +7,15 @@ import { compileScript, parse } from '@vue/compiler-sfc';
 import ts from 'typescript';
 import * as vue from 'vue';
 import { createServer } from 'vite';
+import { apiModuleFactory } from './api-module.mjs';
 
 let compiler;
 let client;
 let display;
 let live;
 let operation;
+let agentsApi;
+let responseGeneration;
 let componentScript;
 let mounted;
 let tick;
@@ -26,6 +29,8 @@ before(async () => {
   display = await compiler.ssrLoadModule('/src/api/agent-display.ts');
   live = await compiler.ssrLoadModule('/src/composables/live-refresh.ts');
   operation = await compiler.ssrLoadModule('/src/composables/operation.ts');
+  agentsApi = await apiModuleFactory(new URL('../src/api/agents.ts', import.meta.url), client);
+  responseGeneration = await compiler.ssrLoadModule('/src/composables/response-generation.ts');
   const filename = fileURLToPath(new URL('../src/components/AgentDetail.vue', import.meta.url));
   const { descriptor } = parse(await readFile(filename, 'utf8'), { filename });
   componentScript = ts.transpileModule(compileScript(descriptor, { id: 'agent-detail-test' }).content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -144,8 +149,9 @@ test('a refresh completing while hidden keeps data stale until a visible refresh
 /** 为真实探针详情组件注入可控传输，保留其状态与生命周期逻辑。 */
 function detailComponent(request) {
   const imports = {
-    vue, '../api/agent-display': display, '../api/client': { ...client, request },
+    vue, '../api/agent-display': display, '../api/agents': agentsApi(request),
     '../composables/live-refresh': live, '../composables/operation': operation,
+    '../composables/response-generation': responseGeneration,
     '../composables/session': { useSession: () => ({ can: () => true }) }
   };
   const module = { exports: {} };

@@ -45,6 +45,8 @@ before(async () => {
     ...shared,
     '../components/AgentDetail.vue': {}, '../components/PageControls.vue': {},
     '../api/agent-display': await compiler.ssrLoadModule('/src/api/agent-display.ts'),
+    '../api/agents': await compiler.ssrLoadModule('/src/api/agents.ts'),
+    '../composables/page-range': await compiler.ssrLoadModule('/src/composables/page-range.ts'),
     '../composables/live-refresh': await compiler.ssrLoadModule('/src/composables/live-refresh.ts')
   });
   const unusedView = { default: { render: () => null } };

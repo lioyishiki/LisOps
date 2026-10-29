@@ -2,9 +2,10 @@
 // 探针详情入口：展示平台确认的状态，提供改名、只读探测、身份轮换与吊销操作。
 import { onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import { agentStatusLabels, disconnectLabel, receiveTime } from '../api/agent-display';
-import { request } from '../api/client';
+import { getAgent, probeAgent, renameAgent, revokeAgentIdentity, rotateAgentIdentity } from '../api/agents';
 import { useLiveRefresh } from '../composables/live-refresh';
 import { useOperation } from '../composables/operation';
+import { createResponseGeneration } from '../composables/response-generation';
 import { useSession } from '../composables/session';
 import type { Agent, AgentIdentity, AgentProbe } from '../generated/identity-hosts-api';
 import DialogPanel from './DialogPanel.vue';
@@ -21,22 +22,23 @@ const confirmation = ref<'rotate' | 'revoke' | null>(null);
 const updates = useLiveRefresh(loadAgent);
 const { pending, failure, success, execute } = useOperation();
 let secretGeneration = 0;
-let agentReadSequence = 0;
+const agentReads = createResponseGeneration();
 let mounted = false;
 
 /** 读取探针详情，只接纳当前读取序号的响应，避免旧轮询覆盖新操作结果。 */
 async function loadAgent(): Promise<void> {
-  const sequence = ++agentReadSequence;
-  const loadedAgent = await request(`/agents/${props.agentId}`, 'Agent');
+  agentReads.invalidate();
+  const sequence = agentReads.current();
+  const loadedAgent = await getAgent(props.agentId);
   // 轮询、改名与吊销可能交错完成；旧读取不得覆盖较新的服务端状态。
-  if (sequence !== agentReadSequence) return;
+  if (!agentReads.isCurrent(sequence)) return;
   agent.value = loadedAgent;
   if (!name.value) name.value = loadedAgent.name;
 }
 
 /** 接收服务端返回的变更状态，并使此前未完成的详情读取失效。 */
 function applyAgentChange(changedAgent: Agent): void {
-  agentReadSequence += 1;
+  agentReads.invalidate();
   agent.value = changedAgent;
 }
 
@@ -59,7 +61,7 @@ onMounted(() => {
 // 卸载时同时作废待完成读取与秘密展示，并解除监听，避免跨页面残留。
 onBeforeUnmount(() => {
   mounted = false;
-  agentReadSequence += 1;
+  agentReads.invalidate();
   forgetSecret();
   document.removeEventListener('visibilitychange', forgetOnHidden);
   window.removeEventListener('pagehide', forgetSecret);
@@ -68,7 +70,7 @@ onBeforeUnmount(() => {
 /** 提交探针新名称，并以服务端返回的记录更新详情。 */
 function rename(): void {
   void execute(async () => {
-    const renamedAgent = await request(`/agents/${props.agentId}`, 'Agent', { method: 'PATCH', body: { name: name.value } });
+    const renamedAgent = await renameAgent(props.agentId, { name: name.value });
     applyAgentChange(renamedAgent);
     success.value = '探针名称已保存。';
   });
@@ -80,8 +82,8 @@ function rotateIdentity(): void {
     const issuanceGeneration = secretGeneration;
     confirmation.value = null;
     forgetProbe();
-    const identity = await request(`/agents/${props.agentId}/credentials/rotate`, 'AgentIdentity', { method: 'POST' });
-    agentReadSequence += 1;
+    const identity = await rotateAgentIdentity(props.agentId);
+    agentReads.invalidate();
     // 异步签发完成时重验展示代次，隐藏或卸载后不得重新出现秘密原文。
     if (mounted && !document.hidden && issuanceGeneration === secretGeneration) issued.value = identity;
     await loadAgent();
@@ -100,7 +102,7 @@ function revokeIdentity(): void {
     confirmation.value = null;
     forgetSecret();
     forgetProbe();
-    const revokedAgent = await request(`/agents/${props.agentId}/revoke`, 'Agent', { method: 'POST' });
+    const revokedAgent = await revokeAgentIdentity(props.agentId);
     applyAgentChange(revokedAgent);
     success.value = '探针身份已吊销。';
   });
@@ -110,7 +112,7 @@ function revokeIdentity(): void {
 function requestProbe(): void {
   void execute(async () => {
     forgetProbe();
-    probe.value = await request(`/agents/${props.agentId}/probe`, 'AgentProbe', { method: 'POST' });
+    probe.value = await probeAgent(props.agentId);
   });
 }
 </script>

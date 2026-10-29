@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 主机分组入口：管理分组名称、删除确认以及组内资产的分页查看。
 import { onMounted, ref, shallowRef } from 'vue';
-import { queryString, request } from '../api/client';
+import { createHostGroup, deleteHostGroup, listGroupMembers, listHostGroups, updateHostGroup } from '../api/groups';
 import DialogPanel from '../components/DialogPanel.vue';
 import OperationFeedback from '../components/OperationFeedback.vue';
 import PageControls from '../components/PageControls.vue';
@@ -21,7 +21,7 @@ const memberPage = ref(1);
 
 /** 读取可访问的主机分组供列表和成员查看使用。 */
 async function loadGroups(): Promise<void> {
-  groups.value = await request('/host-groups', 'HostGroups');
+  groups.value = await listHostGroups();
 }
 onMounted(() => execute(loadGroups));
 
@@ -38,15 +38,9 @@ function saveGroup(): void {
   const group = editor.value.group;
   void execute(async () => {
     if (group)
-      await request(`/host-groups/${group.id}`, 'HostGroup', {
-        method: 'PUT',
-        body: { name: groupName.value, version: group.version }
-      });
+      await updateHostGroup(group.id, { name: groupName.value, version: group.version });
     else
-      await request('/host-groups', 'HostGroup', {
-        method: 'POST',
-        body: { name: groupName.value }
-      });
+      await createHostGroup({ name: groupName.value });
     editor.value = null;
     await loadGroups();
     success.value = '分组已保存。';
@@ -58,11 +52,7 @@ function deleteGroup(): void {
   const group = deleteTarget.value;
   if (!group) return;
   void execute(async () => {
-    await request(
-      `/host-groups/${group.id}` + queryString({ version: group.version }),
-      'NullResult',
-      { method: 'DELETE' }
-    );
+    await deleteHostGroup(group.id, group.version);
     deleteTarget.value = null;
     await loadGroups();
     success.value = '分组已删除。';
@@ -72,11 +62,7 @@ function deleteGroup(): void {
 /** 查询当前选定分组的指定成员页。 */
 async function loadMembers(): Promise<void> {
   if (!memberGroup.value) return;
-  members.value = await request(
-    `/host-groups/${memberGroup.value.id}/members` +
-      queryString({ page: memberPage.value, size: 10 }),
-    'HostPage'
-  );
+  members.value = await listGroupMembers(memberGroup.value.id, { page: memberPage.value, size: 10 });
 }
 
 /** 切换成员查看目标，清除旧组数据后从第一页加载。 */

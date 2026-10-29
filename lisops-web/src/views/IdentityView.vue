@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 身份管理入口：维护用户、角色和密码，变更后重新读取当前会话权限。
 import { onMounted, ref, shallowRef } from 'vue';
-import { request } from '../api/client';
+import { deleteRole, deleteUser, listPermissions, listRoles, listUsers, resetUserPassword } from '../api/identity';
 import DialogPanel from '../components/DialogPanel.vue';
 import OperationFeedback from '../components/OperationFeedback.vue';
 import RoleEditor from '../components/RoleEditor.vue';
@@ -25,9 +25,9 @@ const newPassword = ref('');
 /** 并行读取身份管理所需的用户、角色和可用动作集合。 */
 async function loadIdentity(): Promise<void> {
   [users.value, roles.value, permissions.value] = await Promise.all([
-    request('/users', 'Users'),
-    request('/roles', 'Roles'),
-    request('/permissions', 'Permissions')
+    listUsers(),
+    listRoles(),
+    listPermissions()
   ]);
 }
 onMounted(() => execute(loadIdentity));
@@ -53,7 +53,8 @@ function deleteIdentity(): void {
   const target = deleteTarget.value;
   if (!target) return;
   void execute(async () => {
-    await request(`/${target.kind}/${target.id}`, 'NullResult', { method: 'DELETE' });
+    if (target.kind === 'users') await deleteUser(target.id);
+    else await deleteRole(target.id);
     deleteTarget.value = null;
     await refreshAfterIdentityChange();
     success.value = '已删除选定对象。';
@@ -66,10 +67,7 @@ function resetPassword(): void {
   if (!user) return;
   void execute(async () => {
     try {
-      await request(`/users/${user.id}/password`, 'NullResult', {
-        method: 'POST',
-        body: { password: newPassword.value }
-      });
+      await resetUserPassword(user.id, { password: newPassword.value });
     } finally {
       newPassword.value = '';
     }

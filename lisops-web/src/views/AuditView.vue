@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 审计查询入口：按关联信息筛选事件、分页查看并导出当前页。
 import { onMounted, reactive, ref, shallowRef } from 'vue';
-import { queryString, request } from '../api/client';
+import { listAuditEvents } from '../api/audit';
 import { downloadAuditPage } from '../api/audit-export';
 import OperationFeedback from '../components/OperationFeedback.vue';
 import PageControls from '../components/PageControls.vue';
@@ -18,10 +18,7 @@ const outcomes: Record<string, string> = { SUCCESS: '成功', DENIED: '拒绝', 
 
 /** 按当前审计筛选条件与页码查询事件记录。 */
 async function loadEvents(): Promise<void> {
-  events.value = await request(
-    '/audit-events' + queryString({ ...filters, page: page.value, size: 20 }),
-    'AuditPage'
-  );
+  events.value = await listAuditEvents({ ...filters, page: page.value, size: 20 });
 }
 onMounted(() => execute(loadEvents));
 

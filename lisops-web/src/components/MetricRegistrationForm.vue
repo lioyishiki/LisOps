@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 显式映射登记入口：只登记用户指定的挂载或网卡，不自动发现整台主机的目录和接口。
 import { reactive } from 'vue';
-import { request } from '../api/client';
+import { registerMetricDimension } from '../api/metrics';
 import { useOperation } from '../composables/operation';
 import type { Agent } from '../generated/identity-hosts-api';
 import OperationFeedback from './OperationFeedback.vue';
@@ -14,9 +14,9 @@ const { pending, failure, success, execute } = useOperation();
 /** 登记不可变映射，重放相同配置幂等，路径或设备变化由服务端拒绝。 */
 function register(): void {
   void execute(async () => {
-    await request(`/hosts/${props.agent.hostId}/metrics/registrations`, 'MetricRegistration', { method: 'POST', body: {
+    await registerMetricDimension(props.agent.hostId, {
       agentId: props.agent.id, ...form, filesystemBytes: form.filesystemBytes ? Number(form.filesystemBytes) : null
-    } });
+    });
     success.value = '采集维度已登记，请确保探针本地配置中的别名、路径及设备身份一致。';
     emit('registered');
   });
