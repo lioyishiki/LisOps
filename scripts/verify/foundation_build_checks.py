@@ -113,15 +113,22 @@ class BuildContractChecks:
         versions = {"node": self.command(["node", "--version"]), "npm": self.command([npm, "--version"]), "go": self.command(["go", "version"])}
         require(versions["node"] == "v24.15.0" and versions["npm"] == "11.12.1" and versions["go"].split()[2] == "go1.27.3", "WEB_GO_TOOLCHAIN_LOCK_MISMATCH")
         self.command([npm, "--prefix", "lisops-web", "ci", "--ignore-scripts", "--cache", str(self.workspace / "npm-cache")], timeout=600)
+        self.command([npm, "--prefix", "lisops-web", "run", "lint"], timeout=180)
         self.command([npm, "--prefix", "lisops-web", "run", "build"], timeout=180)
         self.command([npm, "--prefix", "lisops-web", "test"], timeout=180)
         self.environment.update({"GOTOOLCHAIN": "local", "GOSUMDB": "sum.golang.org", "GOCACHE": str(self.workspace / "go-build-cache"), "GOMODCACHE": str(self.workspace / "go-module-cache")})
+        for module in ("lisops-agent", "lisops-tools"):
+            self.command(["go", "-C", module, "mod", "download"], timeout=600)
+            self.command(["go", "-C", module, "mod", "verify"], timeout=180)
+        powershell = shutil.which("pwsh")
+        require(powershell is not None, "POWERSHELL_7_REQUIRED_FOR_DEPENDENCY_GATE")
+        self.command([powershell, "-NoProfile", "-File", "lisops-agent/tools/check-dependencies.ps1"], timeout=300)
         self.command(["go", "-C", "lisops-agent", "test", "-count=1", "./..."], timeout=180)
         executable = self.workspace / ("lisops-agent.exe" if os.name == "nt" else "lisops-agent")
         self.command(["go", "-C", "lisops-agent", "build", "-o", str(executable), "./cmd/lisops-agent"], timeout=180)
         identity = json.loads(self.command([str(executable), "-version"]))
         require(identity.get("protocolVersion") == 1 and identity.get("transport") == "WSS", "GO_ENTRYPOINT_MISREPRESENTS_TRANSPORT")
-        return self.update_build_report("webGo", {"status": "PASS", "versions": versions, "cleanNpmCache": True, "cleanGoCache": True, "agentIdentity": identity, "agentExecutableSha256": hashlib.sha256(executable.read_bytes()).hexdigest()})
+        return self.update_build_report("webGo", {"status": "PASS", "versions": versions, "cleanNpmCache": True, "cleanGoCache": True, "webArchitecture": "ESLINT_PASS", "agentArchitecture": "DEPGUARD_LINUX_WINDOWS_POSITIVE_NEGATIVE_PASS", "toolModulesVerified": ["lisops-agent", "lisops-tools"], "agentIdentity": identity, "agentExecutableSha256": hashlib.sha256(executable.read_bytes()).hexdigest()})
 
     def contracts(self) -> dict:
         """检查共享 OpenAPI、生成文件与 protobuf 兼容性，并保存本次契约报告。
