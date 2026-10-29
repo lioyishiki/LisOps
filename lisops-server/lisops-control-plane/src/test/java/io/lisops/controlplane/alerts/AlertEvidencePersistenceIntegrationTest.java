@@ -3,12 +3,28 @@ package io.lisops.controlplane.alerts;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import io.lisops.controlplane.alerts.dto.AlertTypes;
+import io.lisops.controlplane.alerts.mapper.AlertRuleMapper;
+import io.lisops.controlplane.alerts.mapper.AlertStateMapper;
+import io.lisops.controlplane.alerts.mapper.AlertOutboxMapper;
+import io.lisops.controlplane.alerts.mapper.AlertNotificationMapper;
+import io.lisops.controlplane.alerts.mapper.AlertDeliveryMapper;
+import io.lisops.controlplane.alerts.mapper.AlertQueryMapper;
+import io.lisops.controlplane.alerts.repository.AlertNotificationRepository;
+import io.lisops.controlplane.alerts.repository.AlertDeliveryRepository;
+import io.lisops.controlplane.evidence.mapper.EvidenceMapper;
+import io.lisops.controlplane.evidence.mapper.EvidenceAuthorizationMapper;
+import io.lisops.controlplane.support.MybatisPersistenceTestSupport;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import io.lisops.controlplane.alerts.integration.AlertBroker;
 import io.lisops.controlplane.alerts.integration.AlertNotificationConsumer;
 import io.lisops.controlplane.alerts.repository.AlertOutboxRepository;
 import io.lisops.controlplane.alerts.repository.AlertRuleRepository;
 import io.lisops.controlplane.alerts.repository.AlertStateRepository;
 import io.lisops.controlplane.alerts.service.impl.AlertDeliveryServiceImpl;
+import io.lisops.controlplane.alerts.service.impl.AlertQueryServiceImpl;
+import io.lisops.controlplane.alerts.validation.ThresholdWindow;
+import io.lisops.controlplane.audit.service.AuditWriter;
 import io.lisops.controlplane.audit.dto.AuditTypes;
 import io.lisops.controlplane.audit.service.HostOperationChangeWriter;
 import io.lisops.controlplane.audit.service.impl.AuditWriterImpl;
@@ -49,6 +65,7 @@ class AlertEvidencePersistenceIntegrationTest {
     private final Instant now=Instant.now().truncatedTo(ChronoUnit.MICROS);
     private final ObjectMapper json=new ObjectMapper().findAndRegisterModules().disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
     private JdbcTemplate jdbc;
+    private SqlSessionTemplate mappings;
     private TransactionTemplate transactions;
     private AlertRuleRepository rules;
     private AlertStateRepository states;
@@ -56,12 +73,13 @@ class AlertEvidencePersistenceIntegrationTest {
     private SecurityAccess access;
 
     /** 创建随机schema并执行真实V1..V6迁移，全部种子明确为测试数据。 */
-    @BeforeEach void setUp() {
+    @BeforeEach void setUp() throws Exception {
         String url=required("LISOPS_TEST_DB_URL"),username=required("LISOPS_TEST_DB_MIGRATION_USERNAME"),password=required("LISOPS_TEST_DB_MIGRATION_PASSWORD");
         Flyway.configure().dataSource(url,username,password).schemas(schema).defaultSchema(schema).load().migrate();
         var source=new DriverManagerDataSource(url+(url.contains("?")?"&":"?")+"currentSchema="+schema,username,password);
         jdbc=new JdbcTemplate(source); transactions=new TransactionTemplate(new DataSourceTransactionManager(source));
-        clock=Clock.fixed(now,ZoneOffset.UTC); rules=new AlertRuleRepository(jdbc,json); states=new AlertStateRepository(jdbc,json);
+        mappings=MybatisPersistenceTestSupport.sqlSession(source);
+        clock=Clock.fixed(now,ZoneOffset.UTC); rules=new AlertRuleRepository(mapper(AlertRuleMapper.class),json); states=new AlertStateRepository(mapper(AlertStateMapper.class),json);
         access=mock(SecurityAccess.class); when(access.current()).thenReturn(new IdentityDtos.Principal(user,"synthetic-user",Set.of("evidence:read"),generation));
         seed();
     }
@@ -75,7 +93,7 @@ class AlertEvidencePersistenceIntegrationTest {
         UUID alert=transactions.execute(status->states.trigger(rule,AlertTypes.Kind.THRESHOLD,now));
         for (int repeat=0;repeat<3;repeat++) transactions.executeWithoutResult(status->states.recover(alert,host,now.plusSeconds(120)));
         assertThat(count("alert_events")).isEqualTo(2); assertThat(count("alert_outbox")).isEqualTo(2);
-        var consumer=new AlertNotificationConsumer(mock(AlertBroker.class),jdbc,json,transactions.getTransactionManager());
+        var consumer=notificationConsumer();
         for (UUID event:jdbc.queryForList("SELECT id FROM alert_events",UUID.class)) for(int repeat=0;repeat<3;repeat++)
             transactions.executeWithoutResult(status->ReflectionTestUtils.invokeMethod(consumer,"notifyEvent",event));
         assertThat(count("alert_consumer_inbox")).isEqualTo(2); assertThat(count("alert_notifications")).isEqualTo(2);
@@ -83,7 +101,7 @@ class AlertEvidencePersistenceIntegrationTest {
     /** 同attempt return+ACK保留待发，旧attempt迟到ACK不能覆盖新租约。 */
     @Test void returnedAckAndStaleAttemptNeverMarkPublished() {
         var rule=createRule(); transactions.executeWithoutResult(status->states.trigger(rule,AlertTypes.Kind.THRESHOLD,now));
-        var outbox=new AlertOutboxRepository(jdbc,clock);
+        var outbox=new AlertOutboxRepository(mapper(AlertOutboxMapper.class),clock);
         var first=transactions.execute(status->outbox.claim()); transactions.executeWithoutResult(status->outbox.started(first,new AlertBroker.Coordinates(UUID.randomUUID(),1)));
         transactions.executeWithoutResult(status->outbox.completed(first,new AlertBroker.Outcome(false,true,true,"UNROUTABLE")));
         assertThat(jdbc.queryForObject("SELECT published_at IS NULL FROM alert_outbox",Boolean.class)).isTrue();
@@ -96,12 +114,12 @@ class AlertEvidencePersistenceIntegrationTest {
     }
     /** RESERVED不对外可读，恰好七天即拒读；清理失败保留DELETING意图。 */
     @Test void evidenceVisibilityExpiryAndCleanupRetryAreEnforced() {
-        var repository=new EvidenceRepository(jdbc,json,clock); UUID id=UUID.randomUUID();
+        var repository=new EvidenceRepository(mapper(EvidenceMapper.class),json,clock); UUID id=UUID.randomUUID();
         var metadata=metadata(id,now); var authorization=new EvidenceTypes.Authorization(user,host,"evidence:read",generation,0,"evidence-v1");
         transactions.executeWithoutResult(status->repository.reserve(new EvidenceRepository.Stored(metadata,"evidence/"+id+".json"),authorization));
         assertThatThrownBy(()->repository.find(id)).isInstanceOf(ApiException.class);
         transactions.executeWithoutResult(status->repository.ready(id)); assertThat(repository.find(id).metadata().sha256()).isEqualTo("0".repeat(64));
-        var expired=new EvidenceRepository(jdbc,json,Clock.fixed(now.plusSeconds(604800),ZoneOffset.UTC));
+        var expired=new EvidenceRepository(mapper(EvidenceMapper.class),json,Clock.fixed(now.plusSeconds(604800),ZoneOffset.UTC));
         assertThatThrownBy(()->expired.find(id)).isInstanceOf(ApiException.class);
         UUID orphan=UUID.randomUUID(); transactions.executeWithoutResult(status->repository.reserve(new EvidenceRepository.Stored(metadata(orphan,now.minusSeconds(604800)),"evidence/"+orphan+".json"),authorization));
         var cleanup=transactions.execute(status->repository.claimCleanup()); assertThat(cleanup.metadata().evidenceId()).isEqualTo(orphan);
@@ -111,7 +129,7 @@ class AlertEvidencePersistenceIntegrationTest {
     }
     /** 同用户/主机第二个在途拒绝，释放后第七次滚动分钟请求仍拒绝。 */
     @Test void quotaUsesPersistentInflightAndRollingMinute() {
-        var authorizer=new EvidenceRequestAuthorizer(jdbc,access,clock);
+        var authorizer=new EvidenceRequestAuthorizer(mapper(EvidenceAuthorizationMapper.class),access,clock);
         var collection=new EvidenceTypes.Collect(EvidenceTypes.Type.PROCESS_SNAPSHOT,null,null,null,10,500);
         var first=transactions.execute(status->authorizer.authorize(host,collection));
         assertThatThrownBy(()->transactions.execute(status->authorizer.authorize(host,collection))).isInstanceOf(ApiException.class);
@@ -139,7 +157,7 @@ class AlertEvidencePersistenceIntegrationTest {
     /** 八次耗尽后保留历史与eventId，人工恢复只增加新预算且审计同事务。 */
     @Test void manualRetryPreservesOriginalEventAndAttemptHistory() {
         var rule=createRule(); UUID alert=transactions.execute(status->states.trigger(rule,AlertTypes.Kind.THRESHOLD,now));
-        var outbox=new AlertOutboxRepository(jdbc,clock); UUID event=jdbc.queryForObject("SELECT event_id FROM alert_outbox",UUID.class);
+        var outbox=new AlertOutboxRepository(mapper(AlertOutboxMapper.class),clock); UUID event=jdbc.queryForObject("SELECT event_id FROM alert_outbox",UUID.class);
         for(int index=0;index<8;index++) {
             jdbc.update("UPDATE alert_outbox SET next_attempt_at=CURRENT_TIMESTAMP-interval '1 second'");
             var pending=transactions.execute(status->outbox.claim());
@@ -147,7 +165,7 @@ class AlertEvidencePersistenceIntegrationTest {
         }
         assertThat(jdbc.queryForObject("SELECT manual_review FROM alert_outbox",Boolean.class)).isTrue();
         AlertOutboxRepository.Pending exhausted=transactions.execute(status->outbox.claim()); assertThat(exhausted).isNull();
-        var delivery=new AlertDeliveryServiceImpl(jdbc,access,new AuditWriterImpl(jdbc,clock));
+        var delivery=new AlertDeliveryServiceImpl(new AlertDeliveryRepository(mapper(AlertDeliveryMapper.class)),access,new AuditWriterImpl(jdbc,clock));
         var retry=transactions.execute(status->delivery.retry(alert)); assertThat(retry.publishEvents()).isEqualTo(1); assertThat(retry.consumeEvents()).isZero();
         var next=transactions.execute(status->outbox.claim()); assertThat(next.eventId()).isEqualTo(event); assertThat(next.attemptNo()).isEqualTo(9);
         transactions.executeWithoutResult(status->{ outbox.started(next,new AlertBroker.Coordinates(UUID.randomUUID(),1)); outbox.completed(next,new AlertBroker.Outcome(true,false,true,"ACK_ROUTED")); });
@@ -158,15 +176,16 @@ class AlertEvidencePersistenceIntegrationTest {
         var rule=createRule(); UUID alert=transactions.execute(status->states.trigger(rule,AlertTypes.Kind.THRESHOLD,now));
         UUID event=jdbc.queryForObject("SELECT id FROM alert_events",UUID.class);
         jdbc.update("INSERT INTO alert_consume_failures(event_id,attempts,next_attempt_at,reason) VALUES (?,1,CURRENT_TIMESTAMP,'SYNTHETIC_CRASH')",event);
-        var consumer=new AlertNotificationConsumer(mock(AlertBroker.class),jdbc,json,transactions.getTransactionManager());
+        var notifications=new AlertNotificationRepository(mapper(AlertNotificationMapper.class));
         for(int index=0;index<4;index++) {
             jdbc.update("UPDATE alert_consume_failures SET next_attempt_at=CURRENT_TIMESTAMP-interval '1 second'");
-            UUID claimed=transactions.execute(status->ReflectionTestUtils.invokeMethod(consumer,"claimRetry")); assertThat(claimed).isEqualTo(event);
+            UUID claimed=transactions.execute(status->notifications.claimRetry()); assertThat(claimed).isEqualTo(event);
         }
         jdbc.update("UPDATE alert_consume_failures SET next_attempt_at=CURRENT_TIMESTAMP-interval '1 second'");
-        assertThat((UUID)transactions.execute(status->ReflectionTestUtils.invokeMethod(consumer,"claimRetry"))).isNull();
+        UUID exhausted=transactions.execute(status->notifications.claimRetry());
+        assertThat(exhausted).isNull();
         assertThat(jdbc.queryForObject("SELECT manual_review FROM alert_consume_failures",Boolean.class)).isTrue();
-        var delivery=new AlertDeliveryServiceImpl(jdbc,access,new AuditWriterImpl(jdbc,clock));
+        var delivery=new AlertDeliveryServiceImpl(new AlertDeliveryRepository(mapper(AlertDeliveryMapper.class)),access,new AuditWriterImpl(jdbc,clock));
         assertThat(transactions.execute(status->delivery.retry(alert)).consumeEvents()).isEqualTo(1);
     }
     /** 超过三十天的未决意图继续保存并阻断新事件接收。 */
@@ -176,6 +195,62 @@ class AlertEvidencePersistenceIntegrationTest {
         assertThatThrownBy(()->transactions.executeWithoutResult(status->states.recover(alert,host,now.plusSeconds(120))))
                 .isInstanceOf(ApiException.class).extracting("code").isEqualTo("ALERT_DELIVERY_OVERDUE");
         assertThat(count("alert_outbox")).isEqualTo(1); assertThat(jdbc.queryForObject("SELECT status FROM alerts",String.class)).isEqualTo("FIRING");
+    }
+    /** 真实映射覆盖动态授权过滤、历史版本、窗口读写和通知分页，避免仅验证插入路径。 */
+    @Test void mappedQueriesPreserveVersionsWindowsAndAuthorizationFilters() {
+        var original=createRule();
+        assertThat(rules.list(Set.of(host))).extracting(AlertTypes.Rule::id).containsExactly(original.id());
+        assertThat(rules.list(Set.of())).isEmpty();
+        assertThat(rules.enabled()).extracting(AlertTypes.Rule::id).containsExactly(original.id());
+        var request=original.configuration();
+        var replacement=new AlertTypes.RuleRequest(host,agent,"updated",request.metric(),Map.of(),request.triggerOperator(),85,
+                request.recoveryOperator(),55,request.severity(),true,0);
+        transactions.executeWithoutResult(status->rules.update(original.id(),replacement));
+        var updated=rules.find(original.id());
+        assertThat(updated.configuration().version()).isEqualTo(1);
+        assertThat(rules.revision(original.id(),0).configuration().triggerThreshold()).isEqualTo(80);
+        transactions.executeWithoutResult(status->{
+            var state=states.lock(original.id()); states.fence(state,1); state.watermark=12345;
+            state.trigger=new ThresholdWindow(1000,3); states.save(original.id(),state);
+        });
+        var persisted=transactions.execute(status->states.lock(original.id()));
+        assertThat(persisted.ruleVersion).isEqualTo(1); assertThat(persisted.watermark).isEqualTo(12345);
+        assertThat(persisted.trigger).isEqualTo(new ThresholdWindow(1000,3));
+        UUID alert=transactions.execute(status->states.trigger(updated,AlertTypes.Kind.THRESHOLD,now));
+        when(access.visibleHostIds()).thenReturn(Set.of(host));
+        var queries=new AlertQueryServiceImpl(mapper(AlertQueryMapper.class),access,mock(AuditWriter.class),clock);
+        assertThat(queries.page(new AlertTypes.Filter(null,AlertTypes.Status.FIRING,1,10)).total()).isEqualTo(1);
+        assertThat(queries.page(new AlertTypes.Filter(null,AlertTypes.Status.RESOLVED,1,10)).items()).isEmpty();
+        var acknowledged=transactions.execute(status->queries.acknowledge(alert));
+        assertThat(acknowledged.status()).isEqualTo(AlertTypes.Status.ACKNOWLEDGED);
+        assertThat(acknowledged.acknowledgedBy()).isEqualTo(user);
+        UUID event=jdbc.queryForObject("SELECT id FROM alert_events WHERE alert_id=?",UUID.class,alert);
+        var notifications=new AlertNotificationRepository(mapper(AlertNotificationMapper.class));
+        transactions.executeWithoutResult(status->notifications.notifyEvent(event));
+        assertThat(queries.notifications(1,10).items()).extracting(AlertTypes.Notification::eventId).containsExactly(event);
+        assertThat(queries.notifications(1,10).total()).isEqualTo(1);
+        transactions.executeWithoutResult(status->rules.delete(original.id(),1));
+        assertThat(rules.enabled()).isEmpty();
+        assertThat(rules.revision(original.id(),1).configuration().name()).isEqualTo("updated");
+    }
+    /**
+     * 注册本测试实际调用的生产映射，继续使用同一数据源事务。
+     * @param <T> 映射合同类型
+     * @param type 生产映射接口
+     * @return 真实 SQL 代理
+     */
+    private <T> T mapper(Class<T> type) {
+        if (!mappings.getConfiguration().hasMapper(type)) mappings.getConfiguration().addMapper(type);
+        return mappings.getMapper(type);
+    }
+    /**
+     * 构造只核验数据库路径的消费者，消息容器保持未启动。
+     * @return 连接真实通知仓储的消费者
+     */
+    private AlertNotificationConsumer notificationConsumer() {
+        var broker=mock(AlertBroker.class);
+        when(broker.queue()).thenReturn("synthetic-notifications");
+        return new AlertNotificationConsumer(broker,jdbc,json,transactions.getTransactionManager());
     }
     /**
      * 构造真实数据库规则，无指标值副本。

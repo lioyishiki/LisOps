@@ -6,6 +6,8 @@ import io.lisops.controlplane.audit.service.impl.AuditWriterImpl;
 import io.lisops.controlplane.identity.dto.IdentityDtos;
 import io.lisops.controlplane.identity.service.SecurityAccess;
 import io.lisops.controlplane.registration.repository.RegistrationCredentialRepository;
+import io.lisops.controlplane.registration.mapper.RegistrationCredentialMapper;
+import io.lisops.controlplane.support.MybatisPersistenceTestSupport;
 import io.lisops.controlplane.registration.service.RegistrationCredentialConsumer;
 import io.lisops.controlplane.registration.service.RegistrationCredentialService;
 import io.lisops.controlplane.registration.service.impl.RegistrationCredentialConsumerImpl;
@@ -91,12 +93,14 @@ class RegistrationCredentialIntegrationTest {
     }
 
     /** 装配真实数据库事务、固定时钟及可控恢复和权限依赖。 */
-    private void configureTransactions() {
+    private void configureTransactions() throws Exception {
         context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource(
                 "isolated-role", java.util.Map.of("lisops.role", "control-plane")));
         context.register(TransactionConfiguration.class);
         context.registerBean(JdbcTemplate.class, () -> jdbc);
+        var mappings=MybatisPersistenceTestSupport.sqlSession(runtime,RegistrationCredentialMapper.class);
+        context.registerBean(RegistrationCredentialMapper.class, () -> mappings.getMapper(RegistrationCredentialMapper.class));
         context.registerBean(Clock.class, () -> Clock.fixed(now, ZoneOffset.UTC));
         var recovery = mock(TrustedRecovery.class);
         when(recovery.current()).thenReturn(new TrustedRecovery.Current(generation, 1));

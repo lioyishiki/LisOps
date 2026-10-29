@@ -2,33 +2,29 @@ package io.lisops.controlplane.registration.repository;
 
 import io.lisops.controlplane.registration.dto.CredentialMetadata;
 import io.lisops.controlplane.registration.dto.RegistrationTypes.CredentialPage;
+import io.lisops.controlplane.registration.mapper.RegistrationCredentialMapper;
 import io.lisops.foundation.http.ApiException;
-import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 /** 持久化一次性注册凭证及主机绑定，消费时重新校验签发者权限。 */
 @Repository
 public class RegistrationCredentialRepository {
-    private static final String METADATA_COLUMNS = "id,host_id,status,issued_by,issued_at,expires_at,consumed_at,revoked_at";
-    private final JdbcTemplate jdbc;
+    private final RegistrationCredentialMapper mapper;
     private final Clock clock;
 
     /**
-     * 注入 JDBC 与可替换服务端时钟，统一凭证时效判断。
+     * 注入 MyBatis 映射与可替换服务端时钟，统一凭证时效判断。
      *
-     * @param jdbc 参与当前业务事务的 JDBC 数据库访问入口
+     * @param mapper 参与当前业务事务的 MyBatis 映射
      * @param clock 统一提供当前时刻的可替换时钟
      */
-    public RegistrationCredentialRepository(JdbcTemplate jdbc, Clock clock) {
-        this.jdbc = jdbc;
+    public RegistrationCredentialRepository(RegistrationCredentialMapper mapper, Clock clock) {
+        this.mapper = mapper;
         this.clock = clock;
     }
 
@@ -41,11 +37,7 @@ public class RegistrationCredentialRepository {
     public CredentialMetadata insert(NewCredential credential) {
         Instant issuedAt = clock.instant();
         Instant expiresAt = issuedAt.plusSeconds(600);
-        jdbc.update("""
-                INSERT INTO registration_credentials(id,host_id,secret_digest,recovery_generation,
-                    status,issued_by,issued_at,expires_at) VALUES (?,?,?,?,'ISSUED',?,?,?)
-                """, credential.id(), credential.hostId(), credential.digest(), credential.generation(),
-                credential.issuedBy(), Timestamp.from(issuedAt), Timestamp.from(expiresAt));
+        mapper.insert(credential,issuedAt,expiresAt);
         return metadata(credential.id(), credential.hostId());
     }
 
@@ -56,8 +48,7 @@ public class RegistrationCredentialRepository {
      * @throws ApiException 目标主机不存在或已删除
      */
     public void requireActiveHost(UUID hostId) {
-        List<UUID> active = jdbc.queryForList("SELECT id FROM hosts WHERE id=? AND deleted_at IS NULL FOR SHARE",
-                UUID.class, hostId);
+        List<UUID> active = mapper.activeHost(hostId);
         if (active.isEmpty()) throw missing();
     }
 
@@ -68,7 +59,7 @@ public class RegistrationCredentialRepository {
      * @throws ApiException 目标主机不存在或已删除
      */
     public void lockRegistrationHost(UUID hostId) {
-        List<UUID> active=jdbc.queryForList("SELECT id FROM hosts WHERE id=? AND deleted_at IS NULL FOR UPDATE",UUID.class,hostId);
+        List<UUID> active=mapper.registrationHost(hostId);
         if (active.isEmpty()) throw missing();
     }
 
@@ -81,8 +72,7 @@ public class RegistrationCredentialRepository {
      * @throws ApiException 目标主机下不存在指定凭证
      */
     public CredentialMetadata metadata(UUID id, UUID hostId) {
-        List<CredentialMetadata> credentials = jdbc.query("SELECT " + METADATA_COLUMNS
-                + " FROM registration_credentials WHERE id=? AND host_id=?", this::metadataRow, id, hostId);
+        List<CredentialMetadata> credentials = mapper.metadata(id,hostId);
         if (credentials.isEmpty()) throw missing();
         return credentials.getFirst();
     }
@@ -96,10 +86,8 @@ public class RegistrationCredentialRepository {
      * @return 指定主机的凭证元数据当前页、总数与分页边界
      */
     public CredentialPage list(UUID hostId, int page, int size) {
-        Long total = jdbc.queryForObject("SELECT count(*) FROM registration_credentials WHERE host_id=?", Long.class, hostId);
-        List<CredentialMetadata> credentials = jdbc.query("SELECT " + METADATA_COLUMNS
-                + " FROM registration_credentials WHERE host_id=? ORDER BY issued_at DESC,id LIMIT ? OFFSET ?",
-                this::metadataRow, hostId, size, (page - 1) * size);
+        Long total = mapper.count(hostId);
+        List<CredentialMetadata> credentials = mapper.page(hostId,size,(page-1)*size);
         return new CredentialPage(credentials, total, page, size);
     }
 
@@ -111,10 +99,7 @@ public class RegistrationCredentialRepository {
      * @return 本次确实将未过期的已签发凭证改为撤销时为 true；未命中条件时为 false
      */
     public boolean revoke(UUID id, UUID hostId) {
-        return jdbc.update("""
-                UPDATE registration_credentials SET status='REVOKED',revoked_at=?
-                WHERE id=? AND host_id=? AND status='ISSUED' AND expires_at>?
-                """, Timestamp.from(clock.instant()), id, hostId, Timestamp.from(clock.instant())) == 1;
+        return mapper.revoke(id,hostId,clock.instant(),clock.instant()) == 1;
     }
 
     /**
@@ -123,10 +108,7 @@ public class RegistrationCredentialRepository {
      * @param hostId 目标主机资产的唯一标识
      */
     public void expire(UUID hostId) {
-        jdbc.update("""
-                UPDATE registration_credentials SET status='EXPIRED'
-                WHERE host_id=? AND status='ISSUED' AND expires_at<=?
-                """, hostId, Timestamp.from(clock.instant()));
+        mapper.expire(hostId,clock.instant());
     }
 
     /**
@@ -137,18 +119,7 @@ public class RegistrationCredentialRepository {
      */
     public boolean consume(Consumption consumption) {
         // 签发时的授权可能已被撤销，消费条件必须再次核对当前签发者和主机权限。
-        return jdbc.update("""
-                UPDATE registration_credentials c SET status='CONSUMED',consumed_at=clock_timestamp()
-                WHERE c.id=? AND c.host_id=? AND c.recovery_generation=? AND c.secret_digest=? AND c.status='ISSUED'
-                    AND c.expires_at>clock_timestamp() AND c.issued_at<=clock_timestamp()
-                    AND EXISTS (SELECT 1 FROM iam_users u WHERE u.id=c.issued_by AND u.enabled=true
-                        AND u.deleted_at IS NULL AND u.recovery_generation=c.recovery_generation)
-                    AND EXISTS (SELECT 1 FROM iam_user_roles ur JOIN iam_role_actions a ON a.role_id=ur.role_id
-                        WHERE ur.user_id=c.issued_by AND a.action='credential:issue')
-                    AND EXISTS (SELECT 1 FROM host_grants g WHERE g.host_id=c.host_id
-                        AND g.recovery_generation=c.recovery_generation AND (g.user_id=c.issued_by OR g.role_id IN
-                            (SELECT role_id FROM iam_user_roles WHERE user_id=c.issued_by)))
-                """, consumption.id(), consumption.hostId(), consumption.generation(), consumption.digest()) == 1;
+        return mapper.consume(consumption) == 1;
     }
 
     /**
@@ -159,8 +130,7 @@ public class RegistrationCredentialRepository {
      * @return 指定主机凭证的秘密摘要；凭证不存在或不属于该主机时为 null
      */
     public String digest(UUID id, UUID hostId) {
-        List<String> digests = jdbc.queryForList("SELECT secret_digest FROM registration_credentials WHERE id=? AND host_id=?",
-                String.class, id, hostId);
+        List<String> digests = mapper.digest(id,hostId);
         return digests.isEmpty() ? null : digests.getFirst();
     }
 
@@ -174,36 +144,8 @@ public class RegistrationCredentialRepository {
      */
     public UUID bind(UUID credentialId, UUID hostId, String generation) {
         UUID bindingId = UUID.randomUUID();
-        jdbc.update("""
-                INSERT INTO registration_bindings(id,credential_id,host_id,recovery_generation,bound_at)
-                VALUES (?,?,?,?,clock_timestamp())
-                """, bindingId, credentialId, hostId, generation);
+        mapper.bind(bindingId,credentialId,hostId,generation);
         return bindingId;
-    }
-
-    /**
-     * 映射凭证生命周期视图，保留尚未消费或撤销的空时间。
-     *
-     * @param row 当前 JDBC 查询返回的数据库行
-     * @param index JDBC 行映射回调提供的行序号，本映射不依赖该值
-     * @return 不含凭据秘密和摘要的生命周期元数据
-     * @throws SQLException 读取当前数据库行的字段、数组或时间失败
-     */
-    private CredentialMetadata metadataRow(ResultSet row, int index) throws SQLException {
-        return new CredentialMetadata(row.getObject("id", UUID.class), row.getObject("host_id", UUID.class),
-                row.getString("status"), row.getObject("issued_by", UUID.class),
-                row.getTimestamp("issued_at").toInstant(), row.getTimestamp("expires_at").toInstant(),
-                instant(row.getTimestamp("consumed_at")), instant(row.getTimestamp("revoked_at")));
-    }
-
-    /**
-     * 将可空数据库时间转换为可空 Instant。
-     *
-     * @param timestamp 可空数据库事件时间
-     * @return 对应的 Instant；数据库时间为 null 时仍返回 null
-     */
-    private static Instant instant(Timestamp timestamp) {
-        return timestamp == null ? null : timestamp.toInstant();
     }
 
     /**

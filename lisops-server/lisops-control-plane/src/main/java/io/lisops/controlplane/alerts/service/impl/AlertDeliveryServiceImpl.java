@@ -7,25 +7,25 @@ import io.lisops.controlplane.audit.service.AuditWriter;
 import io.lisops.controlplane.identity.service.SecurityAccess;
 import java.util.List;
 import java.util.UUID;
-import org.springframework.jdbc.core.JdbcTemplate;
+import io.lisops.controlplane.alerts.repository.AlertDeliveryRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /** 仅对授权主机已停止自动重试的事件开放人工恢复，保留原事件及发布历史。 */
 @Service("alertDeliveryService")
 public class AlertDeliveryServiceImpl implements AlertDeliveryService {
-    private final JdbcTemplate jdbc;
+    private final AlertDeliveryRepository repository;
     private final SecurityAccess access;
     private final AuditWriter audit;
 
     /**
      * 注入事务事实、当前权限与同事务处置审计。
-     * @param jdbc 投递数据库
+     * @param repository 投递事实仓储
      * @param access 当前请求授权
      * @param audit 人工处置审计
      */
-    public AlertDeliveryServiceImpl(JdbcTemplate jdbc,SecurityAccess access,AuditWriter audit) {
-        this.jdbc=jdbc; this.access=access; this.audit=audit;
+    public AlertDeliveryServiceImpl(AlertDeliveryRepository repository,SecurityAccess access,AuditWriter audit) {
+        this.repository=repository; this.access=access; this.audit=audit;
     }
 
     /**
@@ -38,20 +38,11 @@ public class AlertDeliveryServiceImpl implements AlertDeliveryService {
     @Transactional
     public RetryResult retry(UUID alertId) {
         access.requireAction("alert:write");
-        var hosts=jdbc.queryForList("SELECT host_id FROM alerts WHERE id=?",UUID.class,alertId);
+        var hosts=repository.hosts(alertId);
         if (hosts.isEmpty()) throw AlertRuleRepository.missing();
         access.requireHost(hosts.getFirst());
-        List<UUID> publishing=jdbc.queryForList("""
-                UPDATE alert_outbox SET manual_review=false,retry_cycle_start=attempt_no,next_attempt_at=CURRENT_TIMESTAMP,
-                lease_until=NULL,last_reason='MANUAL_RETRY' WHERE event_id IN (SELECT id FROM alert_events WHERE alert_id=?)
-                AND published_at IS NULL AND manual_review AND (lease_until IS NULL OR lease_until<CURRENT_TIMESTAMP)
-                RETURNING event_id
-                """,UUID.class,alertId);
-        List<UUID> consuming=jdbc.queryForList("""
-                UPDATE alert_consume_failures SET manual_review=false,attempts=0,next_attempt_at=CURRENT_TIMESTAMP,
-                reason='MANUAL_RETRY',updated_at=CURRENT_TIMESTAMP
-                WHERE event_id IN (SELECT id FROM alert_events WHERE alert_id=?) AND manual_review RETURNING event_id
-                """,UUID.class,alertId);
+        List<UUID> publishing=repository.retryPublishing(alertId);
+        List<UUID> consuming=repository.retryConsuming(alertId);
         publishing.forEach(this::auditRetry); consuming.forEach(this::auditRetry);
         return new RetryResult(alertId,publishing.size(),consuming.size());
     }

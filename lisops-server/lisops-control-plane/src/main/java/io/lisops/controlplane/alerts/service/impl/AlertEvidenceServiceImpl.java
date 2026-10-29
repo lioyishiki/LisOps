@@ -10,7 +10,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
-import org.springframework.jdbc.core.JdbcTemplate;
+import io.lisops.controlplane.alerts.repository.AlertDeliveryRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,17 +19,17 @@ import org.springframework.transaction.annotation.Transactional;
 public class AlertEvidenceServiceImpl implements AlertEvidenceService {
     private final AlertQueryService alerts;
     private final AlertRuleRepository rules;
-    private final JdbcTemplate jdbc;
+    private final AlertDeliveryRepository repository;
     private final Clock clock;
     /**
      * 注入已授权详情、规则版本、时间线和窗口时钟。
      * @param alerts 告警授权查询
      * @param rules 不可变规则版本
-     * @param jdbc 时间线数据
+     * @param repository 时间线事实仓储
      * @param clock 平台时钟
      */
-    public AlertEvidenceServiceImpl(AlertQueryService alerts,AlertRuleRepository rules,JdbcTemplate jdbc,Clock clock) {
-        this.alerts=alerts; this.rules=rules; this.jdbc=jdbc; this.clock=clock;
+    public AlertEvidenceServiceImpl(AlertQueryService alerts,AlertRuleRepository rules,AlertDeliveryRepository repository,Clock clock) {
+        this.alerts=alerts; this.rules=rules; this.repository=repository; this.clock=clock;
     }
     /**
      * 为当前有权读取的告警生成固定series的有界VM查询建议。
@@ -48,8 +48,7 @@ public class AlertEvidenceServiceImpl implements AlertEvidenceService {
         var configuration=rule.configuration();
         int step=Math.max(15,(int)Math.ceil((to.getEpochSecond()-from.getEpochSecond())/2000.0/15)*15);
         MetricTypes.Query query=available?new MetricTypes.Query(configuration.agentId(),List.of(new MetricTypes.Series(configuration.metric(),configuration.dimensions())),from,to,Math.min(3600,step),MetricTypes.Aggregation.AVG):null;
-        var events=jdbc.query("SELECT id,event_type,occurred_at FROM alert_events WHERE alert_id=? ORDER BY occurred_at,id",
-                (row,index)->new Event(row.getObject("id",UUID.class),row.getString("event_type"),row.getTimestamp("occurred_at").toInstant()),id);
+        var events=repository.events(id);
         return new Detail(id,alert.ruleVersion(),rule,from,to,"VICTORIAMETRICS_CONFIRMED",available,query,events);
     }
 
