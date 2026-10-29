@@ -41,7 +41,7 @@ class RouteLeaseIntegrationTest {
             AgentRoute current = second.current(agentId);
             assertEquals("200", current.epoch());
             assertTrue(second.release(current)); assertNull(first.current(agentId));
-        } finally { assertAll(() -> cleanup.delete("agent-route:" + agentId), first::close, second::close, cleanup::close); }
+        } finally { assertAll(() -> cleanup.delete("agent-route:" + agentId)); }
     }
 
     /** 验证最大安全整数附近代次精确比较，路由删除后旧心跳不能重建。 */
@@ -57,7 +57,7 @@ class RouteLeaseIntegrationTest {
             assertEquals("9007199254740991", routes.current(agentId).epoch());
             cleanup.delete("agent-route:" + agentId);
             assertFalse(routes.renew(maximum.renewed(Instant.now()))); assertNull(routes.current(agentId));
-        } finally { assertAll(() -> cleanup.delete("agent-route:" + agentId), routes::close, cleanup::close); }
+        } finally { assertAll(() -> cleanup.delete("agent-route:" + agentId)); }
     }
 
     /**
@@ -73,7 +73,7 @@ class RouteLeaseIntegrationTest {
         try {
             var failure = assertThrows(ApiException.class, () -> disconnected.register(route(UUID.randomUUID().toString(), "gateway-a", 1)));
             assertEquals("AGENT_ROUTE_UNAVAILABLE", failure.code());
-        } finally { disconnected.close(); }
+        } finally { closeTestConnections(); }
     }
 
     /**
@@ -96,7 +96,7 @@ class RouteLeaseIntegrationTest {
      * @return 连接真实 Redis 且只访问指定独立环境的路由仓库
      */
     private static RouteLeaseRepository repository(String environment, int port) {
-        return new RouteLeaseRepository(runtime(environment), dependencies(port), new ObjectMapper());
+        return new RouteLeaseRepository(runtime(environment), testRedisTemplate(dependencies(port)), new ObjectMapper());
     }
     /**
      * 创建仅用于清理本测试环境路由键的认证 Redis 客户端。
@@ -104,7 +104,7 @@ class RouteLeaseIntegrationTest {
      * @param environment 项目运行环境标识，用于隔离服务注册和 Redis 键空间
      * @return 仅用于删除本例环境路由键的认证 Redis 客户端
      */
-    private static SecurityRedis cleanup(String environment) { return new SecurityRedis(runtime(environment), dependencies(port())); }
+    private static SecurityRedis cleanup(String environment) { return new SecurityRedis(runtime(environment), testRedisTemplate(dependencies(port()))); }
     /**
      * 构造测试网关身份及独立环境配置。
      *
@@ -130,4 +130,18 @@ class RouteLeaseIntegrationTest {
      * @return 外部提供的真实 Redis 测试 TCP 端口
      */
     private static int port() { return Integer.parseInt(System.getenv("LISOPS_TEST_REDIS_PORT")); }
+    private static final java.util.List<org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory> testConnections = new java.util.ArrayList<>();
+
+    private static org.springframework.data.redis.core.StringRedisTemplate testRedisTemplate(DependencyProperties dependencies) {
+        var connection = new io.lisops.foundation.integration.RedisInfrastructureConfiguration().redisConnectionFactory(dependencies);
+        connection.afterPropertiesSet();
+        testConnections.add(connection);
+        return new org.springframework.data.redis.core.StringRedisTemplate(connection);
+    }
+
+    @org.junit.jupiter.api.AfterEach void closeTestConnections() {
+        testConnections.forEach(org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory::destroy);
+        testConnections.clear();
+    }
+
 }

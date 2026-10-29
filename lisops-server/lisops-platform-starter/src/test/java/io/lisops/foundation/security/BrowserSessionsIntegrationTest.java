@@ -48,7 +48,7 @@ class BrowserSessionsIntegrationTest {
             assertTrue(second.ttl("session:" + SecuritySecrets.sha256(absolute.token())) <= 1600);
             clock.advance(Duration.ofSeconds(1600));
             assertEquals(401, assertThrows(ApiException.class, () -> sessionsA.subject(absolute.token())).status().value());
-        } finally { assertAll(() -> RedisTestNamespace.remove(environment), first::close, second::close); }
+        } finally { assertAll(() -> RedisTestNamespace.remove(environment)); }
     }
 
     /**
@@ -69,7 +69,7 @@ class BrowserSessionsIntegrationTest {
             assertEquals("AUTH_UNAVAILABLE", rejected.code());
             assertEquals(503, rejected.status().value());
             sessions(connected, clock).revoke(active.token());
-        } finally { assertAll(() -> RedisTestNamespace.remove(environment), connected::close, disconnected::close); }
+        } finally { assertAll(() -> RedisTestNamespace.remove(environment)); }
     }
 
     /**
@@ -106,8 +106,7 @@ class BrowserSessionsIntegrationTest {
         String password = System.getenv("LISOPS_TEST_REDIS_PASSWORD");
         if (host == null || password == null) throw new IllegalStateException("Real Redis test configuration required");
         var settings = new DependencyProperties.Redis(host, port, password, Duration.ofMillis(300));
-        return new SecurityRedis(new RuntimeProperties("control-plane", "test", environment, null, null, null),
-                new DependencyProperties(null, settings, null, null, null, null));
+        return new SecurityRedis(new RuntimeProperties("control-plane", "test", environment, null, null, null), testRedisTemplate(new DependencyProperties(null, settings, null, null, null, null)));
     }
     /**
      * 读取外部提供的 Redis 测试端口。
@@ -159,4 +158,18 @@ class BrowserSessionsIntegrationTest {
          */
         @Override public Instant instant() { return instant.get(); }
     }
+    private static final java.util.List<org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory> testConnections = new java.util.ArrayList<>();
+
+    private static org.springframework.data.redis.core.StringRedisTemplate testRedisTemplate(DependencyProperties dependencies) {
+        var connection = new io.lisops.foundation.integration.RedisInfrastructureConfiguration().redisConnectionFactory(dependencies);
+        connection.afterPropertiesSet();
+        testConnections.add(connection);
+        return new org.springframework.data.redis.core.StringRedisTemplate(connection);
+    }
+
+    @org.junit.jupiter.api.AfterEach void closeTestConnections() {
+        testConnections.forEach(org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory::destroy);
+        testConnections.clear();
+    }
+
 }

@@ -100,7 +100,7 @@ class IdentityPersistenceIntegrationTest {
                 },
                 () -> { if (redis != null) RedisTestNamespace.remove(redisEnvironment); },
                 () -> { if (context != null) context.close(); },
-                () -> { if (redis != null) redis.close(); },
+                () -> { if (redis != null) closeTestConnections(); },
                 () -> { if (runtime != null) runtime.close(); },
                 () -> {
                     if (schema != null) try (var connection = migrationConnection(); var statement = connection.createStatement()) {
@@ -320,8 +320,7 @@ class IdentityPersistenceIntegrationTest {
     private SecurityRedis realRedis() {
         var settings = new DependencyProperties.Redis(required("LISOPS_TEST_REDIS_HOST"),
                 Integer.parseInt(required("LISOPS_TEST_REDIS_PORT")), required("LISOPS_TEST_REDIS_PASSWORD"), Duration.ofMillis(500));
-        return new SecurityRedis(new RuntimeProperties("control-plane", "test", redisEnvironment, null, null, null),
-                new DependencyProperties(null, settings, null, null, null, null));
+        return new SecurityRedis(new RuntimeProperties("control-plane", "test", redisEnvironment, null, null, null), testRedisTemplate(new DependencyProperties(null, settings, null, null, null, null)));
     }
     /** 通过实际初始化服务建立当前测试管理员。 */
     private void bootstrap() { assertTrue(context.getBean(BootstrapAdminService.class).initialize("admin", PASSWORD)); }
@@ -459,4 +458,18 @@ class IdentityPersistenceIntegrationTest {
          */
         @Override public Instant instant() { return instant.get(); }
     }
+    private static final java.util.List<org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory> testConnections = new java.util.ArrayList<>();
+
+    private static org.springframework.data.redis.core.StringRedisTemplate testRedisTemplate(DependencyProperties dependencies) {
+        var connection = new io.lisops.foundation.integration.RedisInfrastructureConfiguration().redisConnectionFactory(dependencies);
+        connection.afterPropertiesSet();
+        testConnections.add(connection);
+        return new org.springframework.data.redis.core.StringRedisTemplate(connection);
+    }
+
+    @org.junit.jupiter.api.AfterEach void closeTestConnections() {
+        testConnections.forEach(org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory::destroy);
+        testConnections.clear();
+    }
+
 }

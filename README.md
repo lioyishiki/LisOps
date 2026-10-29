@@ -60,7 +60,7 @@ Go 探针主动建立 WSS 连接，上报主机数据并接收任务；Java 服�
 | 主机探针 | Go 1.27.3、coder/websocket 1.8.14、x/sys 0.38.0 | Linux `/proc` / 系统调用、Windows Win32 只读采集；尚未接入 gopsutil |
 | Python AI | Python 3.12、grpcio 1.84.0、Protobuf 7.36.2、LangGraph 1.2.16 | 当前为 `grpc.aio` 与两节点合成图；尚无真实模型诊断。锁文件中的 FastAPI / Uvicorn 未用于运行入口 |
 | 管理界面 | Vue 3.5.44、TypeScript 5.9.3、Vite 8.3.5、Fetch、有类型业务 API | 当前使用页面状态切换与 SVG 图表；Vue Router、Pinia、组件库和 ECharts 尚未接入 |
-| 缓存与连接路由 | Redis、Spring Data Redis / Lettuce | 已有连接路由及缓存；客户端配置仍有待统一 |
+| 缓存与连接路由 | Redis、Spring Data Redis / Lettuce | 缓存、认证与路由租约共用 Spring 管理的单一连接工厂和字符串模板；键命名空间及 Lua 栅栏保留 |
 | 消息 | RabbitMQ、RabbitMQ Java Client | 已有告警 outbox / inbox；虽有 Spring AMQP 依赖，运行链路尚未迁移其模板和监听容器 |
 | 指标与观测 | VictoriaMetrics、Actuator、Micrometer / Prometheus | VM 保存主机时序值；Python 探测与指标仍由现有实现提供，尚未统一监控 SDK |
 | 证据对象 | MinIO Java SDK 8.5.17 | 私有证据对象；权限与读取期限由业务接口核验 |

@@ -86,9 +86,7 @@ public class RedisFixtureController {
     public ApiResponse<IsolationResult> isolation(@Valid @RequestBody IsolationFixture fixture) {
         if (fixture.primaryText().equals(fixture.secondaryText()))
             throw new IllegalArgumentException("isolation fixture requires distinct documents");
-        try (NamespacedRedis secondary = redis.forEnvironment(secondaryEnvironment)) {
-            return ApiResponse.success(compareNamespaces(secondary, fixture));
-        }
+        return ApiResponse.success(compareNamespaces(redis.forEnvironment(secondaryEnvironment), fixture));
     }
 
     /**

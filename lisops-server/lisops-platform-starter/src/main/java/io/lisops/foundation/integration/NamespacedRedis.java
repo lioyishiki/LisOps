@@ -1,21 +1,14 @@
 package io.lisops.foundation.integration;
 
-import io.lettuce.core.ClientOptions;
-import io.lettuce.core.SocketOptions;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.http.ApiException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import jakarta.annotation.PreDestroy;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
-import org.springframework.data.redis.connection.RedisPassword;
-import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
-import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
-import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.http.HttpStatus;
@@ -23,73 +16,39 @@ import org.springframework.stereotype.Component;
 
 /** 按运行环境隔离 Redis 文档和哈希操作，以严格格式、有界 TTL 和统一错误保护缓存边界。 */
 @Component
-public class NamespacedRedis implements AutoCloseable {
+public class NamespacedRedis {
     private static final DefaultRedisScript<Long> WRITE_HASH = new DefaultRedisScript<>(
             "redis.call('DEL', KEYS[1]); redis.call('HSET', KEYS[1], 'format', ARGV[1], 'text', ARGV[2], 'revision', ARGV[3]); "
                     + "redis.call('PEXPIRE', KEYS[1], ARGV[4]); return 1", Long.class);
     private final String environment;
-    private final DependencyProperties.Redis configuration;
     private final ObjectMapper json;
-    private final LettuceConnectionFactory connection;
     private final StringRedisTemplate redis;
     private final RedisDocumentCodec codec;
 
     /**
-     * 验证环境命名空间并建立严格文档编解码器与独立 Redis 客户端。
+     * 验证环境命名空间并建立严格文档编解码器与共享 Redis 模板。
      *
      * @param runtime 当前服务角色、实例和运行边界配置
-     * @param dependencies 外部依赖地址、身份及有界超时配置
+     * @param redis 容器管理的共享 Redis 模板
      * @param json 项目使用的 JSON 编码器；严格边界按需复制配置
      */
     @Autowired
-    public NamespacedRedis(RuntimeProperties runtime, DependencyProperties dependencies, ObjectMapper json) {
-        this(runtime.environment(), dependencies.redis(), json);
+    public NamespacedRedis(RuntimeProperties runtime, StringRedisTemplate redis, ObjectMapper json) {
+        this(runtime.environment(), redis, json);
     }
 
-    /**
-     * 验证环境命名空间并建立严格文档编解码器与独立 Redis 客户端。
-     *
-     * @param environment 项目运行环境标识，用于隔离服务注册和 Redis 键空间
-     * @param configuration 外部 Redis 地址、密码及命令超时
-     * @param json 项目使用的 JSON 编码器；严格边界按需复制配置
-     */
-    private NamespacedRedis(String environment, DependencyProperties.Redis configuration, ObjectMapper json) {
+    /** 命名空间视图只持有模板引用，禁止自行关闭进程共享连接。 */
+    private NamespacedRedis(String environment, StringRedisTemplate redis, ObjectMapper json) {
         namespace(environment);
         this.environment = environment;
-        this.configuration = configuration;
+        this.redis = redis;
         this.json = json;
         codec = new RedisDocumentCodec(json);
-        connection = connectionFactory(configuration);
-        redis = new StringRedisTemplate(connection);
-        redis.afterPropertiesSet();
     }
 
-    /**
-     * 创建同时受连接及命令期限限制的 Redis 连接工厂。
-     *
-     * @param configuration 外部 Redis 地址、密码及命令超时
-     * @return 已初始化且受连接和命令期限限制的 Redis 连接工厂
-     */
-    private static LettuceConnectionFactory connectionFactory(DependencyProperties.Redis configuration) {
-        var server = new RedisStandaloneConfiguration(configuration.host(), configuration.port());
-        server.setPassword(RedisPassword.of(configuration.password()));
-        var options = ClientOptions.builder().socketOptions(SocketOptions.builder()
-                .connectTimeout(configuration.timeout()).build()).build();
-        var client = LettuceClientConfiguration.builder().commandTimeout(configuration.timeout())
-                .clientOptions(options).shutdownTimeout(Duration.ofMillis(100)).build();
-        var connection = new LettuceConnectionFactory(server, client);
-        connection.afterPropertiesSet();
-        return connection;
-    }
-
-    /**
-     * 创建同依赖配置但使用独立环境前缀的客户端，调用方负责关闭。
-     *
-     * @param environment 项目运行环境标识，用于隔离服务注册和 Redis 键空间
-     * @return 使用同一依赖配置及新环境前缀的独立客户端，调用方负责关闭
-     */
+    /** 创建同一共享连接上的独立环境视图，不新增网络资源。 */
     public NamespacedRedis forEnvironment(String environment) {
-        return new NamespacedRedis(environment, configuration, json);
+        return new NamespacedRedis(environment, redis, json);
     }
 
     /**
@@ -156,9 +115,8 @@ public class NamespacedRedis implements AutoCloseable {
      * @return Redis 明确响应 PONG 时为 true，访问失败以异常体现
      */
     public boolean available() {
-        return query(() -> {
-            try (var probe = connection.getConnection()) { return "PONG".equals(probe.ping()); }
-        });
+        return query(() -> redis.execute((org.springframework.data.redis.core.RedisCallback<Boolean>)
+                connection -> "PONG".equals(connection.ping())));
     }
 
     /**
@@ -237,6 +195,5 @@ public class NamespacedRedis implements AutoCloseable {
             throw new IllegalArgumentException("redis ttl must be positive and <=1d");
     }
 
-    /** 关闭该环境客户端持有的连接工厂。 */
-    @Override @PreDestroy public void close() { connection.destroy(); }
+
 }

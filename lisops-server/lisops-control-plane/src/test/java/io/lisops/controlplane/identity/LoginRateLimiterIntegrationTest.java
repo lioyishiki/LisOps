@@ -28,7 +28,7 @@ class LoginRateLimiterIntegrationTest {
         var settings = new DependencyProperties.Redis(host, port, password, Duration.ofMillis(300));
         String environment = "limit-" + UUID.randomUUID().toString().replace("-", "");
         var runtime = new RuntimeProperties("control-plane", "test", environment, null, null, null);
-        var redis = new SecurityRedis(runtime, new DependencyProperties(null, settings, null, null, null, null));
+        var redis = new SecurityRedis(runtime, testRedisTemplate(new DependencyProperties(null, settings, null, null, null, null)));
         try (var executor = Executors.newFixedThreadPool(10)) {
             var limiter = new LoginRateLimiter(redis);
             var start = new CountDownLatch(1);
@@ -47,6 +47,20 @@ class LoginRateLimiterIntegrationTest {
                     () -> limiter.reserve("synthetic-account", "different-source")).code());
             assertEquals("AUTH_RATE_LIMITED", assertThrows(ApiException.class,
                     () -> limiter.reserve("different-account", "synthetic-source")).code());
-        } finally { assertAll(() -> RedisTestNamespace.remove(environment), redis::close); }
+        } finally { assertAll(() -> RedisTestNamespace.remove(environment)); }
     }
+    private static final java.util.List<org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory> testConnections = new java.util.ArrayList<>();
+
+    private static org.springframework.data.redis.core.StringRedisTemplate testRedisTemplate(DependencyProperties dependencies) {
+        var connection = new io.lisops.foundation.integration.RedisInfrastructureConfiguration().redisConnectionFactory(dependencies);
+        connection.afterPropertiesSet();
+        testConnections.add(connection);
+        return new org.springframework.data.redis.core.StringRedisTemplate(connection);
+    }
+
+    @org.junit.jupiter.api.AfterEach void closeTestConnections() {
+        testConnections.forEach(org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory::destroy);
+        testConnections.clear();
+    }
+
 }

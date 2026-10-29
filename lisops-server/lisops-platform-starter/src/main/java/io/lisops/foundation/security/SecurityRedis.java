@@ -1,20 +1,12 @@
 package io.lisops.foundation.security;
 
-import io.lettuce.core.ClientOptions;
-import io.lettuce.core.SocketOptions;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.http.ApiException;
-import io.lisops.foundation.integration.DependencyProperties;
-import jakarta.annotation.PreDestroy;
 import java.time.Duration;
 import java.util.List;
 import java.util.function.Supplier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.dao.DataAccessException;
-import org.springframework.data.redis.connection.RedisPassword;
-import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
-import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
-import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.http.HttpStatus;
@@ -24,7 +16,6 @@ import org.springframework.stereotype.Component;
 @Component
 @ConditionalOnExpression("'${lisops.role}' == 'control-plane' or '${lisops.role}' == 'api-gateway'")
 public class SecurityRedis {
-    private final LettuceConnectionFactory connection;
     private final StringRedisTemplate redis;
     private final String namespace;
 
@@ -32,18 +23,10 @@ public class SecurityRedis {
      * 使用外部 Redis 身份和运行环境创建共享认证客户端及命名空间。
      *
      * @param runtime 当前服务角色、实例和运行边界配置
-     * @param dependencies 外部依赖地址、身份及有界超时配置
+     * @param redis 容器管理的共享 Redis 模板
      */
-    public SecurityRedis(RuntimeProperties runtime, DependencyProperties dependencies) {
-        var settings = dependencies.redis();
-        var server = new RedisStandaloneConfiguration(settings.host(), settings.port());
-        server.setPassword(RedisPassword.of(settings.password()));
-        var options = ClientOptions.builder().socketOptions(SocketOptions.builder().connectTimeout(settings.timeout()).build()).build();
-        var client = LettuceClientConfiguration.builder().commandTimeout(settings.timeout()).clientOptions(options).build();
-        connection = new LettuceConnectionFactory(server, client);
-        connection.afterPropertiesSet();
-        redis = new StringRedisTemplate(connection);
-        redis.afterPropertiesSet();
+    public SecurityRedis(RuntimeProperties runtime, StringRedisTemplate redis) {
+        this.redis = redis;
         namespace = "lisops:" + runtime.environment() + ":";
     }
 
@@ -119,6 +102,4 @@ public class SecurityRedis {
             throw new ApiException("AUTH_UNAVAILABLE", "身份服务暂时不可用", HttpStatus.SERVICE_UNAVAILABLE);
         }
     }
-    /** 关闭本组件持有的 Redis 连接工厂。 */
-    @PreDestroy public void close() { connection.destroy(); }
 }
