@@ -1,17 +1,23 @@
 package io.lisops.controlplane.agents;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
-
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
-import io.lisops.controlplane.audit.AuditWriter;
-import io.lisops.controlplane.identity.SecurityAccess;
-import io.lisops.controlplane.registration.RegistrationCredentialConsumer;
-import io.lisops.controlplane.registration.RegistrationCredentialRepository;
+import io.lisops.controlplane.agents.dto.AgentTypes;
+import io.lisops.controlplane.agents.repository.AgentRepository;
+import io.lisops.controlplane.agents.service.AgentCredentialService;
+import io.lisops.controlplane.agents.service.AgentEpochAllocator;
+import io.lisops.controlplane.agents.service.AgentManagementService;
+import io.lisops.controlplane.agents.service.AgentPresenceService;
+import io.lisops.controlplane.agents.service.AgentRouteVerifier;
+import io.lisops.controlplane.agents.service.impl.AgentCredentialServiceImpl;
+import io.lisops.controlplane.agents.service.impl.AgentEpochAllocatorImpl;
+import io.lisops.controlplane.agents.service.impl.AgentManagementServiceImpl;
+import io.lisops.controlplane.agents.service.impl.AgentPresenceServiceImpl;
+import io.lisops.controlplane.audit.service.impl.AuditWriterImpl;
+import io.lisops.controlplane.identity.dto.IdentityDtos;
+import io.lisops.controlplane.identity.service.SecurityAccess;
+import io.lisops.controlplane.registration.repository.RegistrationCredentialRepository;
+import io.lisops.controlplane.registration.service.impl.RegistrationCredentialConsumerImpl;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.security.SecuritySecrets;
 import io.lisops.foundation.security.TrustedRecovery;
@@ -40,6 +46,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /** 用隔离 PostgreSQL 验证探针注册并发、连接栅栏、在线状态与事务回滚。 */
 class AgentPersistenceIntegrationTest {
@@ -83,11 +94,11 @@ class AgentPersistenceIntegrationTest {
         var manifest=new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode().put("epochHighWaterH",0).put("businessOpen",true);
         when(recovery.snapshot()).thenReturn(new TrustedRecovery.Snapshot(new TrustedRecovery.Current(generation,1),manifest,"0".repeat(64)));
         context.registerBean(TrustedRecovery.class,()->recovery);
-        var access=mock(SecurityAccess.class);when(access.current()).thenReturn(new SecurityAccess.Principal(user,"agenttester",Set.of("host:read","credential:issue","credential:revoke"),generation));
+        var access=mock(SecurityAccess.class);when(access.current()).thenReturn(new IdentityDtos.Principal(user,"agenttester",Set.of("host:read","credential:issue","credential:revoke"),generation));
         when(access.visibleHostIds()).thenReturn(Set.of(host));context.registerBean(SecurityAccess.class,()->access);
         routes=mock(AgentRouteVerifier.class);when(routes.current(any())).thenReturn(true);context.registerBean(AgentRouteVerifier.class,()->routes);
-        context.register(AuditWriter.class,RegistrationCredentialRepository.class,RegistrationCredentialConsumer.class,AgentRepository.class,
-                AgentCredentialService.class,AgentEpochAllocator.class,AgentPresenceService.class,AgentManagementService.class);
+        context.register(AuditWriterImpl.class,RegistrationCredentialRepository.class,RegistrationCredentialConsumerImpl.class,AgentRepository.class,
+                AgentCredentialServiceImpl.class,AgentEpochAllocatorImpl.class,AgentPresenceServiceImpl.class,AgentManagementServiceImpl.class);
         context.refresh();
     }
 

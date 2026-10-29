@@ -1,7 +1,10 @@
 package io.lisops.controlplane.identity;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import io.lisops.controlplane.identity.repository.IdentityRepository;
+import io.lisops.controlplane.identity.service.SecurityAccess;
+import io.lisops.controlplane.identity.service.impl.AccessAudit;
+import io.lisops.controlplane.identity.service.impl.SecurityAccessImpl;
+import io.lisops.controlplane.identity.validation.IdentityActions;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.security.BrowserSessions;
 import io.lisops.foundation.security.TrustedRecovery;
@@ -17,6 +20,8 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 /** 覆盖匿名、普通账户和管理员的动作与主机资源组合授权。 */
 class PermissionMatrixTest {
@@ -110,6 +115,6 @@ class PermissionMatrixTest {
         when(identities.sessionActive(any(), any())).thenReturn(true);
         when(identities.permissions(USER)).thenReturn(identity.permissions());
         when(identities.visibleHosts(USER, "current")).thenReturn(identity.hosts());
-        return new SecurityAccess(sessions, identities, recovery, mock(AccessAudit.class), Clock.systemUTC());
+        return new SecurityAccessImpl(sessions, identities, recovery, mock(AccessAudit.class), Clock.systemUTC());
     }
 }

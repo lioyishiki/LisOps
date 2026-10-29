@@ -45,8 +45,8 @@
 `RecoveryTool` 不启动 HTTP 服务。使用已构建的控制服务 jar，在受控终端运行：
 
 ```powershell
-java -Dloader.main=io.lisops.controlplane.recovery.RecoveryTool -cp target/lisops-control-plane-0.1.0-SNAPSHOT.jar org.springframework.boot.loader.launch.PropertiesLauncher keygen $env:LISOPS_RECOVERY_SIGNING_KEY_FILE
-java -Dloader.main=io.lisops.controlplane.recovery.RecoveryTool -cp target/lisops-control-plane-0.1.0-SNAPSHOT.jar org.springframework.boot.loader.launch.PropertiesLauncher activate $env:LISOPS_RECOVERY_MANIFEST_FILE
+java -Dloader.main=io.lisops.controlplane.recovery.tool.RecoveryTool -cp target/lisops-control-plane-0.1.0-SNAPSHOT.jar org.springframework.boot.loader.launch.PropertiesLauncher keygen $env:LISOPS_RECOVERY_SIGNING_KEY_FILE
+java -Dloader.main=io.lisops.controlplane.recovery.tool.RecoveryTool -cp target/lisops-control-plane-0.1.0-SNAPSHOT.jar org.springframework.boot.loader.launch.PropertiesLauncher activate $env:LISOPS_RECOVERY_MANIFEST_FILE
 ```
 
 `keygen` 仅输出公钥，私钥写入指定的受限文件，不允许覆盖已有文件。私钥保留在独立操作者介质，通过 `LISOPS_RECOVERY_SIGNING_KEY_FILE` 注入；应用进程只读公钥及当前签名材料，不挂载私钥。运维入口另外需要受控迁移数据库配置。

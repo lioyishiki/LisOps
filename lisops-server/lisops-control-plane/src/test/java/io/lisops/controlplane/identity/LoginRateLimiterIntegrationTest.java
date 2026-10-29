@@ -1,6 +1,6 @@
 package io.lisops.controlplane.identity;
 
-import static org.junit.jupiter.api.Assertions.*;
+import io.lisops.controlplane.identity.integration.LoginRateLimiter;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.integration.DependencyProperties;
@@ -11,6 +11,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
 
 /** 通过独立 Redis 命名空间验证双维度限流的并发原子性。 */
 class LoginRateLimiterIntegrationTest {

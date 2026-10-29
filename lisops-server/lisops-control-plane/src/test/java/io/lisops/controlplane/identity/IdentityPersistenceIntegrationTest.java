@@ -1,15 +1,30 @@
 package io.lisops.controlplane.identity;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.*;
 import cn.dev33.satoken.config.SaTokenConfig;
 import cn.dev33.satoken.dao.SaTokenDao;
 import cn.dev33.satoken.stp.StpLogic;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
-import io.lisops.controlplane.audit.AuditWriter;
+import io.lisops.controlplane.audit.service.impl.AuditWriterImpl;
+import io.lisops.controlplane.identity.dto.AuthenticationTypes;
+import io.lisops.controlplane.identity.dto.IdentityDtos;
+import io.lisops.controlplane.identity.integration.BootstrapAdminRunner;
+import io.lisops.controlplane.identity.integration.LoginRateLimiter;
+import io.lisops.controlplane.identity.repository.IdentityManagementRepository;
+import io.lisops.controlplane.identity.repository.IdentityRepository;
+import io.lisops.controlplane.identity.service.AuthenticationService;
+import io.lisops.controlplane.identity.service.BootstrapAdminService;
+import io.lisops.controlplane.identity.service.IdentityManagementService;
+import io.lisops.controlplane.identity.service.SecurityAccess;
+import io.lisops.controlplane.identity.service.impl.AccessAudit;
+import io.lisops.controlplane.identity.service.impl.AuthenticationServiceImpl;
+import io.lisops.controlplane.identity.service.impl.BootstrapAdminServiceImpl;
+import io.lisops.controlplane.identity.service.impl.IdentityManagementServiceImpl;
+import io.lisops.controlplane.identity.service.impl.LoginDependencies;
+import io.lisops.controlplane.identity.service.impl.SecurityAccessImpl;
+import io.lisops.controlplane.identity.validation.LoginRejected;
+import io.lisops.controlplane.identity.validation.PasswordHasher;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.integration.DependencyProperties;
@@ -50,6 +65,9 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.*;
 
 /** 通过真实数据库与 Redis 验证身份初始化、锁定、权限变更和会话权威。 */
 class IdentityPersistenceIntegrationTest {
@@ -173,13 +191,13 @@ class IdentityPersistenceIntegrationTest {
         bootstrap();
         var authentication = context.getBean(AuthenticationService.class);
         for (int failure = 0; failure < 5; failure++) {
-            assertThrows(AuthenticationService.LoginRejected.class, () -> authentication.login(request("admin", "SYNTHETIC-wrong-password", "source")));
+            assertThrows(LoginRejected.class, () -> authentication.login(request("admin", "SYNTHETIC-wrong-password", "source")));
         }
         assertEquals(5, jdbc.queryForObject("SELECT login_failures FROM iam_users", Integer.class));
         assertEquals(clock.instant().plusSeconds(900), jdbc.queryForObject("SELECT locked_until FROM iam_users", java.sql.Timestamp.class).toInstant());
         clearLoginWindow("admin", "source");
         clock.advance(Duration.ofSeconds(899).plusMillis(999));
-        assertThrows(AuthenticationService.LoginRejected.class, () -> authentication.login(request("admin", PASSWORD, "source")));
+        assertThrows(LoginRejected.class, () -> authentication.login(request("admin", PASSWORD, "source")));
         clock.advance(Duration.ofMillis(1));
         assertNotNull(authentication.login(request("admin", PASSWORD, "source")).session());
         assertEquals(0, jdbc.queryForObject("SELECT login_failures FROM iam_users", Integer.class));
@@ -196,7 +214,7 @@ class IdentityPersistenceIntegrationTest {
         var reader = login("reader");
         attach(reader.session().token());
         var first = context.getBean(SecurityAccess.class);
-        var second = new SecurityAccess(sessions, new IdentityRepository(jdbc), recovery, context.getBean(AccessAudit.class), clock);
+        var second = new SecurityAccessImpl(sessions, new IdentityRepository(jdbc), recovery, context.getBean(AccessAudit.class), clock);
         assertDoesNotThrow(() -> first.requireAction("host:read"));
         assertDoesNotThrow(() -> second.requireAction("host:read"));
         attach(administrator.session().token());
@@ -242,7 +260,7 @@ class IdentityPersistenceIntegrationTest {
         String message = null;
         for (var submitted : List.of(request("missing", PASSWORD, "unknown"), request("admin", "SYNTHETIC-wrong-password", "wrong"),
                 request("disabled", PASSWORD, "disabled"))) {
-            var rejection = assertThrows(AuthenticationService.LoginRejected.class, () -> authentication.login(submitted));
+            var rejection = assertThrows(LoginRejected.class, () -> authentication.login(submitted));
             assertEquals("AUTH_FAILED", rejection.code());
             if (message == null) message = rejection.getMessage();
             else assertEquals(message, rejection.getMessage());
@@ -283,9 +301,9 @@ class IdentityPersistenceIntegrationTest {
         redis = realRedis();
         context.registerBean(SecurityRedis.class, () -> redis);
         context.registerBean(BrowserSessions.class, this::trackedSessions);
-        context.register(AuditWriter.class, PasswordHasher.class, IdentityRepository.class, LoginRateLimiter.class,
-                LoginDependencies.class, AuthenticationService.class, BootstrapAdminService.class, BootstrapAdminRunner.class, AccessAudit.class,
-                SecurityAccess.class, IdentityManagementRepository.class, IdentityManagementService.class);
+        context.register(AuditWriterImpl.class, PasswordHasher.class, IdentityRepository.class, LoginRateLimiter.class,
+                LoginDependencies.class, AuthenticationServiceImpl.class, BootstrapAdminServiceImpl.class, BootstrapAdminRunner.class, AccessAudit.class,
+                SecurityAccessImpl.class, IdentityManagementRepository.class, IdentityManagementServiceImpl.class);
         context.refresh();
     }
     /**
@@ -330,7 +348,7 @@ class IdentityPersistenceIntegrationTest {
      * @param username 符合平台账户编码约束的用户名
      * @return 真实认证服务签发的会话及当前认证主体
      */
-    private AuthenticationService.LoginResult login(String username) { return context.getBean(AuthenticationService.class).login(request(username, PASSWORD, username)); }
+    private AuthenticationTypes.LoginResult login(String username) { return context.getBean(AuthenticationService.class).login(request(username, PASSWORD, username)); }
     /**
      * 构造指定用户名、密码与来源的登录服务请求。
      *
@@ -339,7 +357,7 @@ class IdentityPersistenceIntegrationTest {
      * @param source 登录请求来源，用于独立的来源维度限流
      * @return 用例指定用户名、密码和来源的登录服务请求
      */
-    private static AuthenticationService.LoginIdentity request(String username, String password, String source) { return new AuthenticationService.LoginIdentity(username, password, source); }
+    private static AuthenticationTypes.LoginIdentity request(String username, String password, String source) { return new AuthenticationTypes.LoginIdentity(username, password, source); }
     /**
      * 将测试会话令牌放入 Cookie 并绑定到当前请求线程。
      *

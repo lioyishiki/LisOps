@@ -1,13 +1,23 @@
 package io.lisops.controlplane.alerts;
 
-import static org.assertj.core.api.Assertions.*;
-import static org.mockito.Mockito.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
-import io.lisops.controlplane.evidence.*;
-import io.lisops.controlplane.audit.AuditWriter;
-import io.lisops.controlplane.audit.HostOperationChangeWriter;
-import io.lisops.controlplane.identity.SecurityAccess;
+import io.lisops.controlplane.alerts.dto.AlertTypes;
+import io.lisops.controlplane.alerts.integration.AlertBroker;
+import io.lisops.controlplane.alerts.integration.AlertNotificationConsumer;
+import io.lisops.controlplane.alerts.repository.AlertOutboxRepository;
+import io.lisops.controlplane.alerts.repository.AlertRuleRepository;
+import io.lisops.controlplane.alerts.repository.AlertStateRepository;
+import io.lisops.controlplane.alerts.service.impl.AlertDeliveryServiceImpl;
+import io.lisops.controlplane.audit.dto.AuditTypes;
+import io.lisops.controlplane.audit.service.HostOperationChangeWriter;
+import io.lisops.controlplane.audit.service.impl.AuditWriterImpl;
+import io.lisops.controlplane.audit.service.impl.HostOperationChangeWriterImpl;
+import io.lisops.controlplane.evidence.dto.EvidenceTypes;
+import io.lisops.controlplane.evidence.repository.EvidenceRepository;
+import io.lisops.controlplane.evidence.service.impl.EvidenceRequestAuthorizer;
+import io.lisops.controlplane.identity.dto.IdentityDtos;
+import io.lisops.controlplane.identity.service.SecurityAccess;
 import io.lisops.foundation.http.ApiException;
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -20,14 +30,16 @@ import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.util.ReflectionTestUtils;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
+import org.springframework.transaction.support.TransactionTemplate;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 /** 真实PG隔离schema验证事务、attempt fence、inbox、TTL和双维配额；VM/MQ/MinIO不在本类范围。 */
 @EnabledIfEnvironmentVariable(named="LISOPS_TEST_DB_URL",matches=".+")
@@ -50,7 +62,7 @@ class AlertEvidencePersistenceIntegrationTest {
         var source=new DriverManagerDataSource(url+(url.contains("?")?"&":"?")+"currentSchema="+schema,username,password);
         jdbc=new JdbcTemplate(source); transactions=new TransactionTemplate(new DataSourceTransactionManager(source));
         clock=Clock.fixed(now,ZoneOffset.UTC); rules=new AlertRuleRepository(jdbc,json); states=new AlertStateRepository(jdbc,json);
-        access=mock(SecurityAccess.class); when(access.current()).thenReturn(new SecurityAccess.Principal(user,"synthetic-user",Set.of("evidence:read"),generation));
+        access=mock(SecurityAccess.class); when(access.current()).thenReturn(new IdentityDtos.Principal(user,"synthetic-user",Set.of("evidence:read"),generation));
         seed();
     }
     /** 只删除本测试自己生成的随机schema。 */
@@ -112,13 +124,13 @@ class AlertEvidencePersistenceIntegrationTest {
     }
     /** 真正Spring事务代理下拒绝/失败独立提交，外层业务回滚不会删除失败来源。 */
     @Test void failureChangeSurvivesOuterRollbackThroughTransactionProxy() {
-        var writer=new HostOperationChangeWriter(jdbc,json,access,new AuditWriter(jdbc,clock));
+        var writer=new HostOperationChangeWriterImpl(jdbc,json,access,new AuditWriterImpl(jdbc,clock));
         var factory=new ProxyFactory(writer);
         factory.addAdvice(new TransactionInterceptor(transactions.getTransactionManager(),new AnnotationTransactionAttributeSource()));
         var transactional=(HostOperationChangeWriter)factory.getProxy();
         assertThatThrownBy(()->transactions.executeWithoutResult(status->{
-            transactional.failed(new HostOperationChangeWriter.FailedChange(user,host,"host:update","DENIED"));
-            transactional.failed(new HostOperationChangeWriter.FailedChange(user,host,"alert-rule:update","FAILURE"));
+            transactional.failed(new AuditTypes.FailedChange(user,host,"host:update","DENIED"));
+            transactional.failed(new AuditTypes.FailedChange(user,host,"alert-rule:update","FAILURE"));
             throw new IllegalStateException("synthetic outer rollback");
         })).isInstanceOf(IllegalStateException.class);
         assertThat(jdbc.queryForList("SELECT outcome FROM host_operation_changes ORDER BY outcome",String.class)).containsExactly("DENIED","FAILURE");
@@ -135,7 +147,7 @@ class AlertEvidencePersistenceIntegrationTest {
         }
         assertThat(jdbc.queryForObject("SELECT manual_review FROM alert_outbox",Boolean.class)).isTrue();
         AlertOutboxRepository.Pending exhausted=transactions.execute(status->outbox.claim()); assertThat(exhausted).isNull();
-        var delivery=new AlertDeliveryService(jdbc,access,new AuditWriter(jdbc,clock));
+        var delivery=new AlertDeliveryServiceImpl(jdbc,access,new AuditWriterImpl(jdbc,clock));
         var retry=transactions.execute(status->delivery.retry(alert)); assertThat(retry.publishEvents()).isEqualTo(1); assertThat(retry.consumeEvents()).isZero();
         var next=transactions.execute(status->outbox.claim()); assertThat(next.eventId()).isEqualTo(event); assertThat(next.attemptNo()).isEqualTo(9);
         transactions.executeWithoutResult(status->{ outbox.started(next,new AlertBroker.Coordinates(UUID.randomUUID(),1)); outbox.completed(next,new AlertBroker.Outcome(true,false,true,"ACK_ROUTED")); });
@@ -154,7 +166,7 @@ class AlertEvidencePersistenceIntegrationTest {
         jdbc.update("UPDATE alert_consume_failures SET next_attempt_at=CURRENT_TIMESTAMP-interval '1 second'");
         assertThat((UUID)transactions.execute(status->ReflectionTestUtils.invokeMethod(consumer,"claimRetry"))).isNull();
         assertThat(jdbc.queryForObject("SELECT manual_review FROM alert_consume_failures",Boolean.class)).isTrue();
-        var delivery=new AlertDeliveryService(jdbc,access,new AuditWriter(jdbc,clock));
+        var delivery=new AlertDeliveryServiceImpl(jdbc,access,new AuditWriterImpl(jdbc,clock));
         assertThat(transactions.execute(status->delivery.retry(alert)).consumeEvents()).isEqualTo(1);
     }
     /** 超过三十天的未决意图继续保存并阻断新事件接收。 */

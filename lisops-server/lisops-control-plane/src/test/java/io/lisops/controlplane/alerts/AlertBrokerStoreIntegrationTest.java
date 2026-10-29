@@ -1,16 +1,14 @@
 package io.lisops.controlplane.alerts;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.Channel;
-import io.lisops.controlplane.evidence.EvidenceObjectStore;
+import io.lisops.controlplane.alerts.integration.AlertBroker;
+import io.lisops.controlplane.alerts.repository.AlertOutboxRepository;
+import io.lisops.controlplane.evidence.integration.EvidenceObjectStore;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.integration.DependencyProperties;
-import io.minio.DeleteBucketPolicyArgs;
 import io.minio.BucketExistsArgs;
+import io.minio.DeleteBucketPolicyArgs;
 import io.minio.MinioClient;
 import io.minio.SetBucketPolicyArgs;
 import io.minio.errors.ErrorResponseException;
@@ -26,6 +24,10 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /** 隔离真实RabbitMQ/MinIO短测，不启动平台或替代完整故障、容量与端到端验收。 */
 @EnabledIfEnvironmentVariable(named="LISOPS_TEST_ALERT_MQ_PORT",matches=".+")

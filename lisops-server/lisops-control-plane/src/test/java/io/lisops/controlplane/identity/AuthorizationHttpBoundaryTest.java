@@ -1,9 +1,15 @@
 package io.lisops.controlplane.identity;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
-
+import io.lisops.controlplane.identity.configuration.AuthorizationConfiguration;
+import io.lisops.controlplane.identity.controller.AuthenticationController;
+import io.lisops.controlplane.identity.controller.IdentityManagementController;
+import io.lisops.controlplane.identity.dto.IdentityDtos;
+import io.lisops.controlplane.identity.integration.AuthorizationInterceptor;
+import io.lisops.controlplane.identity.integration.LoginNonces;
+import io.lisops.controlplane.identity.service.AuthenticationService;
+import io.lisops.controlplane.identity.service.IdentityManagementService;
+import io.lisops.controlplane.identity.service.SecurityAccess;
+import io.lisops.controlplane.identity.service.SessionRevocationService;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.health.HealthController;
 import io.lisops.foundation.health.ReadinessState;
@@ -33,8 +39,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.boot.web.embedded.tomcat.TomcatServletWebServerFactory;
-import org.springframework.boot.web.servlet.context.AnnotationConfigServletWebServerApplicationContext;
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
+import org.springframework.boot.web.servlet.context.AnnotationConfigServletWebServerApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
@@ -44,6 +50,9 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.servlet.DispatcherServlet;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 /** 经真实 Tomcat 路由验证路径别名、浏览器证明与权限链不可绕过。 */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -78,7 +87,7 @@ class AuthorizationHttpBoundaryTest {
         when(access.current()).thenAnswer(invocation -> {
             var request = ((ServletRequestAttributes) RequestContextHolder.currentRequestAttributes()).getRequest();
             if (!COOKIE_TOKEN.equals(BrowserSessions.cookie(request, "lisops_local_session"))) throw BrowserSessions.anonymous();
-            return new SecurityAccess.Principal(USER, "operator", Set.of("identity:manage"), "current");
+            return new IdentityDtos.Principal(USER, "operator", Set.of("identity:manage"), "current");
         });
         doAnswer(invocation -> { access.current(); return null; }).when(access).requireAction(anyString());
         when(sessions.token(any())).thenAnswer(invocation -> BrowserSessions.cookie(invocation.getArgument(0), "lisops_local_session"));

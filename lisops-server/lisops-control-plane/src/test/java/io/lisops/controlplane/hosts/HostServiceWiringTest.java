@@ -7,8 +7,9 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import io.lisops.controlplane.audit.AuditWriter;
-import io.lisops.controlplane.audit.HostOperationChangeWriter;
+import io.lisops.controlplane.audit.service.AuditWriter;
+import io.lisops.controlplane.audit.service.impl.AuditWriterImpl;
+import io.lisops.controlplane.audit.service.HostOperationChangeWriter;
 import io.lisops.controlplane.hosts.dto.HostTypes;
 import io.lisops.controlplane.hosts.repository.HostGrantRepository;
 import io.lisops.controlplane.hosts.repository.HostGroupRepository;
@@ -19,7 +20,8 @@ import io.lisops.controlplane.hosts.service.HostService;
 import io.lisops.controlplane.hosts.service.impl.HostGrantServiceImpl;
 import io.lisops.controlplane.hosts.service.impl.HostGroupServiceImpl;
 import io.lisops.controlplane.hosts.service.impl.HostServiceImpl;
-import io.lisops.controlplane.identity.SecurityAccess;
+import io.lisops.controlplane.identity.service.SecurityAccess;
+import io.lisops.controlplane.identity.dto.IdentityDtos;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -62,7 +64,7 @@ class HostServiceWiringTest {
         assertThat(definitions.getAllValues()).extracting(TransactionDefinition::getName)
                 .containsExactly(HostServiceImpl.class.getName() + ".page", HostGroupServiceImpl.class.getName() + ".list",
                         HostGrantServiceImpl.class.getName() + ".list", HostGroupServiceImpl.class.getName() + ".delete",
-                        AuditWriter.class.getName() + ".event");
+                        AuditWriterImpl.class.getName() + ".event");
         assertThat(definitions.getAllValues()).extracting(TransactionDefinition::isReadOnly)
                 .containsExactly(true, true, true, false, false);
         assertThat(definitions.getAllValues()).extracting(TransactionDefinition::getPropagationBehavior)
@@ -85,11 +87,11 @@ class HostServiceWiringTest {
         context.registerBean(HostRepository.class, () -> mock(HostRepository.class));
         context.registerBean(HostGroupRepository.class, () -> mock(HostGroupRepository.class));
         context.registerBean(HostGrantRepository.class, () -> mock(HostGrantRepository.class));
-        context.registerBean(AuditWriter.class, () -> mock(AuditWriter.class));
+        context.registerBean(AuditWriter.class, () -> mock(AuditWriterImpl.class));
         context.registerBean(HostOperationChangeWriter.class, () -> mock(HostOperationChangeWriter.class));
         context.registerBean(SecurityAccess.class, () -> {
             SecurityAccess access = mock(SecurityAccess.class);
-            when(access.current()).thenReturn(new SecurityAccess.Principal(UUID.randomUUID(), "hosttester", Set.of(), "test-generation"));
+            when(access.current()).thenReturn(new IdentityDtos.Principal(UUID.randomUUID(), "hosttester", Set.of(), "test-generation"));
             when(access.visibleHostIds()).thenReturn(Set.of());
             return access;
         });

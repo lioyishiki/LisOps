@@ -1,14 +1,14 @@
 package io.lisops.controlplane.hosts.service.impl;
 
-import io.lisops.controlplane.audit.AuditWriter;
-import io.lisops.controlplane.audit.HostOperationChangeWriter;
+import io.lisops.controlplane.audit.service.AuditWriter;
+import io.lisops.controlplane.audit.service.HostOperationChangeWriter;
 import io.lisops.controlplane.hosts.dto.HostTypes;
 import io.lisops.controlplane.hosts.repository.HostGrantRepository;
 import io.lisops.controlplane.hosts.repository.HostGroupRepository;
 import io.lisops.controlplane.hosts.repository.HostRepository;
 import io.lisops.controlplane.hosts.service.HostService;
 import io.lisops.controlplane.hosts.validation.HostValidation;
-import io.lisops.controlplane.identity.SecurityAccess;
+import io.lisops.controlplane.identity.service.SecurityAccess;
 import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;

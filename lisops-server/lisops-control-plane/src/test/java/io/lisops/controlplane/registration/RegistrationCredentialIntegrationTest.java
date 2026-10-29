@@ -1,14 +1,16 @@
 package io.lisops.controlplane.registration;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
-
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
-import io.lisops.controlplane.audit.AuditWriter;
-import io.lisops.controlplane.identity.SecurityAccess;
+import io.lisops.controlplane.audit.service.impl.AuditWriterImpl;
+import io.lisops.controlplane.identity.dto.IdentityDtos;
+import io.lisops.controlplane.identity.service.SecurityAccess;
+import io.lisops.controlplane.registration.repository.RegistrationCredentialRepository;
+import io.lisops.controlplane.registration.service.RegistrationCredentialConsumer;
+import io.lisops.controlplane.registration.service.RegistrationCredentialService;
+import io.lisops.controlplane.registration.service.impl.RegistrationCredentialConsumerImpl;
+import io.lisops.controlplane.registration.service.impl.RegistrationCredentialServiceImpl;
+import io.lisops.controlplane.registration.validation.RegistrationCredentialParser;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.security.SecuritySecrets;
 import io.lisops.foundation.security.TrustedRecovery;
@@ -36,6 +38,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /** 验证一次性注册消费、撤销与审计在真实数据库中的并发和回滚约束。 */
 class RegistrationCredentialIntegrationTest {
@@ -96,10 +102,10 @@ class RegistrationCredentialIntegrationTest {
         when(recovery.current()).thenReturn(new TrustedRecovery.Current(generation, 1));
         context.registerBean(TrustedRecovery.class, () -> recovery);
         access = mock(SecurityAccess.class);
-        when(access.current()).thenReturn(new SecurityAccess.Principal(userId, "testuser", Set.of("credential:read", "credential:revoke"), generation));
+        when(access.current()).thenReturn(new IdentityDtos.Principal(userId, "testuser", Set.of("credential:read", "credential:revoke"), generation));
         context.registerBean(SecurityAccess.class, () -> access);
-        context.register(AuditWriter.class, RegistrationCredentialRepository.class, RegistrationCredentialConsumer.class,
-                RegistrationCredentialService.class);
+        context.register(AuditWriterImpl.class, RegistrationCredentialRepository.class, RegistrationCredentialConsumerImpl.class,
+                RegistrationCredentialServiceImpl.class);
         context.refresh();
     }
 

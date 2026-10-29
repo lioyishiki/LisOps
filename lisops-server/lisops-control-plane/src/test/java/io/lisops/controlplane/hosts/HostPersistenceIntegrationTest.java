@@ -1,5 +1,7 @@
 package io.lisops.controlplane.hosts;
 
+import io.lisops.controlplane.audit.service.impl.HostOperationChangeWriterImpl;
+import io.lisops.controlplane.audit.service.impl.AuditWriterImpl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -11,8 +13,8 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
-import io.lisops.controlplane.audit.AuditWriter;
-import io.lisops.controlplane.audit.HostOperationChangeWriter;
+import io.lisops.controlplane.audit.service.AuditWriter;
+import io.lisops.controlplane.audit.service.HostOperationChangeWriter;
 import io.lisops.controlplane.hosts.dto.HostTypes;
 import io.lisops.controlplane.hosts.repository.HostGrantRepository;
 import io.lisops.controlplane.hosts.repository.HostGroupRepository;
@@ -21,8 +23,9 @@ import io.lisops.controlplane.hosts.service.HostGroupService;
 import io.lisops.controlplane.hosts.service.HostService;
 import io.lisops.controlplane.hosts.service.impl.HostGroupServiceImpl;
 import io.lisops.controlplane.hosts.service.impl.HostServiceImpl;
-import io.lisops.controlplane.identity.IdentityActions;
-import io.lisops.controlplane.identity.SecurityAccess;
+import io.lisops.controlplane.identity.validation.IdentityActions;
+import io.lisops.controlplane.identity.service.SecurityAccess;
+import io.lisops.controlplane.identity.dto.IdentityDtos;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.security.SecuritySecrets;
 import java.sql.Connection;
@@ -238,15 +241,15 @@ class HostPersistenceIntegrationTest {
         context.registerBean(Clock.class, Clock::systemUTC);
         context.registerBean(ObjectMapper.class, () -> new ObjectMapper().findAndRegisterModules());
         SecurityAccess access = mock(SecurityAccess.class);
-        when(access.current()).thenReturn(new SecurityAccess.Principal(userId, "hosttester", IdentityActions.ALL, generation));
+        when(access.current()).thenReturn(new IdentityDtos.Principal(userId, "hosttester", IdentityActions.ALL, generation));
         when(access.visibleHostIds()).thenAnswer(invocation -> visible.get());
         doAnswer(invocation -> { requireVisible(Set.of(invocation.getArgument(0, UUID.class))); return null; })
                 .when(access).requireHost(any(UUID.class));
         doAnswer(invocation -> { requireVisible(invocation.getArgument(0)); return null; })
                 .when(access).requireHosts(anyCollection());
         context.registerBean(SecurityAccess.class, () -> access);
-        context.register(AuditWriter.class, HostRepository.class, HostGroupRepository.class, HostGrantRepository.class,
-                HostServiceImpl.class, HostGroupServiceImpl.class, HostOperationChangeWriter.class);
+        context.register(AuditWriterImpl.class, HostRepository.class, HostGroupRepository.class, HostGrantRepository.class,
+                HostServiceImpl.class, HostGroupServiceImpl.class, HostOperationChangeWriterImpl.class);
         context.refresh();
     }
 

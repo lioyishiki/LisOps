@@ -1,16 +1,15 @@
 package io.lisops.controlplane.audit;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
-
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.lisops.controlplane.identity.AccessAudit;
-import io.lisops.controlplane.identity.AuthorizationConfiguration;
-import io.lisops.controlplane.identity.AuthorizationInterceptor;
-import io.lisops.controlplane.identity.IdentityRepository;
-import io.lisops.controlplane.identity.SecurityAccess;
+import io.lisops.controlplane.audit.controller.AuditController;
+import io.lisops.controlplane.audit.dto.AuditEvent;
+import io.lisops.controlplane.audit.service.impl.AuditQueryServiceImpl;
+import io.lisops.controlplane.identity.configuration.AuthorizationConfiguration;
+import io.lisops.controlplane.identity.integration.AuthorizationInterceptor;
+import io.lisops.controlplane.identity.repository.IdentityRepository;
+import io.lisops.controlplane.identity.service.impl.AccessAudit;
+import io.lisops.controlplane.identity.service.impl.SecurityAccessImpl;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.http.ApiExceptionHandler;
 import io.lisops.foundation.http.TraceFilter;
@@ -52,6 +51,9 @@ import org.springframework.jdbc.core.RowMapper;
 import org.springframework.web.servlet.DispatcherServlet;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 /** 经真实 HTTP 路由验证审计导出的授权、分页、脱敏投影与响应头。 */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -281,8 +283,8 @@ class AuditExportHttpTest {
     /** 构造仅监听回环地址的真实 HTTP 测试容器与可控业务依赖。 */
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
-    @Import({AuditController.class, AuditQueryService.class, AuthorizationConfiguration.class,
-            AuthorizationInterceptor.class, SecurityAccess.class, ApiExceptionHandler.class})
+    @Import({AuditController.class, AuditQueryServiceImpl.class, AuthorizationConfiguration.class,
+            AuthorizationInterceptor.class, SecurityAccessImpl.class, ApiExceptionHandler.class})
     static class HttpConfiguration {
         /**
          * 创建仅监听回环地址的随机端口 Tomcat 测试服务。

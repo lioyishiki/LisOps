@@ -1,15 +1,23 @@
 package io.lisops.controlplane.metrics;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
-
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zaxxer.hikari.HikariDataSource;
-import io.lisops.controlplane.agents.AgentRouteVerifier;
-import io.lisops.controlplane.audit.HostOperationChangeWriter;
+import io.lisops.controlplane.agents.service.AgentRouteVerifier;
+import io.lisops.controlplane.audit.service.HostOperationChangeWriter;
+import io.lisops.controlplane.metrics.dto.MetricQueryTypes;
+import io.lisops.controlplane.metrics.dto.MetricRegistrationTypes;
+import io.lisops.controlplane.metrics.integration.VmMetricsClient;
+import io.lisops.controlplane.metrics.repository.MetricReceiptRepository;
+import io.lisops.controlplane.metrics.service.MetricDimensionRegistry;
+import io.lisops.controlplane.metrics.service.MetricDiscardService;
+import io.lisops.controlplane.metrics.service.MetricIngestionService;
+import io.lisops.controlplane.metrics.service.impl.MetricDimensionRegistryImpl;
+import io.lisops.controlplane.metrics.service.impl.MetricDiscardServiceImpl;
+import io.lisops.controlplane.metrics.service.impl.MetricIdentityGuard;
+import io.lisops.controlplane.metrics.service.impl.MetricIngestionServiceImpl;
+import io.lisops.controlplane.metrics.service.impl.MetricOriginVerifier;
+import io.lisops.controlplane.metrics.service.impl.MetricQualityJoiner;
+import io.lisops.controlplane.metrics.validation.MetricPointIdentity;
 import io.lisops.foundation.integration.DependencyProperties;
 import io.lisops.foundation.metrics.MetricCatalog;
 import io.lisops.foundation.metrics.MetricTypes;
@@ -18,10 +26,9 @@ import java.net.URI;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.List;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
@@ -38,6 +45,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /** 使用显式隔离 PG schema 和真实 VM 做开发自检，不证明长期容量或阶段验收。 */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -75,12 +87,12 @@ class MetricLedgerIntegrationTest {
         var routes=mock(AgentRouteVerifier.class); when(routes.current(any())).thenReturn(true);
         identities=new MetricIdentityGuard(jdbc,recovery,routes);
         var transactions=new TransactionTemplate(new DataSourceTransactionManager(source));
-        registry=new MetricDimensionRegistry(jdbc,transactions,identities,mock(HostOperationChangeWriter.class));
+        registry=new MetricDimensionRegistryImpl(jdbc,transactions,identities,mock(HostOperationChangeWriter.class));
         receipts=new MetricReceiptRepository(jdbc,transactions,registry,identities);
         var dependencies=new DependencyProperties(null,null,null,null,new DependencyProperties.Metrics(URI.create(System.getenv("LISOPS_METRICS_TEST_VM_ENDPOINT")),Duration.ofSeconds(2)),null);
         vm=new VmMetricsClient(dependencies,new ObjectMapper()); origins=new MetricOriginVerifier(vm);
-        ingestion=new MetricIngestionService(identities,receipts,vm,origins);
-        discards=new MetricDiscardService(jdbc,transactions,identities,new ObjectMapper());
+        ingestion=new MetricIngestionServiceImpl(identities,receipts,vm,origins);
+        discards=new MetricDiscardServiceImpl(jdbc,transactions,identities,new ObjectMapper());
     }
 
     /** 每例使用不同真实数据库身份；签名清单和 Redis 路由仅作为明确的外部权威 fixture。 */
@@ -256,8 +268,8 @@ class MetricLedgerIntegrationTest {
         List<MetricTypes.Ingest> backlogs=new ArrayList<>();
         for (int index=0;index<11;index++) {
             seedIdentity();
-            registry.register(host,new MetricDimensionRegistry.Register(agent,"mount","root","/","fixture-disk",null));
-            registry.register(host,new MetricDimensionRegistry.Register(agent,"device","aggregate","aggregate","fixture-network",null));
+            registry.register(host,new MetricRegistrationTypes.Register(agent,"mount","root","/","fixture-disk",null));
+            registry.register(host,new MetricRegistrationTypes.Register(agent,"device","aggregate","aggregate","fixture-network",null));
             backlogs.add(backlog());
         }
         long started=System.nanoTime();
@@ -360,7 +372,7 @@ class MetricLedgerIntegrationTest {
         var confirmed=receipts.find(receipt.point().key()).getFirst();
         assertThat(confirmed.status()).isEqualTo("CONFIRMED");
         assertThat(confirmed.firstReceivedAt()).isEqualTo(first);
-        var point=new MetricQueryService.ConfirmedPoint(series,receipt.point().collectedAt(),30,first,0,confirmed.firstConfirmedAt(),confirmed.quality());
+        var point=new MetricQueryTypes.ConfirmedPoint(series,receipt.point().collectedAt(),30,first,0,confirmed.firstConfirmedAt(),confirmed.quality());
         assertThat(point.realtimeEligible()).isFalse();
     }
 
@@ -444,11 +456,11 @@ class MetricLedgerIntegrationTest {
 
     /** 显式登记冻结 root 映射，重放允许、设备变更和测试根卷拒绝。 */
     @Test void finiteRegistrationRejectsMappingChangeAndTestRoot() {
-        var registration=new MetricDimensionRegistry.Register(agent,"mount","root","/","8:1",null);
+        var registration=new MetricRegistrationTypes.Register(agent,"mount","root","/","8:1",null);
         assertThat(registry.register(host,registration)).isEqualTo(registry.register(host,registration));
-        assertThatThrownBy(()->registry.register(host,new MetricDimensionRegistry.Register(agent,"mount","root","/","8:2",null)))
+        assertThatThrownBy(()->registry.register(host,new MetricRegistrationTypes.Register(agent,"mount","root","/","8:2",null)))
                 .isInstanceOf(io.lisops.foundation.http.ApiException.class);
-        assertThatThrownBy(()->registry.register(host,new MetricDimensionRegistry.Register(agent,"mount","ops_test","/","8:1",268435456L)))
+        assertThatThrownBy(()->registry.register(host,new MetricRegistrationTypes.Register(agent,"mount","ops_test","/","8:1",268435456L)))
                 .isInstanceOf(io.lisops.foundation.http.ApiException.class);
         assertThat(registry.budget(host,agent).perAgentSeries()).isEqualTo(5);
     }

@@ -1,9 +1,8 @@
 package io.lisops.controlplane.metrics;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.mock;
-
+import io.lisops.controlplane.metrics.repository.MetricReceiptRepository;
+import io.lisops.controlplane.metrics.service.MetricDimensionRegistry;
+import io.lisops.controlplane.metrics.service.impl.MetricIdentityGuard;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.persistence.SchemaMigrator;
 import java.sql.Connection;
@@ -22,6 +21,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 /** 以独立迁移、运行和旁观角色在真实 PostgreSQL 复验受限分区维护权限。 */
 @EnabledIfEnvironmentVariable(named="LISOPS_METRIC_PARTITION_TEST_JDBC_URL",matches="jdbc:postgresql:.*")
