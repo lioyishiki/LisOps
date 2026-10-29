@@ -5,20 +5,21 @@ import com.baomidou.mybatisplus.spring.MybatisSqlSessionFactoryBean;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import io.lisops.controlplane.audit.repository.AuditRepository;
 import io.lisops.controlplane.audit.service.AuditWriter;
 import io.lisops.controlplane.audit.service.HostOperationChangeWriter;
 import io.lisops.controlplane.audit.service.impl.AuditWriterImpl;
 import io.lisops.controlplane.audit.service.impl.HostOperationChangeWriterImpl;
-import io.lisops.controlplane.hosts.dto.HostTypes;
 import io.lisops.controlplane.configuration.ControlPlaneMybatisConfiguration;
+import io.lisops.controlplane.hosts.dto.HostTypes;
 import io.lisops.controlplane.hosts.repository.HostGrantRepository;
 import io.lisops.controlplane.hosts.repository.HostGroupRepository;
 import io.lisops.controlplane.hosts.repository.HostRepository;
-import io.lisops.controlplane.hosts.service.HostGroupService;
 import io.lisops.controlplane.hosts.service.HostGrantService;
+import io.lisops.controlplane.hosts.service.HostGroupService;
 import io.lisops.controlplane.hosts.service.HostService;
-import io.lisops.controlplane.hosts.service.impl.HostGroupServiceImpl;
 import io.lisops.controlplane.hosts.service.impl.HostGrantServiceImpl;
+import io.lisops.controlplane.hosts.service.impl.HostGroupServiceImpl;
 import io.lisops.controlplane.hosts.service.impl.HostServiceImpl;
 import io.lisops.controlplane.identity.dto.IdentityDtos;
 import io.lisops.controlplane.identity.service.SecurityAccess;
@@ -40,8 +41,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
-import org.flywaydb.core.Flyway;
 import org.apache.ibatis.session.SqlSessionFactory;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -320,7 +321,7 @@ class HostPersistenceIntegrationTest {
         doAnswer(invocation -> { requireVisible(invocation.getArgument(0)); return null; })
                 .when(access).requireHosts(anyCollection());
         context.registerBean(SecurityAccess.class, () -> access);
-        context.register(AuditWriterImpl.class, HostRepository.class, HostGroupRepository.class, HostGrantRepository.class,
+        context.register(AuditRepository.class,AuditWriterImpl.class, HostRepository.class, HostGroupRepository.class, HostGrantRepository.class,
                 HostServiceImpl.class, HostGroupServiceImpl.class, HostGrantServiceImpl.class, HostOperationChangeWriterImpl.class);
         context.refresh();
     }

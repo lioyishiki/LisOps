@@ -1,10 +1,15 @@
 package io.lisops.controlplane.audit;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lisops.controlplane.audit.controller.AuditController;
 import io.lisops.controlplane.audit.dto.AuditEvent;
+import io.lisops.controlplane.audit.dto.AuditSearch;
+import io.lisops.controlplane.audit.mapper.AuditMapper;
+import io.lisops.controlplane.audit.repository.AuditRepository;
 import io.lisops.controlplane.audit.service.impl.AuditQueryServiceImpl;
+import io.lisops.controlplane.configuration.ControlPlaneMybatisConfiguration;
 import io.lisops.controlplane.identity.configuration.AuthorizationConfiguration;
 import io.lisops.controlplane.identity.integration.AuthorizationInterceptor;
 import io.lisops.controlplane.identity.repository.IdentityRepository;
@@ -25,13 +30,12 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
-import java.sql.ResultSet;
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
@@ -48,8 +52,6 @@ import org.springframework.boot.web.servlet.context.AnnotationConfigServletWebSe
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
 import org.springframework.web.servlet.DispatcherServlet;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
@@ -70,7 +72,8 @@ class AuditExportHttpTest {
     private final ObjectMapper json = new ObjectMapper();
     private AnnotationConfigServletWebServerApplicationContext context;
     private URI base;
-    private JdbcTemplate jdbc;
+    private AuditMapper mapper;
+    private final MybatisConfiguration mappings=new MybatisConfiguration();
     private IdentityRepository identities;
     private BrowserSessions sessions;
 
@@ -78,7 +81,9 @@ class AuditExportHttpTest {
     @BeforeAll void startRealHttpRouting() {
         context = new AnnotationConfigServletWebServerApplicationContext(HttpConfiguration.class);
         base = URI.create("http://127.0.0.1:" + context.getWebServer().getPort());
-        jdbc = context.getBean(JdbcTemplate.class);
+        mapper = context.getBean(AuditMapper.class);
+        new ControlPlaneMybatisConfiguration().uuidTypeHandler().customize(mappings);
+        mappings.addMapper(AuditMapper.class);
         identities = context.getBean(IdentityRepository.class);
         sessions = context.getBean(BrowserSessions.class);
     }
@@ -92,7 +97,7 @@ class AuditExportHttpTest {
      * @throws Exception 模拟数据库行准备或真实 HTTP 审计请求执行失败
      */
     @BeforeEach void configureIdentityAndDatabaseBoundary() throws Exception {
-        reset(jdbc, identities, sessions, context.getBean(AccessAudit.class));
+        reset(mapper, identities, sessions, context.getBean(AccessAudit.class));
         when(sessions.token(any())).thenAnswer(call -> BrowserSessions.cookie(call.getArgument(0), "lisops_local_session"));
         when(sessions.subject(any())).thenAnswer(call -> {
             if (!SESSION_TOKEN.equals(call.getArgument(0))) throw BrowserSessions.anonymous();
@@ -102,10 +107,8 @@ class AuditExportHttpTest {
                 true, 0, 0, "current", 0, null));
         when(identities.sessionActive(any(), any())).thenReturn(true);
         when(identities.permissions(USER)).thenReturn(Set.of("audit:read"));
-        when(jdbc.queryForObject(anyString(), eq(Long.class), any(Object[].class))).thenReturn(201L);
-        ResultSet row = eventRow();
-        when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<AuditEvent>>any(), any(Object[].class)))
-                .thenAnswer(call -> List.of(call.<RowMapper<AuditEvent>>getArgument(1).mapRow(row, 0)));
+        when(mapper.count(any())).thenReturn(201L);
+        when(mapper.page(any())).thenReturn(List.of(eventRow()));
     }
 
     /**
@@ -162,7 +165,7 @@ class AuditExportHttpTest {
         assertEquals(403, denied.statusCode(), denied::body);
         assertEquals("FORBIDDEN", json.readTree(denied.body()).get("code").asText());
         assertTrue(denied.headers().firstValue("Content-Disposition").isEmpty());
-        verifyNoInteractions(jdbc);
+        verifyNoInteractions(mapper);
         verify(context.getBean(AccessAudit.class)).denied(USER, "audit:read", "action");
     }
 
@@ -174,7 +177,7 @@ class AuditExportHttpTest {
     @Test void anonymousRequestCannotExportOrReadDatabase() throws Exception {
         HttpResponse<String> denied = get("/api/v1/audit-events/export", null);
         assertEquals(401, denied.statusCode(), denied::body);
-        verifyNoInteractions(jdbc);
+        verifyNoInteractions(mapper);
     }
 
     /**
@@ -190,7 +193,7 @@ class AuditExportHttpTest {
         HttpResponse<String> rejected = get("/api/v1/audit-events/export?" + filter, SESSION_TOKEN);
         assertEquals(400, rejected.statusCode(), rejected::body);
         assertEquals("INVALID_ARGUMENT", json.readTree(rejected.body()).get("code").asText());
-        verifyNoInteractions(jdbc);
+        verifyNoInteractions(mapper);
     }
 
     /**
@@ -212,8 +215,7 @@ class AuditExportHttpTest {
      * @throws Exception 模拟数据库行准备或真实 HTTP 审计请求执行失败
      */
     @Test void emptyRequestedPageRetainsTotalAndRangeMetadata() throws Exception {
-        when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<AuditEvent>>any(), any(Object[].class)))
-                .thenReturn(List.of());
+        when(mapper.page(any())).thenReturn(List.of());
         HttpResponse<String> exported = get("/api/v1/audit-events/export?page=4&size=100", SESSION_TOKEN);
         assertEquals(200, exported.statusCode(), exported::body);
         JsonNode payload = json.readTree(exported.body()).get("data");
@@ -223,36 +225,39 @@ class AuditExportHttpTest {
         assertEquals(100, payload.get("size").asInt());
     }
 
-    /** 捕获 SQL 与绑定参数，核对白名单投影、组合过滤和分页上限。 */
+    /** 捕获真实 Mapper 参数，并解析生产映射核对白名单投影、组合过滤和分页上限。 */
     private void assertFilteredBoundedProjection() {
-        var sql = ArgumentCaptor.forClass(String.class);
-        var parameters = ArgumentCaptor.forClass(Object[].class);
-        verify(jdbc).query(sql.capture(), org.mockito.ArgumentMatchers.<RowMapper<AuditEvent>>any(), parameters.capture());
-        assertEquals("SELECT id,occurred_at,actor_id,action,target,outcome,trace_id,request_id FROM audit_events"
-                + " WHERE trace_id=? AND action=? AND outcome=? AND actor_id=? ORDER BY occurred_at DESC,id LIMIT ? OFFSET ?", sql.getValue());
-        assertArrayEquals(new Object[] {TRACE_ID, "host:update", "SUCCESS", USER.toString(), 1, 1}, parameters.getValue());
-        verify(jdbc).queryForObject(eq("SELECT count(*) FROM audit_events WHERE trace_id=? AND action=? AND outcome=? AND actor_id=?"),
-                eq(Long.class), eq(new Object[] {TRACE_ID, "host:update", "SUCCESS", USER.toString()}));
+        var search=ArgumentCaptor.forClass(AuditSearch.class);
+        verify(mapper).page(search.capture());
+        assertBoundSql("page",search.getValue(),"SELECT id,occurred_at,actor_id,action,target,outcome,trace_id,request_id FROM audit_events"
+                +" WHERE trace_id=? AND action=? AND outcome=? AND actor_id=? ORDER BY occurred_at DESC,id LIMIT ? OFFSET ?",
+                new Object[]{TRACE_ID,"host:update","SUCCESS",USER.toString(),1,1});
+        verify(mapper).count(search.capture());
+        assertBoundSql("count",search.getValue(),"SELECT count(*) FROM audit_events WHERE trace_id=? AND action=? AND outcome=? AND actor_id=?",
+                new Object[]{TRACE_ID,"host:update","SUCCESS",USER.toString()});
     }
 
     /**
-     * 构造含敏感标记的数据库事件行，检查映射不会公开内部摘要。
-     *
-     * @return 包含公开字段与敏感标记的可控审计数据库行
-     * @throws Exception 模拟数据库行准备或真实 HTTP 审计请求执行失败
+     * 从生产注解生成 BoundSql，参数值由 MyBatis MetaObject 读取，保持原 SQL 与绑定顺序断言。
+     * @param method 实际 Mapper 方法名
+     * @param search HTTP 过滤经过服务规范化后的参数
+     * @param expectedSql 原白名单投影和条件 SQL
+     * @param expectedParameters 按占位符顺序的原绑定值
      */
-    private static ResultSet eventRow() throws Exception {
-        ResultSet row = mock(ResultSet.class);
-        when(row.getObject("id", UUID.class)).thenReturn(EVENT);
-        when(row.getTimestamp("occurred_at")).thenReturn(Timestamp.from(Instant.parse("2026-01-01T00:00:00Z")));
-        when(row.getString("actor_id")).thenReturn(USER.toString());
-        when(row.getString("action")).thenReturn("host:update");
-        when(row.getString("target")).thenReturn("host/asset-1");
-        when(row.getString("outcome")).thenReturn("SUCCESS");
-        when(row.getString("trace_id")).thenReturn(TRACE_ID);
-        when(row.getString("request_id")).thenReturn("audit-source-request");
-        when(row.getString("event_hash")).thenReturn(SECRET_MARKER);
-        return row;
+    private void assertBoundSql(String method,AuditSearch search,String expectedSql,Object[] expectedParameters) {
+        var parameters=Map.of("search",search);
+        var sql=mappings.getMappedStatement(AuditMapper.class.getName()+"."+method).getBoundSql(parameters);
+        assertEquals(expectedSql,sql.getSql().replaceAll("\\s+"," ").trim());
+        var meta=mappings.newMetaObject(parameters);
+        assertArrayEquals(expectedParameters,sql.getParameterMappings().stream().map(binding->meta.getValue(binding.getProperty())).toArray());
+    }
+
+    /**
+     * 提供公开事件字段，内部哈希排除规则由真实 Mapper 的白名单投影断言覆盖。
+     * @return 不含内部摘要的公开审计事件
+     */
+    private static AuditEvent eventRow() {
+        return new AuditEvent(EVENT,Instant.parse("2026-01-01T00:00:00Z"),USER.toString(),"host:update","host/asset-1","SUCCESS",TRACE_ID,"audit-source-request");
     }
 
     /**
@@ -285,7 +290,7 @@ class AuditExportHttpTest {
     /** 构造仅监听回环地址的真实 HTTP 测试容器与可控业务依赖。 */
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
-    @Import({AuditController.class, AuditQueryServiceImpl.class, AuthorizationConfiguration.class,
+    @Import({AuditController.class, AuditQueryServiceImpl.class, AuditRepository.class, AuthorizationConfiguration.class,
             AuthorizationInterceptor.class, SecurityAccessImpl.class, ApiExceptionHandler.class, TracingConfiguration.class, TracePropagation.class})
     static class HttpConfiguration {
         /**
@@ -342,11 +347,11 @@ class AuditExportHttpTest {
             return new BrowserBoundaryFilter(properties, runtime, resolver);
         }
         /**
-         * 提供可捕获查询语句和参数的模拟 JDBC 边界。
+         * 提供可捕获规范参数并由生产映射核验 SQL 的模拟 Mapper 边界。
          *
-         * @return 用于捕获查询 SQL 与参数的模拟 JDBC 边界
+         * @return 用于捕获实际 SQL 绑定参数的模拟 Mapper 边界
          */
-        @Bean JdbcTemplate jdbcTemplate() { return mock(JdbcTemplate.class); }
+        @Bean AuditMapper auditMapper() { return mock(AuditMapper.class); }
         /**
          * 提供可逐用例调整的数据库认证权威替身。
          *

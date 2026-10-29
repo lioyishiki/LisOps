@@ -2,12 +2,12 @@ package io.lisops.controlplane.audit.integration;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lisops.controlplane.audit.dto.AuditTypes;
+import io.lisops.controlplane.audit.repository.AuditRepository;
 import io.lisops.controlplane.audit.service.HostOperationChangeWriter;
 import jakarta.servlet.FilterChain;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -20,16 +20,16 @@ import static org.mockito.Mockito.verifyNoInteractions;
 class HostOperationFailureFilterTest {
     private final UUID actor=UUID.fromString("11111111-1111-4111-8111-111111111111");
     private final UUID host=UUID.fromString("22222222-2222-4222-8222-222222222222");
-    private final JdbcTemplate jdbc=mock(JdbcTemplate.class);
+    private final AuditRepository repository=mock(AuditRepository.class);
     private final HostOperationChangeWriter changes=mock(HostOperationChangeWriter.class);
-    private final HostOperationFailureFilter filter=new HostOperationFailureFilter(new HostOperationFailureTargets(jdbc,new ObjectMapper()),changes);
+    private final HostOperationFailureFilter filter=new HostOperationFailureFilter(new HostOperationFailureTargets(repository,new ObjectMapper()),changes);
 
     /** 先认证后拒绝的资产修改保存DENIED，原文不会进入类型化事实。 */
     @Test void deniedHostWriteKeepsAuthenticatedActorAndActualTarget() throws Exception {
         var request=request("PUT","/api/v1/hosts/"+host,"{\"password\":\"synthetic-only\"}");
         filter.doFilter(request,new MockHttpServletResponse(),failure(403));
         verify(changes).failed(new AuditTypes.FailedChange(actor,host,"host:update","DENIED"));
-        verifyNoInteractions(jdbc);
+        verifyNoInteractions(repository);
     }
 
     /** 动作权限拦截未读取正文时，仍能有界识别规则实际指向的hostId。 */

@@ -2,17 +2,19 @@ package io.lisops.controlplane.registration;
 
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import io.lisops.controlplane.audit.mapper.AuditMapper;
+import io.lisops.controlplane.audit.repository.AuditRepository;
 import io.lisops.controlplane.audit.service.impl.AuditWriterImpl;
 import io.lisops.controlplane.identity.dto.IdentityDtos;
 import io.lisops.controlplane.identity.service.SecurityAccess;
-import io.lisops.controlplane.registration.repository.RegistrationCredentialRepository;
 import io.lisops.controlplane.registration.mapper.RegistrationCredentialMapper;
-import io.lisops.controlplane.support.MybatisPersistenceTestSupport;
+import io.lisops.controlplane.registration.repository.RegistrationCredentialRepository;
 import io.lisops.controlplane.registration.service.RegistrationCredentialConsumer;
 import io.lisops.controlplane.registration.service.RegistrationCredentialService;
 import io.lisops.controlplane.registration.service.impl.RegistrationCredentialConsumerImpl;
 import io.lisops.controlplane.registration.service.impl.RegistrationCredentialServiceImpl;
 import io.lisops.controlplane.registration.validation.RegistrationCredentialParser;
+import io.lisops.controlplane.support.MybatisPersistenceTestSupport;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.security.SecuritySecrets;
 import io.lisops.foundation.security.TrustedRecovery;
@@ -99,8 +101,9 @@ class RegistrationCredentialIntegrationTest {
                 "isolated-role", java.util.Map.of("lisops.role", "control-plane")));
         context.register(TransactionConfiguration.class);
         context.registerBean(JdbcTemplate.class, () -> jdbc);
-        var mappings=MybatisPersistenceTestSupport.sqlSession(runtime,RegistrationCredentialMapper.class);
+        var mappings=MybatisPersistenceTestSupport.sqlSession(runtime,RegistrationCredentialMapper.class,AuditMapper.class);
         context.registerBean(RegistrationCredentialMapper.class, () -> mappings.getMapper(RegistrationCredentialMapper.class));
+        context.registerBean(AuditMapper.class, () -> mappings.getMapper(AuditMapper.class));
         context.registerBean(Clock.class, () -> Clock.fixed(now, ZoneOffset.UTC));
         var recovery = mock(TrustedRecovery.class);
         when(recovery.current()).thenReturn(new TrustedRecovery.Current(generation, 1));
@@ -108,7 +111,7 @@ class RegistrationCredentialIntegrationTest {
         access = mock(SecurityAccess.class);
         when(access.current()).thenReturn(new IdentityDtos.Principal(userId, "testuser", Set.of("credential:read", "credential:revoke"), generation));
         context.registerBean(SecurityAccess.class, () -> access);
-        context.register(AuditWriterImpl.class, RegistrationCredentialRepository.class, RegistrationCredentialConsumerImpl.class,
+        context.register(AuditRepository.class,AuditWriterImpl.class, RegistrationCredentialRepository.class, RegistrationCredentialConsumerImpl.class,
                 RegistrationCredentialServiceImpl.class);
         context.refresh();
     }

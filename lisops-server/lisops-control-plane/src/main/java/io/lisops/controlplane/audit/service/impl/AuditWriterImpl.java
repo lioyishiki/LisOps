@@ -1,18 +1,18 @@
 package io.lisops.controlplane.audit.service.impl;
 
+import io.lisops.controlplane.audit.dto.AuditEventInsert;
+import io.lisops.controlplane.audit.repository.AuditRepository;
 import io.lisops.controlplane.audit.service.AuditWriter;
 import io.lisops.foundation.http.RequestContext;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
 import java.util.Set;
 import java.util.UUID;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,17 +20,17 @@ import org.springframework.transaction.annotation.Transactional;
 /** 以业务事务或独立拒绝事务写入只包含标识符的审计事件。 */
 @Service("auditWriter")
 public class AuditWriterImpl implements AuditWriter {
-    private final JdbcTemplate jdbc;
+    private final AuditRepository repository;
     private final Clock clock;
 
     /**
-     * 注入事务 JDBC 与 UTC 时钟，使事件和业务提交使用同一连接权威。
+     * 注入事务仓储与 UTC 时钟，使事件和业务提交使用同一连接权威。
      *
-     * @param jdbc 参与当前业务事务的 JDBC 数据库访问入口
+     * @param repository 参与当前业务事务的审计仓储
      * @param clock 统一提供当前时刻的可替换时钟
      */
-    public AuditWriterImpl(JdbcTemplate jdbc, Clock clock) {
-        this.jdbc = jdbc;
+    public AuditWriterImpl(AuditRepository repository, Clock clock) {
+        this.repository = repository;
         this.clock = clock;
     }
 
@@ -77,10 +77,7 @@ public class AuditWriterImpl implements AuditWriter {
         String requestId = context == null ? UUID.randomUUID().toString() : context.requestId();
         String canonical = String.join("\n", id.toString(), occurredAt.toString(), actorId, action,
                 target, outcome, traceId, requestId);
-        jdbc.update("""
-                INSERT INTO audit_events(id,occurred_at,actor_id,action,target,outcome,trace_id,request_id,event_hash)
-                VALUES (?,?,?,?,?,?,?,?,?)
-                """, id, Timestamp.from(occurredAt), actorId, action, target, outcome, traceId, requestId, digest(canonical));
+        repository.insert(new AuditEventInsert(id,occurredAt,actorId,action,target,outcome,traceId,requestId,digest(canonical)));
     }
 
     /**

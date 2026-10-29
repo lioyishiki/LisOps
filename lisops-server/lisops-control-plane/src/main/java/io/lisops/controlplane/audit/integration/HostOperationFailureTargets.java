@@ -5,13 +5,15 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.lisops.controlplane.audit.repository.AuditRepository;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
-import org.springframework.jdbc.core.JdbcTemplate;
+import java.util.stream.StreamSupport;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
 import org.springframework.web.util.ContentCachingRequestWrapper;
 
@@ -20,16 +22,16 @@ import org.springframework.web.util.ContentCachingRequestWrapper;
 public final class HostOperationFailureTargets {
     private static final Pattern HOST=Pattern.compile("/api/v1/hosts/([a-fA-F0-9-]{36})(/metrics/registrations)?");
     private static final Pattern RULE=Pattern.compile("/api/v1/alert-rules/([a-fA-F0-9-]{36})");
-    private final JdbcTemplate jdbc;
+    private final AuditRepository repository;
     private final ObjectMapper json;
 
     /**
      * 复用数据库与严格JSON策略，失败正文只能在内存中短暂识别目标。
-     * @param jdbc 已有规则的主机关联权威
+     * @param repository 已有规则的主机关联权威
      * @param json 平台JSON编码器
      */
-    public HostOperationFailureTargets(JdbcTemplate jdbc,ObjectMapper json) {
-        this.jdbc=jdbc;
+    public HostOperationFailureTargets(AuditRepository repository,ObjectMapper json) {
+        this.repository=repository;
         this.json=json.copy().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
                 .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     }
@@ -51,7 +53,7 @@ public final class HostOperationFailureTargets {
      * @param request 已缓存至多64KiB的失败请求
      * @return 固定动作及最多100个明确主机标识
      * @throws IOException 读取尚未被MVC消费的有界正文失败
-     * @throws org.springframework.dao.DataAccessException 读取现存规则对应的真实主机失败
+     * @throws DataAccessException 读取现存规则对应的真实主机失败
      */
     public Target target(ContentCachingRequestWrapper request) throws IOException {
         String path=request.getRequestURI();
@@ -63,7 +65,7 @@ public final class HostOperationFailureTargets {
         if (path.equals("/api/v1/alert-rules") && request.getMethod().equals("POST"))
             return new Target("alert-rule:create",ids(List.of(body.path("hostId").asText())));
         if (path.equals("/api/v1/hosts/batch-group") && body.path("hosts").isArray() && body.path("hosts").size()<=100)
-            return new Target("host:assign-group",ids(java.util.stream.StreamSupport.stream(body.path("hosts").spliterator(),false)
+            return new Target("host:assign-group",ids(StreamSupport.stream(body.path("hosts").spliterator(),false)
                     .map(entry->entry.path("id").asText()).toList()));
         return new Target("host:update",List.of());
     }
@@ -85,12 +87,12 @@ public final class HostOperationFailureTargets {
      * @param method 请求方法
      * @param ruleId 路由规则标识
      * @return 实际所属主机，未知规则为空
-     * @throws org.springframework.dao.DataAccessException 读取现存规则对应的真实主机失败
+     * @throws DataAccessException 读取现存规则对应的真实主机失败
      */
     private Target ruleTarget(String method,String ruleId) {
         var ids=ids(List.of(ruleId));
         if (ids.isEmpty() || !Set.of("PUT","DELETE").contains(method)) return new Target("alert-rule:update",List.of());
-        var hosts=jdbc.query("SELECT host_id FROM alert_rules WHERE id=?",(row,index)->row.getObject("host_id",UUID.class),ids.getFirst());
+        var hosts=repository.ruleHosts(ids.getFirst());
         return new Target(method.equals("DELETE")?"alert-rule:delete":"alert-rule:update",hosts);
     }
 

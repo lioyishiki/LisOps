@@ -3,37 +3,39 @@ package io.lisops.controlplane.alerts;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import io.lisops.controlplane.alerts.dto.AlertTypes;
-import io.lisops.controlplane.alerts.mapper.AlertRuleMapper;
-import io.lisops.controlplane.alerts.mapper.AlertStateMapper;
-import io.lisops.controlplane.alerts.mapper.AlertOutboxMapper;
-import io.lisops.controlplane.alerts.mapper.AlertNotificationMapper;
-import io.lisops.controlplane.alerts.mapper.AlertDeliveryMapper;
-import io.lisops.controlplane.alerts.mapper.AlertQueryMapper;
-import io.lisops.controlplane.alerts.repository.AlertNotificationRepository;
-import io.lisops.controlplane.alerts.repository.AlertDeliveryRepository;
-import io.lisops.controlplane.evidence.mapper.EvidenceMapper;
-import io.lisops.controlplane.evidence.mapper.EvidenceAuthorizationMapper;
-import io.lisops.controlplane.support.MybatisPersistenceTestSupport;
-import org.mybatis.spring.SqlSessionTemplate;
-import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import io.lisops.controlplane.alerts.integration.AlertBroker;
 import io.lisops.controlplane.alerts.integration.AlertNotificationConsumer;
+import io.lisops.controlplane.alerts.mapper.AlertDeliveryMapper;
+import io.lisops.controlplane.alerts.mapper.AlertNotificationMapper;
+import io.lisops.controlplane.alerts.mapper.AlertOutboxMapper;
+import io.lisops.controlplane.alerts.mapper.AlertQueryMapper;
+import io.lisops.controlplane.alerts.mapper.AlertRuleMapper;
+import io.lisops.controlplane.alerts.mapper.AlertStateMapper;
+import io.lisops.controlplane.alerts.repository.AlertDeliveryRepository;
+import io.lisops.controlplane.alerts.repository.AlertNotificationRepository;
 import io.lisops.controlplane.alerts.repository.AlertOutboxRepository;
 import io.lisops.controlplane.alerts.repository.AlertRuleRepository;
 import io.lisops.controlplane.alerts.repository.AlertStateRepository;
 import io.lisops.controlplane.alerts.service.impl.AlertDeliveryServiceImpl;
 import io.lisops.controlplane.alerts.service.impl.AlertQueryServiceImpl;
 import io.lisops.controlplane.alerts.validation.ThresholdWindow;
-import io.lisops.controlplane.audit.service.AuditWriter;
+import io.lisops.controlplane.audit.dto.AuditQuery;
 import io.lisops.controlplane.audit.dto.AuditTypes;
+import io.lisops.controlplane.audit.mapper.AuditMapper;
+import io.lisops.controlplane.audit.repository.AuditRepository;
+import io.lisops.controlplane.audit.service.AuditWriter;
 import io.lisops.controlplane.audit.service.HostOperationChangeWriter;
+import io.lisops.controlplane.audit.service.impl.AuditQueryServiceImpl;
 import io.lisops.controlplane.audit.service.impl.AuditWriterImpl;
 import io.lisops.controlplane.audit.service.impl.HostOperationChangeWriterImpl;
 import io.lisops.controlplane.evidence.dto.EvidenceTypes;
+import io.lisops.controlplane.evidence.mapper.EvidenceAuthorizationMapper;
+import io.lisops.controlplane.evidence.mapper.EvidenceMapper;
 import io.lisops.controlplane.evidence.repository.EvidenceRepository;
 import io.lisops.controlplane.evidence.service.impl.EvidenceRequestAuthorizer;
 import io.lisops.controlplane.identity.dto.IdentityDtos;
 import io.lisops.controlplane.identity.service.SecurityAccess;
+import io.lisops.controlplane.support.MybatisPersistenceTestSupport;
 import io.lisops.foundation.http.ApiException;
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -46,6 +48,8 @@ import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -142,7 +146,7 @@ class AlertEvidencePersistenceIntegrationTest {
     }
     /** 真正Spring事务代理下拒绝/失败独立提交，外层业务回滚不会删除失败来源。 */
     @Test void failureChangeSurvivesOuterRollbackThroughTransactionProxy() {
-        var writer=new HostOperationChangeWriterImpl(jdbc,json,access,new AuditWriterImpl(jdbc,clock));
+        var writer=new HostOperationChangeWriterImpl(new AuditRepository(mapper(AuditMapper.class)),json,access,new AuditWriterImpl(new AuditRepository(mapper(AuditMapper.class)),clock));
         var factory=new ProxyFactory(writer);
         factory.addAdvice(new TransactionInterceptor(transactions.getTransactionManager(),new AnnotationTransactionAttributeSource()));
         var transactional=(HostOperationChangeWriter)factory.getProxy();
@@ -165,11 +169,15 @@ class AlertEvidencePersistenceIntegrationTest {
         }
         assertThat(jdbc.queryForObject("SELECT manual_review FROM alert_outbox",Boolean.class)).isTrue();
         AlertOutboxRepository.Pending exhausted=transactions.execute(status->outbox.claim()); assertThat(exhausted).isNull();
-        var delivery=new AlertDeliveryServiceImpl(new AlertDeliveryRepository(mapper(AlertDeliveryMapper.class)),access,new AuditWriterImpl(jdbc,clock));
+        var delivery=new AlertDeliveryServiceImpl(new AlertDeliveryRepository(mapper(AlertDeliveryMapper.class)),access,new AuditWriterImpl(new AuditRepository(mapper(AuditMapper.class)),clock));
         var retry=transactions.execute(status->delivery.retry(alert)); assertThat(retry.publishEvents()).isEqualTo(1); assertThat(retry.consumeEvents()).isZero();
         var next=transactions.execute(status->outbox.claim()); assertThat(next.eventId()).isEqualTo(event); assertThat(next.attemptNo()).isEqualTo(9);
         transactions.executeWithoutResult(status->{ outbox.started(next,new AlertBroker.Coordinates(UUID.randomUUID(),1)); outbox.completed(next,new AlertBroker.Outcome(true,false,true,"ACK_ROUTED")); });
         assertThat(count("alert_publish_attempts")).isEqualTo(9); assertThat(count("audit_events")).isEqualTo(1);
+        var audit=new AuditQueryServiceImpl(new AuditRepository(mapper(AuditMapper.class)));
+        var page=transactions.execute(status->audit.list(new AuditQuery(1,10,null,"alert:delivery-retry","SUCCESS",user)));
+        assertThat(page.total()).isEqualTo(1); assertThat(page.items()).hasSize(1);
+        assertThat(page.items().getFirst().actorId()).isEqualTo(user.toString());
     }
     /** 消费重试领取前持久计数，连续崩溃最多五次后转人工且不会无限重投。 */
     @Test void crashedConsumptionAttemptsExhaustPersistentBudget() {
@@ -185,7 +193,7 @@ class AlertEvidencePersistenceIntegrationTest {
         UUID exhausted=transactions.execute(status->notifications.claimRetry());
         assertThat(exhausted).isNull();
         assertThat(jdbc.queryForObject("SELECT manual_review FROM alert_consume_failures",Boolean.class)).isTrue();
-        var delivery=new AlertDeliveryServiceImpl(new AlertDeliveryRepository(mapper(AlertDeliveryMapper.class)),access,new AuditWriterImpl(jdbc,clock));
+        var delivery=new AlertDeliveryServiceImpl(new AlertDeliveryRepository(mapper(AlertDeliveryMapper.class)),access,new AuditWriterImpl(new AuditRepository(mapper(AuditMapper.class)),clock));
         assertThat(transactions.execute(status->delivery.retry(alert)).consumeEvents()).isEqualTo(1);
     }
     /** 超过三十天的未决意图继续保存并阻断新事件接收。 */

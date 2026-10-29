@@ -1,8 +1,13 @@
 package io.lisops.controlplane.recovery.tool;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
 import com.fasterxml.jackson.databind.JsonNode;
+import io.lisops.controlplane.audit.mapper.AuditMapper;
+import io.lisops.controlplane.audit.repository.AuditRepository;
 import io.lisops.controlplane.audit.service.AuditWriter;
 import io.lisops.controlplane.audit.service.impl.AuditWriterImpl;
+import io.lisops.controlplane.configuration.ControlPlaneMybatisConfiguration;
 import io.lisops.controlplane.identity.validation.PasswordHasher;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -11,8 +16,12 @@ import java.time.Clock;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
+import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.transaction.managed.ManagedTransactionFactory;
+import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 
@@ -373,9 +382,20 @@ final class RecoveryDatabase {
      * 为当前恢复连接创建 UTC 审计写入器，审计随恢复事务一起提交。
      *
      * @param jdbc 参与当前业务事务的 JDBC 数据库访问入口
-     * @return 使用当前恢复 JDBC 连接和 UTC 时钟的审计写入器
+     * @return 使用当前恢复连接且不主动提交、回滚或关闭连接的审计写入器
      */
-    private static AuditWriter audit(JdbcTemplate jdbc) { return new AuditWriterImpl(jdbc, Clock.systemUTC()); }
+    private static AuditWriter audit(JdbcTemplate jdbc) {
+        var transactions=new ManagedTransactionFactory();
+        var properties=new Properties(); properties.setProperty("closeConnection","false");
+        transactions.setProperties(properties);
+        var configuration=new MybatisConfiguration();
+        new ControlPlaneMybatisConfiguration().uuidTypeHandler().customize(configuration);
+        configuration.setEnvironment(new Environment("external-recovery",transactions,jdbc.getDataSource()));
+        configuration.addMapper(AuditMapper.class);
+        var sessions=new SqlSessionTemplate(new MybatisSqlSessionFactoryBuilder().build(configuration));
+        // ManagedTransaction 的 commit/rollback 均不触碰外部恢复连接，最终裁决仍属于调用者。
+        return new AuditWriterImpl(new AuditRepository(sessions.getMapper(AuditMapper.class)),Clock.systemUTC());
+    }
     /**
      * 组合清单与账户标识，使重新证明审计可关联到签名恢复范围。
      *
