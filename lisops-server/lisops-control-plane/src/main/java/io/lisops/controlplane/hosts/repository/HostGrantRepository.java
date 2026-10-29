@@ -1,5 +1,7 @@
-package io.lisops.controlplane.hosts;
+package io.lisops.controlplane.hosts.repository;
 
+import io.lisops.controlplane.hosts.dto.HostTypes;
+import io.lisops.controlplane.hosts.validation.HostValidation;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.List;
@@ -11,7 +13,7 @@ import org.springframework.stereotype.Repository;
 
 /** 持久化当前恢复代际的主机授权，并推进受影响账户的权限版本。 */
 @Repository
-class HostGrantRepository {
+public class HostGrantRepository {
     private final NamedParameterJdbcTemplate jdbc;
 
     /**
@@ -28,7 +30,7 @@ class HostGrantRepository {
      * @param generation 目标身份或证明绑定的恢复代际
      * @return 当前代际主机授权列表；未授予任何目标时为空列表
      */
-    List<HostTypes.Grant> list(UUID hostId, String generation) {
+    public List<HostTypes.Grant> list(UUID hostId, String generation) {
         return jdbc.query("SELECT id,host_id,user_id,role_id,created_by,created_at FROM host_grants"
                 + " WHERE host_id=:hostId AND recovery_generation=:generation ORDER BY created_at,id",
                 new MapSqlParameterSource("hostId", hostId).addValue("generation", generation), HostGrantRepository::grant);
@@ -40,7 +42,7 @@ class HostGrantRepository {
      * @param grant 当前代际下用户或角色拥有的主机授权记录
      * @param generation 目标身份或证明绑定的恢复代际
      */
-    void insert(HostTypes.Grant grant, String generation) {
+    public void insert(HostTypes.Grant grant, String generation) {
         jdbc.update("INSERT INTO host_grants(id,host_id,user_id,role_id,recovery_generation,created_by)"
                 + " VALUES(:id,:hostId,:userId,:roleId,:generation,:actorId)",
                 new MapSqlParameterSource("id", grant.id()).addValue("hostId", grant.hostId())
@@ -55,7 +57,7 @@ class HostGrantRepository {
      * @param generation 目标身份或证明绑定的恢复代际
      * @throws io.lisops.foundation.http.ApiException 目标授权不存在或不属于当前恢复代际
      */
-    void delete(UUID grantId, String generation) {
+    public void delete(UUID grantId, String generation) {
         int changed = jdbc.update("DELETE FROM host_grants WHERE id=:id AND recovery_generation=:generation",
                 new MapSqlParameterSource("id", grantId).addValue("generation", generation));
         if (changed != 1) throw HostValidation.missing();
@@ -68,7 +70,7 @@ class HostGrantRepository {
      * @param generation 目标身份或证明绑定的恢复代际
      * @throws io.lisops.foundation.http.ApiException 授权目标用户或角色不存在，或目标类型没有严格二选一
      */
-    void validateTarget(HostTypes.GrantCreate request, String generation) {
+    public void validateTarget(HostTypes.GrantCreate request, String generation) {
         if ((request.userId() == null) == (request.roleId() == null)) throw HostValidation.invalid();
         boolean userGrant = request.userId() != null;
         String query = userGrant ? "SELECT COUNT(*) FROM iam_users WHERE id=:id AND enabled=TRUE AND recovery_generation=:generation"
@@ -83,7 +85,7 @@ class HostGrantRepository {
      *
      * @param grant 当前代际下用户或角色拥有的主机授权记录
      */
-    void advancePermissions(HostTypes.Grant grant) {
+    public void advancePermissions(HostTypes.Grant grant) {
         String where = grant.userId() != null ? "id=:id"
                 : "id IN (SELECT user_id FROM iam_user_roles WHERE role_id=:id)";
         jdbc.update("UPDATE iam_users SET permission_version=permission_version+1,updated_at=CURRENT_TIMESTAMP WHERE " + where,

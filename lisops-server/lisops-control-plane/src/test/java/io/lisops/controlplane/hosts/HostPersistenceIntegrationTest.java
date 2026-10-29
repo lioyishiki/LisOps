@@ -12,6 +12,15 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import io.lisops.controlplane.audit.AuditWriter;
+import io.lisops.controlplane.audit.HostOperationChangeWriter;
+import io.lisops.controlplane.hosts.dto.HostTypes;
+import io.lisops.controlplane.hosts.repository.HostGrantRepository;
+import io.lisops.controlplane.hosts.repository.HostGroupRepository;
+import io.lisops.controlplane.hosts.repository.HostRepository;
+import io.lisops.controlplane.hosts.service.HostGroupService;
+import io.lisops.controlplane.hosts.service.HostService;
+import io.lisops.controlplane.hosts.service.impl.HostGroupServiceImpl;
+import io.lisops.controlplane.hosts.service.impl.HostServiceImpl;
 import io.lisops.controlplane.identity.IdentityActions;
 import io.lisops.controlplane.identity.SecurityAccess;
 import io.lisops.foundation.http.ApiException;
@@ -227,6 +236,7 @@ class HostPersistenceIntegrationTest {
         context.register(TransactionConfiguration.class);
         context.registerBean(JdbcTemplate.class, () -> jdbc);
         context.registerBean(Clock.class, Clock::systemUTC);
+        context.registerBean(ObjectMapper.class, () -> new ObjectMapper().findAndRegisterModules());
         SecurityAccess access = mock(SecurityAccess.class);
         when(access.current()).thenReturn(new SecurityAccess.Principal(userId, "hosttester", IdentityActions.ALL, generation));
         when(access.visibleHostIds()).thenAnswer(invocation -> visible.get());
@@ -236,7 +246,7 @@ class HostPersistenceIntegrationTest {
                 .when(access).requireHosts(anyCollection());
         context.registerBean(SecurityAccess.class, () -> access);
         context.register(AuditWriter.class, HostRepository.class, HostGroupRepository.class, HostGrantRepository.class,
-                HostService.class, HostGroupService.class);
+                HostServiceImpl.class, HostGroupServiceImpl.class, HostOperationChangeWriter.class);
         context.refresh();
     }
 

@@ -1,5 +1,7 @@
-package io.lisops.controlplane.hosts;
+package io.lisops.controlplane.hosts.repository;
 
+import io.lisops.controlplane.hosts.dto.HostTypes;
+import io.lisops.controlplane.hosts.validation.HostValidation;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.List;
@@ -12,7 +14,7 @@ import org.springframework.stereotype.Repository;
 
 /** 持久化分组元数据，以行锁和版本条件保护分组成员关系。 */
 @Repository
-class HostGroupRepository {
+public class HostGroupRepository {
     private final NamedParameterJdbcTemplate jdbc;
 
     /**
@@ -28,7 +30,7 @@ class HostGroupRepository {
      * @param visibleHosts 当前用户被显式授权的有效主机标识集合
      * @return 全部分组及调用者可见成员数；没有分组时为空列表
      */
-    List<HostTypes.Group> list(Set<UUID> visibleHosts) {
+    public List<HostTypes.Group> list(Set<UUID> visibleHosts) {
         return jdbc.query(selectGroups(visibleHosts) + " ORDER BY g.name,g.id",
                 new MapSqlParameterSource("visible", visibleHosts), HostGroupRepository::group);
     }
@@ -40,7 +42,7 @@ class HostGroupRepository {
      * @param visibleHosts 当前用户被显式授权的有效主机标识集合
      * @return 分组公开资料及当前用户可见的有效成员数
      */
-    HostTypes.Group find(UUID groupId, Set<UUID> visibleHosts) {
+    public HostTypes.Group find(UUID groupId, Set<UUID> visibleHosts) {
         return jdbc.query(selectGroups(visibleHosts) + " WHERE g.id=:id", id(groupId).addValue("visible", visibleHosts),
                 HostGroupRepository::group).stream()
                 .findFirst().orElseThrow(HostValidation::missing);
@@ -52,7 +54,7 @@ class HostGroupRepository {
      * @param groupId 必须存在的目标主机分组标识
      * @throws io.lisops.foundation.http.ApiException 目标主机分组不存在
      */
-    void lock(UUID groupId) {
+    public void lock(UUID groupId) {
         List<UUID> matches = jdbc.query("SELECT id FROM host_groups WHERE id=:id FOR UPDATE", id(groupId),
                 (row, rowNumber) -> row.getObject("id", UUID.class));
         if (matches.isEmpty()) throw HostValidation.missing();
@@ -64,7 +66,7 @@ class HostGroupRepository {
      * @param groupId 可选分组标识；null 表示不属于任何分组
      * @param name 分组显示名称，保存时去除两端空白
      */
-    void insert(UUID groupId, String name) {
+    public void insert(UUID groupId, String name) {
         jdbc.update("INSERT INTO host_groups(id,name) VALUES(:id,:name)", id(groupId).addValue("name", name.strip()));
     }
 
@@ -75,7 +77,7 @@ class HostGroupRepository {
      * @param request 待保存分组名称及调用方读取到的版本
      * @throws io.lisops.foundation.http.ApiException 分组不存在，或版本已被其他请求修改
      */
-    void update(UUID groupId, HostTypes.GroupUpdate request) {
+    public void update(UUID groupId, HostTypes.GroupUpdate request) {
         int changed = jdbc.update("UPDATE host_groups SET name=:name,version=version+1,updated_at=CURRENT_TIMESTAMP"
                 + " WHERE id=:id AND version=:version", id(groupId).addValue("name", request.name().strip())
                 .addValue("version", request.version()));
@@ -89,7 +91,7 @@ class HostGroupRepository {
      * @param version 调用方读取到的乐观锁版本，更新时必须仍然匹配
      * @throws io.lisops.foundation.http.ApiException 分组不存在、版本已变化，或仍有未删除主机成员
      */
-    void delete(UUID groupId, long version) {
+    public void delete(UUID groupId, long version) {
         Long members = jdbc.queryForObject("SELECT COUNT(*) FROM hosts WHERE group_id=:id AND deleted_at IS NULL",
                 id(groupId), Long.class);
         if (members != 0) throw HostValidation.conflict();

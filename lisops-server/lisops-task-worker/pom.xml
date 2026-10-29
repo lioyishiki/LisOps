@@ -17,7 +17,7 @@
     <dependencies>
         <dependency>
             <groupId>io.lisops</groupId>
-            <artifactId>lisops-shared-contracts</artifactId>
+            <artifactId>lisops-platform-starter</artifactId>
             <version>${project.version}</version>
         </dependency>
     </dependencies>

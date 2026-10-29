@@ -1,5 +1,8 @@
-package io.lisops.controlplane.hosts;
+package io.lisops.controlplane.hosts.controller;
 
+import io.lisops.controlplane.hosts.dto.HostQuery;
+import io.lisops.controlplane.hosts.dto.HostTypes;
+import io.lisops.controlplane.hosts.service.HostGroupService;
 import io.lisops.foundation.http.ApiResponse;
 import io.lisops.foundation.security.RequiresAction;
 import jakarta.validation.Valid;

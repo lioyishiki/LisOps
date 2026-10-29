@@ -2,6 +2,41 @@
 
 Java 21、Maven Wrapper 3.9.11 后端工程。四个角色分别打包、运行和停止；control-plane 提供身份授权、资产分组、审计、探针身份和在线状态、指标确认查询、阈值告警和只读证据归档；agent gateway 负责受身份和代次保护的 WSS，API gateway 提供受控浏览器转发。任务调度尚未实现。
 
+## 模块与依赖
+
+| 模块 | 职责 |
+| --- | --- |
+| `lisops-shared-contracts` | protobuf / gRPC 生成类型、OpenAPI 与协议指纹；不包含 Spring 或基础设施客户端 |
+| `lisops-platform-starter` | 配置、安全、HTTP、观测、注册、持久化及外部客户端的共享运行基础，依赖纯契约 |
+| `lisops-api-gateway` | 浏览器入口校验与 HTTP 业务转发 |
+| `lisops-control-plane` | 身份、主机、探针、指标、告警及证据业务裁决 |
+| `lisops-agent-gateway` | WSS 身份、连接代次、租约、上报与采集请求路由 |
+| `lisops-task-worker` | 独立进程与基础探测；业务任务消费和执行待实现 |
+
+依赖方向为运行角色 → `lisops-platform-starter` → `lisops-shared-contracts`。运行角色之间通过协议交互，不互相依赖业务实现。共享运行模块目前仍聚合现有设施依赖，尚未实现按客户端选择的多个 starter。
+
+主机资产模块已按业务内分层：
+
+```text
+io.lisops.controlplane.hosts
+├── controller       HTTP 参数与响应
+├── service          HostService / HostGroupService / HostGrantService 接口
+│   └── impl         业务授权、事务与用例编排
+├── repository       现有 JdbcTemplate 持久化
+├── dto              请求、响应和查询条件
+└── validation       主机地址与分页规则
+```
+
+控制器通过服务接口进入业务；仓储不反向依赖控制器或服务实现，跨业务调用使用服务接口。DTO 不充当持久化实体。现有主机持久化使用 JDBC，所以当前没有 MyBatis mapper / entity；其他业务包尚未全部按此结构迁移。`HostArchitectureTest` 使用 ArchUnit 固定主机边界，Maven Enforcer 防止契约模块引入已列出的基础设施依赖。
+
+## 实际框架
+
+运行框架为 Spring Boot 3.5.16 / Spring MVC / Validation，身份使用 Sa-Token 1.46.0，数据库变更使用 Flyway。MyBatis-Plus 3.5.17 已有基础示例，现有业务主要使用 JdbcTemplate。Cloud / Alibaba 的 BOM 已管理版本，尚未用 Spring Cloud Gateway 或 OpenFeign 替换当前网关及调用实现。
+
+Java 服务的 HTTP 调用使用 OkHttp 和现有服务发现封装，AI 调用使用 grpc-java 1.84.0 / Protobuf 4.35.1；Nacos 通过官方 SDK 注册发现。缓存及租约使用 Spring Data Redis / Lettuce，消息链路目前使用 RabbitMQ Java Client，证据对象使用 MinIO SDK。Actuator / Micrometer 提供进程观测；完整分布式追踪及消息框架迁移尚未完成。
+
+## 构建与运行
+
 ```shell
 ./mvnw clean verify
 ```

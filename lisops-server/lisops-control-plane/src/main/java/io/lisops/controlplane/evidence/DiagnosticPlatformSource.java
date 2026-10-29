@@ -3,7 +3,7 @@ package io.lisops.controlplane.evidence;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.lisops.controlplane.hosts.HostService;
+import io.lisops.controlplane.hosts.service.HostService;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;

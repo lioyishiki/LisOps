@@ -1,4 +1,4 @@
-package io.lisops.controlplane.hosts;
+package io.lisops.controlplane.hosts.dto;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
@@ -68,7 +68,7 @@ public final class HostTypes {
          *
          * @return 保留资产资料但不携带版本的字段投影
          */
-        HostCreate fields() { return new HostCreate(identifier, name, address, description, platform, groupId); }
+        public HostCreate fields() { return new HostCreate(identifier, name, address, description, platform, groupId); }
     }
 
     /**

@@ -1,4 +1,4 @@
-package io.lisops.controlplane.hosts;
+package io.lisops.controlplane.hosts.dto;
 
 import java.util.UUID;
 
@@ -17,7 +17,7 @@ public final class HostQuery {
      *
      * @return 已冻结的主机分页、排序与组合过滤条件
      */
-    HostTypes.HostFilter filter() { return new HostTypes.HostFilter(page, size, sort, order, groupId, name, status); }
+    public HostTypes.HostFilter filter() { return new HostTypes.HostFilter(page, size, sort, order, groupId, name, status); }
 
     /**
      * 读取从 1 开始的请求页码。

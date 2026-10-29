@@ -193,7 +193,7 @@ public class MetricReceiptRepository {
         jdbc.update("""
                 INSERT INTO metric_receipts(point_key,first_received_at,first_sample_age_ms,quality,retry_until,hard_deadline,protect_until,next_check_at)
                 VALUES (?,?,?,string_to_array(?,','),?::timestamptz+interval '10 minutes',?::timestamptz+interval '15 minutes',?::timestamptz+interval '7 days 10 minutes',?)
-                """,reservation.point().key(),Timestamp.from(received),reservation.ageMs(),String.join(",",MetricIngestionService.quality(reservation.point().collectedAt(),reservation.ageMs(),received)),
+                """,reservation.point().key(),Timestamp.from(received),reservation.ageMs(),String.join(",",MetricQualityPolicy.quality(reservation.point().collectedAt(),reservation.ageMs(),received)),
                 Timestamp.from(received),Timestamp.from(received),Timestamp.from(received),Timestamp.from(received));
     }
 
@@ -498,7 +498,7 @@ public class MetricReceiptRepository {
             registry.requireRegistered(request.hostId(),request.agentId(),new MetricTypes.Series(sample.metric(),sample.dimensions()));
             Instant received=databaseNow();
             var canonical=registry.reserveSeries(request.hostId(),request.agentId(),new MetricTypes.Series(sample.metric(),sample.dimensions()));
-            Set<String> quality=MetricIngestionService.quality(sample.collectedAt(),sample.sampleAgeMs(),received);
+            Set<String> quality=MetricQualityPolicy.quality(sample.collectedAt(),sample.sampleAgeMs(),received);
             if (quality.contains("CLOCK_AHEAD") || quality.contains("CLOCK_SKEW") || quality.contains("BACKFILL")) return;
             saveAvailability(new Availability(canonical.key(),sample.collectedAt(),received,"UNAVAILABLE",sample.reason(),quality));
         });

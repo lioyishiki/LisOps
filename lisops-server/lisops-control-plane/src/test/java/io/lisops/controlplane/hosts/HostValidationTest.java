@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.lisops.controlplane.hosts.dto.HostTypes;
+import io.lisops.controlplane.hosts.validation.HostValidation;
 import io.lisops.foundation.http.ApiException;
 import jakarta.validation.Validation;
 import java.util.Arrays;

@@ -49,8 +49,8 @@ class MetricPointIdentityTest {
         assertThatThrownBy(()->MetricReceiptRepository.validateTimestamp(now.minusSeconds(604800).toEpochMilli()-1,now)).isInstanceOf(io.lisops.foundation.http.ApiException.class);
         MetricReceiptRepository.validateTimestamp(now.plusSeconds(120).toEpochMilli(),now);
         assertThatThrownBy(()->MetricReceiptRepository.validateTimestamp(now.plusSeconds(120).toEpochMilli()+1,now)).isInstanceOf(io.lisops.foundation.http.ApiException.class);
-        assertThat(MetricIngestionService.quality(now.toEpochMilli(),0,now)).containsExactly("GOOD");
-        assertThat(MetricIngestionService.quality(now.plusMillis(1).toEpochMilli(),0,now)).contains("CLOCK_AHEAD");
-        assertThat(MetricIngestionService.quality(now.minusSeconds(31).toEpochMilli(),31000,now)).containsExactly("BACKFILL");
+        assertThat(MetricQualityPolicy.quality(now.toEpochMilli(),0,now)).containsExactly("GOOD");
+        assertThat(MetricQualityPolicy.quality(now.plusMillis(1).toEpochMilli(),0,now)).contains("CLOCK_AHEAD");
+        assertThat(MetricQualityPolicy.quality(now.minusSeconds(31).toEpochMilli(),31000,now)).containsExactly("BACKFILL");
     }
 }

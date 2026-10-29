@@ -229,7 +229,7 @@ class BuildContractChecks:
             VerificationFailure: 未找到本次生成且成功执行的迁移漂移负例报告。
         """
         require(hasattr(self, "integration_started_epoch"), "JUNIT_EXECUTION_TIMESTAMP_REQUIRED")
-        reports = ROOT / "lisops-server/lisops-shared-contracts/target"
+        reports = ROOT / "lisops-server/lisops-platform-starter/target"
         matches = list(reports.glob("*-reports/TEST-*DatabaseFoundationIntegrationTest.xml"))
         method = "checksumDriftIsRejectedWithoutDeletingExistingRows"
         for report in sorted(matches, key=lambda path: path.stat().st_mtime, reverse=True):

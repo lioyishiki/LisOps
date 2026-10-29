@@ -1,6 +1,11 @@
-package io.lisops.controlplane.hosts;
+package io.lisops.controlplane.hosts.service.impl;
 
 import io.lisops.controlplane.audit.AuditWriter;
+import io.lisops.controlplane.hosts.dto.HostTypes;
+import io.lisops.controlplane.hosts.repository.HostGroupRepository;
+import io.lisops.controlplane.hosts.repository.HostRepository;
+import io.lisops.controlplane.hosts.service.HostGroupService;
+import io.lisops.controlplane.hosts.validation.HostValidation;
 import io.lisops.controlplane.identity.SecurityAccess;
 import java.util.List;
 import java.util.UUID;
@@ -9,8 +14,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /** 协调分组维护、可见成员统计和业务审计。 */
-@Service
-public class HostGroupService {
+@Service("hostGroupService")
+public class HostGroupServiceImpl implements HostGroupService {
     private final HostGroupRepository groups;
     private final HostRepository hosts;
     private final SecurityAccess access;
@@ -24,43 +29,31 @@ public class HostGroupService {
      * @param access 逐请求读取权威状态的动作与主机资源授权组件
      * @param audit 写入固定标识符事件的事务审计服务
      */
-    public HostGroupService(HostGroupRepository groups, HostRepository hosts, SecurityAccess access, AuditWriter audit) {
+    public HostGroupServiceImpl(HostGroupRepository groups, HostRepository hosts, SecurityAccess access, AuditWriter audit) {
         this.groups = groups;
         this.hosts = hosts;
         this.access = access;
         this.audit = audit;
     }
 
-    /**
-     * 验证分组读取动作后返回按资源授权统计的分组列表。
-     *
-     * @return 全部分组及调用者可见成员数；没有分组时为空列表
-     */
+    /** {@inheritDoc} */
+    @Override
     @Transactional(readOnly = true)
     public List<HostTypes.Group> list() {
         access.requireAction("group:read");
         return groups.list(access.visibleHostIds());
     }
 
-    /**
-     * 验证分组读取动作后取得分组详情。
-     *
-     * @param groupId 必须存在的目标主机分组标识
-     * @return 分组公开资料及当前用户可见的有效成员数
-     */
+    /** {@inheritDoc} */
+    @Override
     @Transactional(readOnly = true)
     public HostTypes.Group find(UUID groupId) {
         access.requireAction("group:read");
         return groups.find(groupId, access.visibleHostIds());
     }
 
-    /**
-     * 同时要求分组与主机读取权限，并将请求固定到指定分组与可见主机集合。
-     *
-     * @param groupId 必须存在的目标主机分组标识
-     * @param filter 包含分页、排序与分组、名称、注册状态的组合条件
-     * @return 显式主机授权范围内的当前页资产及过滤总数
-     */
+    /** {@inheritDoc} */
+    @Override
     @Transactional(readOnly = true)
     public HostTypes.Page<HostTypes.Host> members(UUID groupId, HostTypes.HostFilter filter) {
         access.requireAction("group:read");
@@ -71,13 +64,8 @@ public class HostGroupService {
         return hosts.page(scoped, access.visibleHostIds());
     }
 
-    /**
-     * 在事务中创建分组，名称重复转换为冲突并写入成功审计。
-     *
-     * @param request 需要创建的分组名称
-     * @return 分组公开资料及当前用户可见的有效成员数
-     * @throws io.lisops.foundation.http.ApiException 已有同名主机分组
-     */
+    /** {@inheritDoc} */
+    @Override
     @Transactional
     public HostTypes.Group create(HostTypes.GroupCreate request) {
         access.requireAction("group:write");
@@ -88,14 +76,8 @@ public class HostGroupService {
         return groups.find(groupId, access.visibleHostIds());
     }
 
-    /**
-     * 先锁定分组，再按版本更新名称并记录成功审计。
-     *
-     * @param groupId 必须存在的目标主机分组标识
-     * @param request 待保存分组名称及调用方读取到的版本
-     * @return 分组公开资料及当前用户可见的有效成员数
-     * @throws io.lisops.foundation.http.ApiException 修改后的名称与其他主机分组重复
-     */
+    /** {@inheritDoc} */
+    @Override
     @Transactional
     public HostTypes.Group update(UUID groupId, HostTypes.GroupUpdate request) {
         access.requireAction("group:write");
@@ -106,12 +88,8 @@ public class HostGroupService {
         return groups.find(groupId, access.visibleHostIds());
     }
 
-    /**
-     * 锁定分组后检查空成员与版本条件，删除及审计一起提交。
-     *
-     * @param groupId 必须存在的目标主机分组标识
-     * @param version 调用方读取到的乐观锁版本，更新时必须仍然匹配
-     */
+    /** {@inheritDoc} */
+    @Override
     @Transactional
     public void delete(UUID groupId, long version) {
         access.requireAction("group:write");

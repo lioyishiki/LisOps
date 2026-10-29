@@ -26,12 +26,14 @@
         <spring-cloud-alibaba.version>2025.0.0.0</spring-cloud-alibaba.version>
         <grpc.version>1.84.0</grpc.version>
         <mybatis-plus.version>3.5.17</mybatis-plus.version>
+        <archunit.version>1.4.1</archunit.version>
         <project.build.outputTimestamp>2026-10-23T00:00:00Z</project.build.outputTimestamp>
     </properties>
 
     <!-- 聚合入口：IDEA 只需导入本 POM，即可将以下服务展示为父工程下的模块。 -->
     <modules>
         <module>lisops-shared-contracts</module>
+        <module>lisops-platform-starter</module>
         <module>lisops-api-gateway</module>
         <module>lisops-control-plane</module>
         <module>lisops-agent-gateway</module>
@@ -82,6 +84,12 @@
                 <groupId>com.baomidou</groupId>
                 <artifactId>mybatis-plus-jsqlparser</artifactId>
                 <version>${mybatis-plus.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.tngtech.archunit</groupId>
+                <artifactId>archunit-junit5</artifactId>
+                <version>${archunit.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

@@ -11,6 +11,12 @@ import static org.mockito.Mockito.when;
 
 import io.lisops.controlplane.audit.AuditWriter;
 import io.lisops.controlplane.audit.HostOperationChangeWriter;
+import io.lisops.controlplane.hosts.dto.HostTypes;
+import io.lisops.controlplane.hosts.repository.HostGrantRepository;
+import io.lisops.controlplane.hosts.repository.HostGroupRepository;
+import io.lisops.controlplane.hosts.repository.HostRepository;
+import io.lisops.controlplane.hosts.service.HostService;
+import io.lisops.controlplane.hosts.service.impl.HostServiceImpl;
 import io.lisops.controlplane.identity.SecurityAccess;
 import io.lisops.foundation.http.ApiException;
 import java.util.List;
@@ -26,7 +32,7 @@ class HostServiceTest {
     private final SecurityAccess access = mock(SecurityAccess.class);
     private final AuditWriter audit = mock(AuditWriter.class);
     private final HostOperationChangeWriter changes = mock(HostOperationChangeWriter.class);
-    private final HostService service = new HostService(hosts, groups, grants, access, audit, changes);
+    private final HostService service = new HostServiceImpl(hosts, groups, grants, access, audit, changes);
 
     /** 验证混有越权主机的批次不会写入任何成员或成功审计。 */
     @Test

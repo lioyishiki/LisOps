@@ -1,12 +1,13 @@
-package io.lisops.controlplane.hosts;
+package io.lisops.controlplane.hosts.validation;
 
+import io.lisops.controlplane.hosts.dto.HostTypes;
 import io.lisops.foundation.http.ApiException;
 import java.util.Arrays;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 
 /** 校验主机地址与分页排序边界，不进行 DNS 或网络解析。 */
-final class HostValidation {
+public final class HostValidation {
     private static final Map<String, String> SORT_COLUMNS = Map.of(
             "name", "h.name", "identifier", "h.identifier", "address", "h.address", "createdAt", "h.created_at");
 
@@ -20,7 +21,7 @@ final class HostValidation {
      * @return 通过白名单校验且附有同方向 UUID 次排序的 SQL 排序片段
      * @throws ApiException 排序字段或方向没有命中允许的白名单
      */
-    static String sort(HostTypes.HostFilter filter) {
+    public static String sort(HostTypes.HostFilter filter) {
         String column = SORT_COLUMNS.get(filter.sort());
         if (column == null || filter.page() < 1 || filter.page() > Integer.MAX_VALUE
                 || filter.size() < 1 || filter.size() > 100
@@ -37,7 +38,7 @@ final class HostValidation {
      * @param address 待验证或持久化的主机字面地址，不进行网络解析
      * @throws ApiException 地址不是合法的 IPv4、IPv6 或 DNS 字面格式
      */
-    static void address(String address) {
+    public static void address(String address) {
         // 纯数字点分形式必须按 IPv4 校验，不能把非法地址段降级为主机名放行。
         boolean valid = address.contains(":") ? ipv6(address)
                 : address.matches("[0-9.]+") ? ipv4(address) : dns(address);
@@ -114,7 +115,7 @@ final class HostValidation {
      *
      * @return 错误码为 {@code INVALID_ARGUMENT} 的业务异常对象，由调用方决定何时抛出
      */
-    static ApiException invalid() {
+    public static ApiException invalid() {
         return new ApiException("INVALID_ARGUMENT", "主机参数不符合约束", HttpStatus.BAD_REQUEST);
     }
 
@@ -123,7 +124,7 @@ final class HostValidation {
      *
      * @return 错误码为 {@code NOT_FOUND} 的业务异常对象，由调用方决定何时抛出
      */
-    static ApiException missing() {
+    public static ApiException missing() {
         return new ApiException("NOT_FOUND", "资源不存在", HttpStatus.NOT_FOUND);
     }
 
@@ -132,7 +133,7 @@ final class HostValidation {
      *
      * @return 错误码为 {@code CONFLICT} 的业务异常对象，由调用方决定何时抛出
      */
-    static ApiException conflict() {
+    public static ApiException conflict() {
         return new ApiException("CONFLICT", "记录重复或数据版本冲突", HttpStatus.CONFLICT);
     }
 }

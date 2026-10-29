@@ -1,6 +1,11 @@
-package io.lisops.controlplane.hosts;
+package io.lisops.controlplane.hosts.service.impl;
 
 import io.lisops.controlplane.audit.AuditWriter;
+import io.lisops.controlplane.hosts.dto.HostTypes;
+import io.lisops.controlplane.hosts.repository.HostGrantRepository;
+import io.lisops.controlplane.hosts.repository.HostRepository;
+import io.lisops.controlplane.hosts.service.HostGrantService;
+import io.lisops.controlplane.hosts.validation.HostValidation;
 import io.lisops.controlplane.identity.SecurityAccess;
 import java.util.List;
 import java.util.UUID;
@@ -9,8 +14,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /** 将主机操作权限、资源范围和授权变更放入统一事务边界。 */
-@Service
-public class HostGrantService {
+@Service("hostGrantService")
+public class HostGrantServiceImpl implements HostGrantService {
     private final HostRepository hosts;
     private final HostGrantRepository grants;
     private final SecurityAccess access;
@@ -24,33 +29,23 @@ public class HostGrantService {
      * @param access 逐请求读取权威状态的动作与主机资源授权组件
      * @param audit 写入固定标识符事件的事务审计服务
      */
-    public HostGrantService(HostRepository hosts, HostGrantRepository grants, SecurityAccess access, AuditWriter audit) {
+    public HostGrantServiceImpl(HostRepository hosts, HostGrantRepository grants, SecurityAccess access, AuditWriter audit) {
         this.hosts = hosts;
         this.grants = grants;
         this.access = access;
         this.audit = audit;
     }
 
-    /**
-     * 验证主机授权管理动作及资源范围后读取当前代际授权。
-     *
-     * @param hostId 目标主机资产的唯一标识
-     * @return 当前代际主机授权列表；未授予任何目标时为空列表
-     */
+    /** {@inheritDoc} */
+    @Override
     @Transactional(readOnly = true)
     public List<HostTypes.Grant> list(UUID hostId) {
         authorizedHost(hostId);
         return grants.list(hostId, access.current().recoveryGeneration());
     }
 
-    /**
-     * 锁定主机后创建授权，推进权限版本并在同一事务写入审计。
-     *
-     * @param hostId 目标主机资产的唯一标识
-     * @param request 用户和角色二选一的主机授权目标
-     * @return 属于当前恢复代际的显式主机授权记录
-     * @throws io.lisops.foundation.http.ApiException 当前代际已经存在相同的主机授权目标
-     */
+    /** {@inheritDoc} */
+    @Override
     @Transactional
     public HostTypes.Grant create(UUID hostId, HostTypes.GrantCreate request) {
         authorizedMutation(hostId);
@@ -66,12 +61,8 @@ public class HostGrantService {
                 .filter(created -> created.id().equals(grantId)).findFirst().orElseThrow(HostValidation::missing);
     }
 
-    /**
-     * 锁定主机并核对授权归属，撤销授权和权限版本变更原子提交。
-     *
-     * @param hostId 目标主机资产的唯一标识
-     * @param grantId 目标主机授权记录的唯一标识
-     */
+    /** {@inheritDoc} */
+    @Override
     @Transactional
     public void delete(UUID hostId, UUID grantId) {
         authorizedMutation(hostId);

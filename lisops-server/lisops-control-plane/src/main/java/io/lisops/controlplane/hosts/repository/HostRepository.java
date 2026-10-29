@@ -1,5 +1,7 @@
-package io.lisops.controlplane.hosts;
+package io.lisops.controlplane.hosts.repository;
 
+import io.lisops.controlplane.hosts.dto.HostTypes;
+import io.lisops.controlplane.hosts.validation.HostValidation;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.Collection;
@@ -14,7 +16,7 @@ import org.springframework.stereotype.Repository;
 
 /** 在显式可见主机范围内执行资产查询和乐观锁写入。 */
 @Repository
-class HostRepository {
+public class HostRepository {
     private static final String COLUMNS = "h.id,h.identifier,h.name,h.address,h.description,h.platform,"
             + "h.registration_status,h.group_id,h.version,h.created_at,h.updated_at";
     private static final RowMapper<HostTypes.Host> HOST_ROW = HostRepository::host;
@@ -33,7 +35,7 @@ class HostRepository {
      * @param hostId 目标主机资产的唯一标识
      * @return 未删除主机的公开资产资料、分组归属及当前版本
      */
-    HostTypes.Host find(UUID hostId) {
+    public HostTypes.Host find(UUID hostId) {
         List<HostTypes.Host> matches = jdbc.query("SELECT " + COLUMNS
                 + " FROM hosts h WHERE h.id=:id AND h.deleted_at IS NULL", id(hostId), HOST_ROW);
         return matches.stream().findFirst().orElseThrow(HostValidation::missing);
@@ -45,7 +47,7 @@ class HostRepository {
      * @param hostIds 本次操作必须完整验证的主机标识集合
      * @return 按 UUID 稳定顺序锁定的有效主机；不存在或已删除的标识不会出现在列表中
      */
-    List<HostTypes.Host> lock(Collection<UUID> hostIds) {
+    public List<HostTypes.Host> lock(Collection<UUID> hostIds) {
         return jdbc.query("SELECT " + COLUMNS + " FROM hosts h WHERE h.id IN (:ids)"
                 + " AND h.deleted_at IS NULL ORDER BY h.id FOR UPDATE", new MapSqlParameterSource("ids", hostIds), HOST_ROW);
     }
@@ -57,7 +59,7 @@ class HostRepository {
      * @param visibleHosts 当前用户被显式授权的有效主机标识集合
      * @return 显式主机授权范围内的当前页资产及过滤总数
      */
-    HostTypes.Page<HostTypes.Host> page(HostTypes.HostFilter filter, Set<UUID> visibleHosts) {
+    public HostTypes.Page<HostTypes.Host> page(HostTypes.HostFilter filter, Set<UUID> visibleHosts) {
         String sorting = HostValidation.sort(filter);
         MapSqlParameterSource parameters = filterParameters(filter, visibleHosts);
         String where = where(filter, visibleHosts);
@@ -73,7 +75,7 @@ class HostRepository {
      * @param hostId 目标主机资产的唯一标识
      * @param request 需要创建的资产标识、地址、平台和可选分组
      */
-    void insert(UUID hostId, HostTypes.HostCreate request) {
+    public void insert(UUID hostId, HostTypes.HostCreate request) {
         jdbc.update("INSERT INTO hosts(id,identifier,name,address,description,platform,group_id)"
                 + " VALUES(:id,:identifier,:name,:address,:description,:platform,:groupId)", fields(hostId, request));
     }
@@ -85,7 +87,7 @@ class HostRepository {
      * @param request 需要替换的资产资料及调用方读取到的版本
      * @throws io.lisops.foundation.http.ApiException 主机不存在、已删除或乐观锁版本已变化
      */
-    void update(UUID hostId, HostTypes.HostUpdate request) {
+    public void update(UUID hostId, HostTypes.HostUpdate request) {
         MapSqlParameterSource parameters = fields(hostId, request.fields()).addValue("version", request.version());
         int changed = jdbc.update("UPDATE hosts SET identifier=:identifier,name=:name,address=:address,"
                 + "description=:description,platform=:platform,group_id=:groupId,version=version+1,"
@@ -100,7 +102,7 @@ class HostRepository {
      * @param version 调用方读取到的乐观锁版本，更新时必须仍然匹配
      * @throws io.lisops.foundation.http.ApiException 主机不存在、已删除或乐观锁版本已变化
      */
-    void delete(UUID hostId, long version) {
+    public void delete(UUID hostId, long version) {
         int changed = jdbc.update("UPDATE hosts SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP,"
                 + "group_id=NULL,version=version+1 WHERE id=:id AND version=:version AND deleted_at IS NULL",
                 id(hostId).addValue("version", version));
@@ -114,7 +116,7 @@ class HostRepository {
      * @param groupId 可选分组标识；null 表示不属于任何分组
      * @throws io.lisops.foundation.http.ApiException 待分组主机不存在、已删除或乐观锁版本已变化
      */
-    void assignGroup(HostTypes.HostVersion host, UUID groupId) {
+    public void assignGroup(HostTypes.HostVersion host, UUID groupId) {
         int changed = jdbc.update("UPDATE hosts SET group_id=:groupId,version=version+1,updated_at=CURRENT_TIMESTAMP"
                 + " WHERE id=:id AND version=:version AND deleted_at IS NULL",
                 id(host.id()).addValue("version", host.version()).addValue("groupId", groupId));
