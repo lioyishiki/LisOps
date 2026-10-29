@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.lisops.controlplane.metrics.mapper.MetricReceiptMapper">
+    <resultMap id="receipt" type="io.lisops.controlplane.metrics.dto.MetricPersistenceRows$ReceiptRow">
+        <constructor>
+            <arg column="point_key" javaType="java.lang.String"/>
+            <arg column="series_key" javaType="java.lang.String"/>
+            <arg column="canonical_labels" javaType="java.lang.String"/>
+            <arg column="collected_at" javaType="java.lang.Long"/>
+            <arg column="content_hash" javaType="java.lang.String"/>
+            <arg column="host_id" javaType="java.util.UUID"/>
+            <arg column="agent_id" javaType="java.util.UUID"/>
+            <arg column="recovery_generation" javaType="java.lang.String"/>
+            <arg column="credential_version" javaType="java.lang.Long"/>
+            <arg column="first_received_at" javaType="java.time.Instant"/>
+            <arg column="first_sample_age_ms" javaType="java.lang.Long"/>
+            <arg column="quality" javaType="[Ljava.lang.String;" typeHandler="org.apache.ibatis.type.ArrayTypeHandler"/>
+            <arg column="status" javaType="java.lang.String"/>
+            <arg column="reason" javaType="java.lang.String"/>
+            <arg column="storage_outcome" javaType="java.lang.String"/>
+            <arg column="retry_until" javaType="java.time.Instant"/>
+            <arg column="hard_deadline" javaType="java.time.Instant"/>
+            <arg column="protect_until" javaType="java.time.Instant"/>
+            <arg column="first_confirmed_at" javaType="java.time.Instant"/>
+            <arg column="terminal_at" javaType="java.time.Instant"/>
+            <arg column="row_version" javaType="java.lang.Long"/>
+            <arg column="reconciliation_attempts" javaType="java.lang.Integer"/>
+            <arg column="db_now" javaType="java.time.Instant"/>
+            <arg column="storage_hash" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+    <update id="bindStorageHash">
+        UPDATE metric_point_keys SET storage_hash=#{storageHash} WHERE point_key=#{pointKey} AND storage_hash IS NULL
+    </update>
+    <insert id="insertReceipt">
+        INSERT INTO metric_receipts(point_key,first_received_at,first_sample_age_ms,quality,retry_until,hard_deadline,protect_until,next_check_at)
+        VALUES (#{pointKey},#{received},#{ageMs},string_to_array(#{quality},','),#{received}::timestamptz+interval '10 minutes',#{received}::timestamptz+interval '15 minutes',#{received}::timestamptz+interval '7 days 10 minutes',#{received})
+    </insert>
+    <select id="associationKeys" resultType="java.lang.String">
+        SELECT point_key FROM metric_sample_associations WHERE agent_id=#{agentId} AND sample_id=#{sampleId}
+    </select>
+    <select id="associationCount" resultType="long">
+        SELECT count(*) FROM metric_sample_associations WHERE point_key=#{pointKey}
+    </select>
+    <insert id="insertAssociation">
+        INSERT INTO metric_sample_associations(agent_id,sample_id,point_key) VALUES (#{agentId},#{sampleId},#{pointKey})
+    </insert>
+    <update id="confirm">
+        UPDATE metric_receipts SET status='CONFIRMED',reason='VM_EXACT_POINT_CONFIRMED',storage_outcome='MATCH',
+          first_confirmed_at=clock_timestamp(),terminal_at=clock_timestamp(),row_version=row_version+1
+        WHERE point_key=#{expected.pointKey} AND first_received_at=#{expected.firstReceivedAt} AND status='PENDING' AND row_version=#{expected.version} AND clock_timestamp()&lt;hard_deadline
+    </update>
+    <update id="expireSnapshots">
+        UPDATE metric_receipts SET status='REJECTED',reason='UNCONFIRMED_EXPIRED',
+          terminal_at=clock_timestamp(),row_version=row_version+1
+        WHERE point_key IN <foreach collection="pointKeys" item="pointKey" open="(" separator="," close=")">#{pointKey}</foreach> AND status='PENDING' AND clock_timestamp()&gt;=hard_deadline
+    </update>
+    <update id="confirmSnapshots">
+        UPDATE metric_receipts r SET status='CONFIRMED',reason='VM_EXACT_POINT_CONFIRMED',storage_outcome='MATCH',
+          first_confirmed_at=clock_timestamp(),terminal_at=clock_timestamp(),row_version=r.row_version+1
+        FROM (VALUES <foreach collection="snapshots" item="snapshot" separator=",">(#{snapshot.pointKey}::char(64),#{snapshot.firstReceivedAt}::timestamptz,#{snapshot.version}::bigint)</foreach>) expected(point_key,first_received_at,row_version)
+        WHERE r.point_key=expected.point_key AND r.first_received_at=expected.first_received_at
+          AND r.status='PENDING' AND r.row_version=expected.row_version AND clock_timestamp()&lt;r.hard_deadline
+    </update>
+    <select id="findSnapshots" resultMap="receipt">
+        SELECT k.*,r.*,clock_timestamp() AS db_now FROM metric_point_keys k JOIN metric_receipts r USING(point_key,first_received_at) WHERE k.point_key IN <foreach collection="pointKeys" item="pointKey" open="(" separator="," close=")">#{pointKey}</foreach> ORDER BY k.point_key
+    </select>
+    <update id="expire">
+        UPDATE metric_receipts SET status='REJECTED',reason='UNCONFIRMED_EXPIRED',terminal_at=clock_timestamp(),row_version=row_version+1
+        WHERE point_key=#{pointKey} AND status='PENDING' AND clock_timestamp()&gt;=hard_deadline
+    </update>
+    <update id="rejectConflict">
+        UPDATE metric_receipts SET status='REJECTED',reason='STORAGE_CONFLICT',storage_outcome='CONFLICT',
+          terminal_at=clock_timestamp(),last_checked_at=clock_timestamp(),row_version=row_version+1
+        WHERE point_key=#{expected.pointKey} AND first_received_at=#{expected.firstReceivedAt} AND status='PENDING' AND row_version=#{expected.version} AND clock_timestamp()&lt;hard_deadline
+    </update>
+    <update id="schedule">
+        UPDATE metric_receipts SET reason=#{reason},storage_outcome=#{outcome},reconciliation_attempts=reconciliation_attempts+1,
+          last_checked_at=clock_timestamp(),next_check_at=least(hard_deadline,clock_timestamp()+#{delay}*interval '1 second'),row_version=row_version+1
+        WHERE point_key=#{expected.pointKey} AND first_received_at=#{expected.firstReceivedAt} AND status='PENDING' AND row_version=#{expected.version} AND clock_timestamp()&lt;hard_deadline
+    </update>
+    <select id="find" resultMap="receipt">
+        SELECT k.*,r.*,clock_timestamp() AS db_now FROM metric_point_keys k JOIN metric_receipts r USING(point_key,first_received_at) WHERE k.point_key=#{pointKey}
+    </select>
+    <select id="window" resultMap="receipt">
+        SELECT k.*,r.*,clock_timestamp() AS db_now FROM metric_point_keys k JOIN metric_receipts r USING(point_key,first_received_at) WHERE k.series_key=#{seriesKey} AND k.collected_at&gt;=#{from} AND k.collected_at&lt;#{to} ORDER BY k.collected_at LIMIT 100001
+    </select>
+    <select id="claimDue" resultType="java.lang.String">
+        SELECT point_key FROM metric_receipts WHERE status='PENDING' AND next_check_at&lt;=clock_timestamp()
+        AND hard_deadline&gt;clock_timestamp() ORDER BY next_check_at,point_key LIMIT #{limit} FOR UPDATE SKIP LOCKED
+    </select>
+    <update id="leaseCheck">
+        UPDATE metric_receipts SET next_check_at=clock_timestamp()+interval '5 seconds',row_version=row_version+1 WHERE point_key=#{pointKey} AND status='PENDING'
+    </update>
+    <update id="expireBatch">
+        WITH due AS (SELECT point_key,first_received_at FROM metric_receipts WHERE status='PENDING'
+          AND hard_deadline&lt;=clock_timestamp() ORDER BY hard_deadline,point_key LIMIT 1000 FOR UPDATE SKIP LOCKED)
+        UPDATE metric_receipts r SET status='REJECTED',reason='UNCONFIRMED_EXPIRED',terminal_at=clock_timestamp(),row_version=row_version+1
+        FROM due WHERE r.point_key=due.point_key AND r.first_received_at=due.first_received_at AND r.status='PENDING' AND clock_timestamp()&gt;=r.hard_deadline
+    </update>
+    <select id="cleanupCandidates" resultMap="receipt">
+        SELECT k.*,r.*,clock_timestamp() AS db_now FROM metric_point_keys k JOIN metric_receipts r USING(point_key,first_received_at) WHERE r.status&lt;&gt;'PENDING' AND clock_timestamp()&gt;=greatest(r.protect_until,r.terminal_at) ORDER BY r.protect_until,k.point_key LIMIT 1000 FOR UPDATE OF k,r SKIP LOCKED
+    </select>
+    <delete id="cleanupDiscardSummaries">
+        DELETE FROM metric_discard_summaries WHERE (agent_id,spool_generation,loss_seq) IN (SELECT agent_id,spool_generation,loss_seq FROM metric_discard_summaries WHERE expires_at&lt;=clock_timestamp() ORDER BY expires_at,agent_id,loss_seq LIMIT 200)
+    </delete>
+    <delete id="cleanupTerminalAudits">
+        DELETE FROM metric_terminal_audits WHERE (agent_id,audit_minute,reason,status,storage_outcome) IN (SELECT agent_id,audit_minute,reason,status,storage_outcome FROM metric_terminal_audits WHERE expires_at&lt;=clock_timestamp() ORDER BY expires_at,agent_id,audit_minute LIMIT 200)
+    </delete>
+    <delete id="cleanupInputAudits">
+        DELETE FROM metric_input_audits WHERE (agent_id,audit_minute) IN (SELECT agent_id,audit_minute FROM metric_input_audits WHERE expires_at&lt;=clock_timestamp() ORDER BY expires_at,agent_id,audit_minute LIMIT 200)
+    </delete>
+    <delete id="cleanupRetiredGenerations">
+        DELETE FROM metric_loss_generation_history WHERE (agent_id,spool_generation) IN (SELECT agent_id,spool_generation FROM metric_loss_generation_history WHERE retired_at&lt;clock_timestamp()-interval '7 days' ORDER BY retired_at,agent_id LIMIT 200)
+    </delete>
+    <delete id="cleanupSeries">
+        DELETE FROM metric_series_registry WHERE series_key IN (SELECT s.series_key FROM metric_series_registry s WHERE retain_until&lt;=clock_timestamp() AND NOT EXISTS (SELECT 1 FROM metric_point_keys k WHERE k.series_key=s.series_key) ORDER BY retain_until,series_key LIMIT 200)
+    </delete>
+    <select id="dropEmptyPartitions" resultType="int">
+        SELECT drop_expired_metric_receipt_partitions()
+    </select>
+    <select id="unavailableReasons" resultType="java.lang.String">
+        SELECT reason FROM metric_availability WHERE series_key=#{seriesKey} AND availability='UNAVAILABLE' AND collected_at&gt;=#{from} AND collected_at&lt;#{to} AND expires_at&gt;clock_timestamp()
+    </select>
+    <insert id="saveAvailability">
+        INSERT INTO metric_availability(series_key,collected_at,received_at,availability,reason,quality,expires_at)
+        VALUES (#{observation.seriesKey},#{observation.collectedAt},#{observation.receivedAt},#{observation.status},#{observation.reason},string_to_array(#{quality},','),#{observation.receivedAt}::timestamptz+interval '7 days 10 minutes')
+        ON CONFLICT(series_key) DO UPDATE SET collected_at=excluded.collected_at,received_at=excluded.received_at,
+          availability=excluded.availability,reason=excluded.reason,quality=excluded.quality,expires_at=excluded.expires_at
+        WHERE excluded.collected_at&gt;metric_availability.collected_at
+          OR (excluded.collected_at=metric_availability.collected_at AND excluded.availability='AVAILABLE' AND metric_availability.availability='UNAVAILABLE')
+    </insert>
+    <insert id="auditInput">
+        INSERT INTO metric_input_audits(agent_id,audit_minute,observation_count,reason,identity_digest)
+        VALUES (#{agentId},date_trunc('minute',clock_timestamp()),1,#{reason},#{identity}) ON CONFLICT(agent_id,audit_minute) DO UPDATE
+        SET observation_count=metric_input_audits.observation_count+1,
+          reason=CASE WHEN metric_input_audits.reason=excluded.reason THEN excluded.reason ELSE 'MULTIPLE_REASONS' END,
+          identity_digest=encode(sha256(convert_to(metric_input_audits.identity_digest||excluded.identity_digest,'UTF8')),'hex')
+    </insert>
+    <select id="ensurePartition" resultType="java.lang.Object">
+        SELECT ensure_metric_receipt_partition(#{receivedDate})
+    </select>
+    <insert id="auditTerminal">
+        INSERT INTO metric_terminal_audits(agent_id,audit_minute,reason,status,storage_outcome,point_count,identity_digest)
+        VALUES (#{audit.agentId},#{audit.minute},#{audit.reason},#{audit.status},#{audit.storageOutcome},1,#{audit.digest}) ON CONFLICT(agent_id,audit_minute,reason,status,storage_outcome) DO UPDATE
+        SET point_count=metric_terminal_audits.point_count+1,
+          identity_digest=encode(sha256(convert_to(metric_terminal_audits.identity_digest||excluded.identity_digest,'UTF8')),'hex')
+    </insert>
+</mapper>

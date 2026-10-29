@@ -1,6 +1,8 @@
 package io.lisops.controlplane.metrics;
 
 import io.lisops.controlplane.metrics.repository.MetricReceiptRepository;
+import io.lisops.controlplane.metrics.mapper.MetricReceiptMapper;
+import io.lisops.controlplane.support.MybatisPersistenceTestSupport;
 import io.lisops.controlplane.metrics.service.MetricDimensionRegistry;
 import io.lisops.controlplane.metrics.service.impl.MetricIdentityGuard;
 import io.lisops.foundation.config.RuntimeProperties;
@@ -44,9 +46,9 @@ class MetricPartitionPermissionIntegrationTest {
 
     /**
      * 创建本例唯一角色与 schema，只有迁移身份拥有表，运行角色仅持 DML 与两个显式维护入口。
-     * @throws SQLException 正式迁移或授权失败
+     * @throws Exception 正式迁移、授权或真实 MyBatis 会话初始化失败
      */
-    @BeforeEach void prepareRolesAndSchema() throws SQLException {
+    @BeforeEach void prepareRolesAndSchema() throws Exception {
         String url=System.getenv("LISOPS_METRIC_PARTITION_TEST_JDBC_URL");
         admin=new JdbcTemplate(new DriverManagerDataSource(url,
                 System.getenv("LISOPS_METRIC_PARTITION_TEST_ADMIN_USER"),
@@ -69,7 +71,8 @@ class MetricPartitionPermissionIntegrationTest {
         runtimeSource=new DriverManagerDataSource(scopedUrl,runtimeRole,rolePassword);
         runtime=new JdbcTemplate(runtimeSource);
         observer=new JdbcTemplate(new DriverManagerDataSource(scopedUrl,observerRole,rolePassword));
-        receipts=new MetricReceiptRepository(runtime,new TransactionTemplate(new DataSourceTransactionManager(runtimeSource)),
+        var sql=MybatisPersistenceTestSupport.sqlSession(runtimeSource,MetricReceiptMapper.class);
+        receipts=new MetricReceiptRepository(sql.getMapper(MetricReceiptMapper.class),new TransactionTemplate(new DataSourceTransactionManager(runtimeSource)),
                 mock(MetricDimensionRegistry.class),mock(MetricIdentityGuard.class));
         today=migration.queryForObject("SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date",Date.class).toLocalDate();
     }

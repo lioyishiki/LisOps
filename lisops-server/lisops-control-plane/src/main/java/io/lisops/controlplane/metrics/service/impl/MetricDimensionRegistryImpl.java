@@ -11,30 +11,31 @@ import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.metrics.MetricCatalog;
 import io.lisops.foundation.metrics.MetricTypes;
 import java.util.List;
+import io.lisops.controlplane.metrics.dto.MetricPersistenceRows.BudgetRow;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.JdbcTemplate;
+import io.lisops.controlplane.metrics.mapper.MetricDimensionMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** 保存显式批准的有限采集映射，在登记及首次系列接收时执行同一基数账。 */
 @Service("metricDimensionRegistry")
 public class MetricDimensionRegistryImpl implements MetricDimensionRegistry {
-    private final JdbcTemplate jdbc;
+    private final MetricDimensionMapper mapper;
     private final TransactionTemplate transactions;
     private final MetricIdentityGuard identities;
     private final HostOperationChangeWriter changes;
 
     /**
      * 注入事务化登记和身份权威。
-     * @param jdbc 权威登记数据库
+     * @param mapper 参与原业务事务的持久化映射
      * @param transactions 短事务执行器
      * @param identities 主机探针绑定校验
      * @param changes 与登记同事务的真实平台变更记录
      */
-    public MetricDimensionRegistryImpl(JdbcTemplate jdbc,TransactionTemplate transactions,MetricIdentityGuard identities,HostOperationChangeWriter changes) {
-        this.jdbc=jdbc; this.transactions=transactions; this.identities=identities; this.changes=changes;
+    public MetricDimensionRegistryImpl(MetricDimensionMapper mapper,TransactionTemplate transactions,MetricIdentityGuard identities,HostOperationChangeWriter changes) {
+        this.mapper=mapper; this.transactions=transactions; this.identities=identities; this.changes=changes;
     }
 
     /**
@@ -45,9 +46,7 @@ public class MetricDimensionRegistryImpl implements MetricDimensionRegistry {
      */
     public List<Registration> registrations(UUID hostId,UUID agentId) {
         identities.requireActive(hostId,agentId);
-        return jdbc.query("SELECT * FROM metric_dimension_registrations WHERE host_id=? AND agent_id=? ORDER BY dimension,alias",
-                (row,index)->new Registration(row.getString("dimension"),row.getString("alias"),row.getString("canonical_target"),
-                        row.getString("device_identity"),(Long)row.getObject("filesystem_bytes"),row.getTimestamp("registered_at").toInstant()),hostId,agentId);
+        return mapper.registrations(hostId,agentId);
     }
 
     /**
@@ -59,8 +58,7 @@ public class MetricDimensionRegistryImpl implements MetricDimensionRegistry {
     public void requireRegistered(UUID hostId,UUID agentId,MetricTypes.Series series) {
         MetricCatalog.validate(series); identities.requireActive(hostId,agentId);
         for (var dimension:series.dimensions().entrySet()) {
-            Integer count=jdbc.queryForObject("SELECT count(*) FROM metric_dimension_registrations WHERE host_id=? AND agent_id=? AND dimension=? AND alias=?",
-                    Integer.class,hostId,agentId,dimension.getKey(),dimension.getValue());
+            Integer count=mapper.countRegistration(hostId,agentId,dimension.getKey(),dimension.getValue());
             if (count==null || count!=1) throw rejected("METRIC_DIMENSION_NOT_REGISTERED");
         }
     }
@@ -78,8 +76,7 @@ public class MetricDimensionRegistryImpl implements MetricDimensionRegistry {
             List<Registration> existing=registrations(hostId,request.agentId()).stream()
                     .filter(registration->registration.dimension().equals(request.dimension()) && registration.alias().equals(request.alias())).toList();
             if (!existing.isEmpty()) { verifySame(existing.getFirst(),request); return existing.getFirst(); }
-            jdbc.update("INSERT INTO metric_dimension_registrations(host_id,agent_id,dimension,alias,canonical_target,device_identity,filesystem_bytes) VALUES (?,?,?,?,?,?,?)",
-                    hostId,request.agentId(),request.dimension(),request.alias(),request.canonicalTarget(),request.deviceIdentity(),request.filesystemBytes());
+            mapper.insertRegistration(hostId,request);
             for (var definition:MetricCatalog.all()) if (definition.dimensions().contains(request.dimension())) {
                 reserveSeries(hostId,request.agentId(),new MetricTypes.Series(definition.name(),Map.of(request.dimension(),request.alias())));
             }
@@ -98,18 +95,14 @@ public class MetricDimensionRegistryImpl implements MetricDimensionRegistry {
      */
     public MetricPointTypes.SeriesKey reserveSeries(UUID hostId,UUID agentId,MetricTypes.Series series) {
         MetricPointTypes.SeriesKey canonical=MetricPointIdentity.series(hostId,agentId,series);
-        List<String> existing=jdbc.query("SELECT canonical_labels FROM metric_series_registry WHERE series_key=?",(row,index)->row.getString(1),canonical.key());
+        List<String> existing=mapper.seriesLabels(canonical.key());
         if (!existing.isEmpty() && !existing.getFirst().equals(canonical.labels())) throw rejected("METRIC_IDENTITY_COLLISION");
         // 已登记系列不增加基数；新点的未决背压仍由预留入口单独检查。
         if (existing.isEmpty()) {
             Budget budget=budget(hostId,agentId);
             if (budget.perAgentSeries()>=200 || budget.fleetHostSeries()>=2200) throw rejected("METRIC_SERIES_BUDGET_EXCEEDED");
         }
-        jdbc.update("""
-                INSERT INTO metric_series_registry(series_key,canonical_labels,host_id,agent_id,metric,retain_until)
-                VALUES (?,?,?,?,?,clock_timestamp()+interval '7 days 10 minutes')
-                ON CONFLICT(series_key) DO UPDATE SET retain_until=greatest(metric_series_registry.retain_until,excluded.retain_until)
-                """,canonical.key(),canonical.labels(),hostId,agentId,series.metric());
+        mapper.reserveSeries(canonical,hostId,agentId,series.metric());
         return canonical;
     }
 
@@ -120,26 +113,13 @@ public class MetricDimensionRegistryImpl implements MetricDimensionRegistry {
      * @return 预算快照
      */
     public Budget budget(UUID hostId,UUID agentId) {
-        return jdbc.queryForObject("""
-                SELECT (SELECT count(*) FROM metric_series_registry WHERE agent_id=?) AS agent_series,
-                  (SELECT count(*) FROM metric_series_registry) AS fleet_series,
-                  count(*) AS points,coalesce(sum(pg_column_size(r)+pg_column_size(k)+256),0) AS bytes,
-                  coalesce(extract(epoch FROM clock_timestamp()-min(r.first_received_at)),0)::bigint AS age,
-                  coalesce(bool_or(r.hard_deadline<=clock_timestamp()),false) AS overdue
-                FROM metric_receipts r JOIN metric_point_keys k USING(point_key,first_received_at) WHERE r.status='PENDING'
-                """,(row,index)->{
-                    Pending pending=new Pending(row.getLong("points"),row.getLong("bytes"),row.getLong("age"),row.getBoolean("overdue"));
-                    long pendingBytes=Math.max(pending.bytes(),pending.points()*3355L);
-                    return new Budget(row.getLong("agent_series"),200,row.getLong("fleet_series"),2200,2000,5000,
-                            pending.points(),20000,pendingBytes,pending.age(),pending.overdue(),
-                            pending.points()>=17000 || pendingBytes>=57042534L || pending.overdue());
-                },agentId);
+        return budgetFrom(mapper.budget(agentId));
     }
 
     /** 以统一事务锁串行化主机系列与未决预留，避免多实例各自低估配额。 */
     public void lockBudget() {
-        jdbc.execute("SET LOCAL lock_timeout='100ms'");
-        jdbc.execute("SELECT pg_advisory_xact_lock(1280267085)");
+        mapper.setLockTimeout();
+        mapper.lockBudget();
     }
 
     /**
@@ -177,11 +157,13 @@ public class MetricDimensionRegistryImpl implements MetricDimensionRegistry {
     private static ApiException rejected(String reason) { return new ApiException(reason,"指标目录、登记映射或容量预算不满足要求",HttpStatus.BAD_REQUEST); }
 
     /**
-     * 当前未决资源快照。
-     * @param points 未决身份数
-     * @param bytes 元数据行大小和索引余量
-     * @param age 最旧年龄
-     * @param overdue 存在硬期限积压
+     * 保留既有每点保守成本、百分之八十五背压和硬期限积压语义。
+     * @param pending 数据库预算投影
+     * @return 含固定配额与实际占用的预算
      */
-    private record Pending(long points,long bytes,long age,boolean overdue) {}
+    private static Budget budgetFrom(BudgetRow pending) {
+        long pendingBytes=Math.max(pending.bytes(),pending.points()*3355L);
+        return new Budget(pending.agentSeries(),200,pending.fleetSeries(),2200,2000,5000,pending.points(),20000,
+                pendingBytes,pending.age(),pending.overdue(),pending.points()>=17000 || pendingBytes>=57042534L || pending.overdue());
+    }
 }

@@ -7,14 +7,15 @@ import io.lisops.controlplane.metrics.validation.MetricPointIdentity;
 import io.lisops.controlplane.metrics.validation.MetricQualityPolicy;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.metrics.MetricTypes;
-import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.sql.Timestamp;
+import io.lisops.controlplane.metrics.entity.MetricPointEntity;
+import io.lisops.controlplane.metrics.dto.MetricPersistenceRows.ReceiptRow;
+import io.lisops.controlplane.metrics.dto.MetricPersistenceCommands.Availability;
+import io.lisops.controlplane.metrics.dto.MetricPersistenceCommands.TerminalAudit;
+import io.lisops.controlplane.metrics.dto.MetricPersistenceCommands.Version;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -24,7 +25,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.JdbcTemplate;
+import io.lisops.controlplane.metrics.mapper.MetricReceiptMapper;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -32,21 +33,20 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** 仅持久化点身份、内容摘要和接收状态，以数据库当前时刻执行不可逆期限裁决。 */
 @Repository
 public class MetricReceiptRepository {
-    private static final String PROJECTION="SELECT k.*,r.*,clock_timestamp() AS db_now FROM metric_point_keys k JOIN metric_receipts r USING(point_key,first_received_at) ";
-    private final JdbcTemplate jdbc;
+    private final MetricReceiptMapper mapper;
     private final TransactionTemplate transactions;
     private final MetricDimensionRegistry registry;
     private final MetricIdentityGuard identities;
 
     /**
      * 注入接收事务和授权边界，VM 调用不属于该事务。
-     * @param jdbc 权威数据库入口
+     * @param mapper 参与原业务事务的持久化映射
      * @param transactions 短事务执行器
      * @param registry 有界系列与维度账
      * @param identities 当前身份校验
      */
-    public MetricReceiptRepository(JdbcTemplate jdbc,TransactionTemplate transactions,MetricDimensionRegistry registry,MetricIdentityGuard identities) {
-        this.jdbc=jdbc; this.transactions=transactions; this.registry=registry; this.identities=identities;
+    public MetricReceiptRepository(MetricReceiptMapper mapper,TransactionTemplate transactions,MetricDimensionRegistry registry,MetricIdentityGuard identities) {
+        this.mapper=mapper; this.transactions=transactions; this.registry=registry; this.identities=identities;
     }
 
     /**
@@ -173,7 +173,7 @@ public class MetricReceiptRepository {
     private boolean bindStorageHash(Receipt receipt,String storageHash) {
         if (receipt.storageHash()!=null && !receipt.storageHash().equals(storageHash)) throw conflict();
         if (receipt.storageHash()!=null) return false;
-        jdbc.update("UPDATE metric_point_keys SET storage_hash=? WHERE point_key=? AND storage_hash IS NULL",storageHash,receipt.point().key());
+        mapper.bindStorageHash(receipt.point().key(),storageHash);
         return true;
     }
 
@@ -189,17 +189,10 @@ public class MetricReceiptRepository {
         }
         MetricPointTypes.SeriesKey series=registry.reserveSeries(reservation.request().hostId(),reservation.request().agentId(),reservation.series());
         ensurePartition(received);
-        jdbc.update("""
-                INSERT INTO metric_point_keys(point_key,series_key,canonical_labels,collected_at,content_hash,host_id,agent_id,
-                  recovery_generation,credential_version,first_received_at,storage_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?)
-                """,reservation.point().key(),series.key(),series.labels(),reservation.point().collectedAt(),reservation.hash(),
-                reservation.request().hostId(),reservation.request().agentId(),reservation.request().recoveryGeneration(),
-                reservation.request().credentialVersion(),Timestamp.from(received),reservation.storageHash());
-        jdbc.update("""
-                INSERT INTO metric_receipts(point_key,first_received_at,first_sample_age_ms,quality,retry_until,hard_deadline,protect_until,next_check_at)
-                VALUES (?,?,?,string_to_array(?,','),?::timestamptz+interval '10 minutes',?::timestamptz+interval '15 minutes',?::timestamptz+interval '7 days 10 minutes',?)
-                """,reservation.point().key(),Timestamp.from(received),reservation.ageMs(),String.join(",",MetricQualityPolicy.quality(reservation.point().collectedAt(),reservation.ageMs(),received)),
-                Timestamp.from(received),Timestamp.from(received),Timestamp.from(received),Timestamp.from(received));
+        mapper.insert(new MetricPointEntity(reservation.point().key(),series.key(),series.labels(),reservation.point().collectedAt(),
+                reservation.hash(),reservation.request().hostId(),reservation.request().agentId(),reservation.request().recoveryGeneration(),
+                reservation.request().credentialVersion(),received,reservation.storageHash()));
+        mapper.insertReceipt(reservation.point().key(),received,reservation.ageMs(),String.join(",",MetricQualityPolicy.quality(reservation.point().collectedAt(),reservation.ageMs(),received)));
     }
 
     /**
@@ -208,12 +201,11 @@ public class MetricReceiptRepository {
      * @param sampleId 跨重试稳定的关联
      */
     private void associate(Receipt receipt,UUID sampleId) {
-        List<String> prior=jdbc.query("SELECT point_key FROM metric_sample_associations WHERE agent_id=? AND sample_id=?",
-                (row,index)->row.getString(1),receipt.agentId(),sampleId);
+        List<String> prior=mapper.associationKeys(receipt.agentId(),sampleId);
         if (!prior.isEmpty()) { if (!prior.getFirst().equals(receipt.point().key())) throw conflict(); return; }
-        Long associations=jdbc.queryForObject("SELECT count(*) FROM metric_sample_associations WHERE point_key=?",Long.class,receipt.point().key());
+        Long associations=mapper.associationCount(receipt.point().key());
         if (associations!=null && associations>=64) throw new ApiException("METRIC_ASSOCIATION_BUDGET","指标关联数量超过限制",HttpStatus.TOO_MANY_REQUESTS);
-        jdbc.update("INSERT INTO metric_sample_associations(agent_id,sample_id,point_key) VALUES (?,?,?)",receipt.agentId(),sampleId,receipt.point().key());
+        mapper.insertAssociation(receipt.agentId(),sampleId,receipt.point().key());
     }
 
     /**
@@ -223,14 +215,10 @@ public class MetricReceiptRepository {
      */
     public boolean confirm(Receipt receipt) {
         return Boolean.TRUE.equals(transactions.execute(status->{
-            jdbc.execute("SET LOCAL lock_timeout='100ms'");
+            mapper.setLockTimeout();
             expire(receipt.point().key());
             if (!identities.lockActive(receipt)) return false;
-            boolean confirmed=jdbc.update("""
-                    UPDATE metric_receipts SET status='CONFIRMED',reason='VM_EXACT_POINT_CONFIRMED',storage_outcome='MATCH',
-                      first_confirmed_at=clock_timestamp(),terminal_at=clock_timestamp(),row_version=row_version+1
-                    WHERE point_key=? AND first_received_at=? AND status='PENDING' AND row_version=? AND clock_timestamp()<hard_deadline
-                    """,receipt.point().key(),Timestamp.from(receipt.firstReceivedAt()),receipt.version())==1;
+            boolean confirmed=mapper.confirm(versionOf(receipt))==1;
             if (confirmed) recordAvailable(find(receipt.point().key()).getFirst());
             return confirmed;
         }));
@@ -247,7 +235,7 @@ public class MetricReceiptRepository {
         if (snapshots.isEmpty()) return List.of();
         List<Receipt> batch=List.copyOf(snapshots);
         return transactions.execute(status->{
-            jdbc.execute("SET LOCAL lock_timeout='100ms'");
+            mapper.setLockTimeout();
             expireSnapshots(batch);
             confirmSnapshots(activeSnapshots(batch));
             List<Receipt> current=findSnapshots(batch);
@@ -261,11 +249,7 @@ public class MetricReceiptRepository {
      * @param snapshots 本事务最多二十个原始快照
      */
     private void expireSnapshots(List<Receipt> snapshots) {
-        jdbc.update("""
-                UPDATE metric_receipts SET status='REJECTED',reason='UNCONFIRMED_EXPIRED',
-                  terminal_at=clock_timestamp(),row_version=row_version+1
-                WHERE point_key IN (%s) AND status='PENDING' AND clock_timestamp()>=hard_deadline
-                """.formatted(placeholders(snapshots.size())),pointKeys(snapshots));
+        mapper.expireSnapshots(pointKeys(snapshots));
     }
 
     /**
@@ -289,18 +273,7 @@ public class MetricReceiptRepository {
      */
     private void confirmSnapshots(List<Receipt> active) {
         if (active.isEmpty()) return;
-        List<Object> expected=new ArrayList<>(active.size()*3);
-        for (Receipt receipt:active) {
-            expected.add(receipt.point().key()); expected.add(Timestamp.from(receipt.firstReceivedAt())); expected.add(receipt.version());
-        }
-        String rows=String.join(",",Collections.nCopies(active.size(),"(?::char(64),?::timestamptz,?::bigint)"));
-        jdbc.update("""
-                UPDATE metric_receipts r SET status='CONFIRMED',reason='VM_EXACT_POINT_CONFIRMED',storage_outcome='MATCH',
-                  first_confirmed_at=clock_timestamp(),terminal_at=clock_timestamp(),row_version=r.row_version+1
-                FROM (VALUES %s) expected(point_key,first_received_at,row_version)
-                WHERE r.point_key=expected.point_key AND r.first_received_at=expected.first_received_at
-                  AND r.status='PENDING' AND r.row_version=expected.row_version AND clock_timestamp()<r.hard_deadline
-                """.formatted(rows),expected.toArray());
+        mapper.confirmSnapshots(active.stream().map(MetricReceiptRepository::versionOf).toList());
     }
 
     /**
@@ -309,8 +282,7 @@ public class MetricReceiptRepository {
      * @return 当前持久状态，按点键排序
      */
     private List<Receipt> findSnapshots(List<Receipt> snapshots) {
-        return jdbc.query(PROJECTION+"WHERE k.point_key IN ("+placeholders(snapshots.size())+") ORDER BY k.point_key",
-                this::receiptRow,pointKeys(snapshots));
+        return mapper.findSnapshots(pointKeys(snapshots)).stream().map(MetricReceiptRepository::receiptRow).toList();
     }
 
     /**
@@ -329,14 +301,14 @@ public class MetricReceiptRepository {
      * @param snapshots 有界接收快照
      * @return 与占位符一一对应的点键参数
      */
-    private static Object[] pointKeys(List<Receipt> snapshots) { return snapshots.stream().map(receipt->receipt.point().key()).toArray(); }
+    private static List<String> pointKeys(List<Receipt> snapshots) { return snapshots.stream().map(receipt->receipt.point().key()).toList(); }
 
     /**
-     * 只由有界列表长度生成 JDBC 占位符，长度不包含任何用户 SQL 内容。
-     * @param count 本批参数数量
-     * @return 逗号分隔的参数占位符
+     * 将领域回执收敛为条件 SQL 所需的最小版本合同。
+     * @param receipt 原持久回执快照
+     * @return 精确点键、首次时间和原行版本
      */
-    private static String placeholders(int count) { return String.join(",",Collections.nCopies(count,"?")); }
+    private static Version versionOf(Receipt receipt) { return new Version(receipt.point().key(),receipt.firstReceivedAt(),receipt.version()); }
 
     /**
      * 提取共享身份锁的不可变分组键，凭据版本或恢复代际变化不得复用旧锁结论。
@@ -362,10 +334,7 @@ public class MetricReceiptRepository {
      * @return 成功转换的行数
      */
     public int expire(String pointKey) {
-        return jdbc.update("""
-                UPDATE metric_receipts SET status='REJECTED',reason='UNCONFIRMED_EXPIRED',terminal_at=clock_timestamp(),row_version=row_version+1
-                WHERE point_key=? AND status='PENDING' AND clock_timestamp()>=hard_deadline
-                """,pointKey);
+        return mapper.expire(pointKey);
     }
 
     /**
@@ -375,11 +344,7 @@ public class MetricReceiptRepository {
      */
     public boolean rejectConflict(Receipt receipt) {
         expire(receipt.point().key());
-        return jdbc.update("""
-                UPDATE metric_receipts SET status='REJECTED',reason='STORAGE_CONFLICT',storage_outcome='CONFLICT',
-                  terminal_at=clock_timestamp(),last_checked_at=clock_timestamp(),row_version=row_version+1
-                WHERE point_key=? AND first_received_at=? AND status='PENDING' AND row_version=? AND clock_timestamp()<hard_deadline
-                """,receipt.point().key(),Timestamp.from(receipt.firstReceivedAt()),receipt.version())==1;
+        return mapper.rejectConflict(versionOf(receipt))==1;
     }
 
     /**
@@ -391,11 +356,7 @@ public class MetricReceiptRepository {
     public void schedule(Receipt receipt,String reason,String outcome) {
         int[] delays={1,2,4,8,16,30};
         int delay=delays[Math.min(receipt.attempts(),delays.length-1)];
-        jdbc.update("""
-                UPDATE metric_receipts SET reason=?,storage_outcome=?,reconciliation_attempts=reconciliation_attempts+1,
-                  last_checked_at=clock_timestamp(),next_check_at=least(hard_deadline,clock_timestamp()+?*interval '1 second'),row_version=row_version+1
-                WHERE point_key=? AND first_received_at=? AND status='PENDING' AND row_version=? AND clock_timestamp()<hard_deadline
-                """,reason,outcome,delay,receipt.point().key(),Timestamp.from(receipt.firstReceivedAt()),receipt.version());
+        mapper.schedule(versionOf(receipt),reason,outcome,delay);
         expire(receipt.point().key());
     }
 
@@ -404,7 +365,7 @@ public class MetricReceiptRepository {
      * @param pointKey 固定点键
      * @return 零或一条元数据
      */
-    public List<Receipt> find(String pointKey) { return jdbc.query(PROJECTION+"WHERE k.point_key=?",this::receiptRow,pointKey); }
+    public List<Receipt> find(String pointKey) { return mapper.find(pointKey).stream().map(MetricReceiptRepository::receiptRow).toList(); }
 
     /**
      * 查询一个固定系列的接收元数据，窗口严格半开且没有数值投影。
@@ -414,8 +375,7 @@ public class MetricReceiptRepository {
      * @return 有界元数据，超限由调用方明确拒绝
      */
     public List<Receipt> window(String seriesKey,long from,long to) {
-        return jdbc.query(PROJECTION+"WHERE k.series_key=? AND k.collected_at>=? AND k.collected_at<? ORDER BY k.collected_at LIMIT 100001",
-                this::receiptRow,seriesKey,from,to);
+        return mapper.window(seriesKey,from,to).stream().map(MetricReceiptRepository::receiptRow).toList();
     }
 
     /**
@@ -425,11 +385,8 @@ public class MetricReceiptRepository {
      */
     public List<Receipt> claimDue(int limit) {
         return transactions.execute(status->{
-            List<String> keys=jdbc.query("""
-                    SELECT point_key FROM metric_receipts WHERE status='PENDING' AND next_check_at<=clock_timestamp()
-                      AND hard_deadline>clock_timestamp() ORDER BY next_check_at,point_key LIMIT ? FOR UPDATE SKIP LOCKED
-                    """,(row,index)->row.getString(1),Math.min(limit,200));
-            for (String key:keys) jdbc.update("UPDATE metric_receipts SET next_check_at=clock_timestamp()+interval '5 seconds',row_version=row_version+1 WHERE point_key=? AND status='PENDING'",key);
+            List<String> keys=mapper.claimDue(Math.min(limit,200));
+            for (String key:keys) mapper.leaseCheck(key);
             return keys.stream().flatMap(key->find(key).stream()).toList();
         });
     }
@@ -439,12 +396,7 @@ public class MetricReceiptRepository {
      * @return 本批持久终结数量
      */
     public int expireBatch() {
-        return jdbc.update("""
-                WITH due AS (SELECT point_key,first_received_at FROM metric_receipts WHERE status='PENDING'
-                  AND hard_deadline<=clock_timestamp() ORDER BY hard_deadline,point_key LIMIT 1000 FOR UPDATE SKIP LOCKED)
-                UPDATE metric_receipts r SET status='REJECTED',reason='UNCONFIRMED_EXPIRED',terminal_at=clock_timestamp(),row_version=row_version+1
-                FROM due WHERE r.point_key=due.point_key AND r.first_received_at=due.first_received_at AND r.status='PENDING' AND clock_timestamp()>=r.hard_deadline
-                """);
+        return mapper.expireBatch();
     }
 
     /**
@@ -453,11 +405,11 @@ public class MetricReceiptRepository {
      */
     public int cleanupBatch() {
         return transactions.execute(status->{
-            jdbc.execute("SET LOCAL lock_timeout='100ms'");
-            List<Receipt> receipts=jdbc.query(PROJECTION+"WHERE r.status<>'PENDING' AND clock_timestamp()>=greatest(r.protect_until,r.terminal_at) ORDER BY r.protect_until,k.point_key LIMIT 1000 FOR UPDATE OF k,r SKIP LOCKED",this::receiptRow);
+            mapper.setLockTimeout();
+            List<Receipt> receipts=mapper.cleanupCandidates().stream().map(MetricReceiptRepository::receiptRow).toList();
             for (Receipt receipt:receipts) {
                 audit(receipt);
-                jdbc.update("DELETE FROM metric_point_keys WHERE point_key=?",receipt.point().key());
+                mapper.deleteById(receipt.point().key());
             }
             return receipts.size();
         });
@@ -469,13 +421,13 @@ public class MetricReceiptRepository {
      */
     public int cleanupAuxiliary() {
         return transactions.execute(status->{
-            jdbc.execute("SET LOCAL lock_timeout='100ms'");
+            mapper.setLockTimeout();
             // 五类父记录各至多二百；子关联由外键级联，避免一次追赶清理无限占用事务。
-            int cleared=jdbc.update("DELETE FROM metric_discard_summaries WHERE (agent_id,spool_generation,loss_seq) IN (SELECT agent_id,spool_generation,loss_seq FROM metric_discard_summaries WHERE expires_at<=clock_timestamp() ORDER BY expires_at,agent_id,loss_seq LIMIT 200)");
-            cleared+=jdbc.update("DELETE FROM metric_terminal_audits WHERE (agent_id,audit_minute,reason,status,storage_outcome) IN (SELECT agent_id,audit_minute,reason,status,storage_outcome FROM metric_terminal_audits WHERE expires_at<=clock_timestamp() ORDER BY expires_at,agent_id,audit_minute LIMIT 200)");
-            cleared+=jdbc.update("DELETE FROM metric_input_audits WHERE (agent_id,audit_minute) IN (SELECT agent_id,audit_minute FROM metric_input_audits WHERE expires_at<=clock_timestamp() ORDER BY expires_at,agent_id,audit_minute LIMIT 200)");
-            cleared+=jdbc.update("DELETE FROM metric_loss_generation_history WHERE (agent_id,spool_generation) IN (SELECT agent_id,spool_generation FROM metric_loss_generation_history WHERE retired_at<clock_timestamp()-interval '7 days' ORDER BY retired_at,agent_id LIMIT 200)");
-            cleared+=jdbc.update("DELETE FROM metric_series_registry WHERE series_key IN (SELECT s.series_key FROM metric_series_registry s WHERE retain_until<=clock_timestamp() AND NOT EXISTS (SELECT 1 FROM metric_point_keys k WHERE k.series_key=s.series_key) ORDER BY retain_until,series_key LIMIT 200)");
+            int cleared=mapper.cleanupDiscardSummaries();
+            cleared+=mapper.cleanupTerminalAudits();
+            cleared+=mapper.cleanupInputAudits();
+            cleared+=mapper.cleanupRetiredGenerations();
+            cleared+=mapper.cleanupSeries();
             dropEmptyPartitions();
             return cleared;
         });
@@ -483,14 +435,14 @@ public class MetricReceiptRepository {
 
     /** 通过受限数据库函数清理旧空分区，运行账号不持有表所有权或通用 DDL 权限。 */
     private void dropEmptyPartitions() {
-        jdbc.queryForObject("SELECT drop_expired_metric_receipt_partitions()",Integer.class);
+        mapper.dropEmptyPartitions();
     }
 
     /**
      * 获取真实数据库当前时间，禁止用事务开始时间进行期限确认。
      * @return clock_timestamp 的当前时刻
      */
-    public Instant databaseNow() { return jdbc.queryForObject("SELECT clock_timestamp()",Timestamp.class).toInstant(); }
+    public Instant databaseNow() { return mapper.databaseNow(); }
 
     /**
      * 单独记录平台不支持/权限/采样失败的最新无值观测，不创建数值接收成功身份。
@@ -536,8 +488,7 @@ public class MetricReceiptRepository {
      * @return 零或一个固定不可用原因
      */
     public Set<String> unavailableReasons(String seriesKey,long from,long to) {
-        return Set.copyOf(jdbc.query("SELECT reason FROM metric_availability WHERE series_key=? AND availability='UNAVAILABLE' AND collected_at>=? AND collected_at<? AND expires_at>clock_timestamp()",
-                (row,index)->row.getString(1),seriesKey,from,to));
+        return Set.copyOf(mapper.unavailableReasons(seriesKey,from,to));
     }
 
     /**
@@ -545,26 +496,8 @@ public class MetricReceiptRepository {
      * @param observation 无值最新状态
      */
     private void saveAvailability(Availability observation) {
-        jdbc.update("""
-                INSERT INTO metric_availability(series_key,collected_at,received_at,availability,reason,quality,expires_at)
-                VALUES (?,?,?,?,?,string_to_array(?,','),?::timestamptz+interval '7 days 10 minutes')
-                ON CONFLICT(series_key) DO UPDATE SET collected_at=excluded.collected_at,received_at=excluded.received_at,
-                  availability=excluded.availability,reason=excluded.reason,quality=excluded.quality,expires_at=excluded.expires_at
-                WHERE excluded.collected_at>metric_availability.collected_at
-                  OR (excluded.collected_at=metric_availability.collected_at AND excluded.availability='AVAILABLE' AND metric_availability.availability='UNAVAILABLE')
-                """,observation.seriesKey(),observation.collectedAt(),Timestamp.from(observation.receivedAt()),observation.status(),observation.reason(),String.join(",",observation.quality()),Timestamp.from(observation.receivedAt()));
+        mapper.saveAvailability(observation,String.join(",",observation.quality()));
     }
-
-    /**
-     * 无值可用性写入对象。
-     * @param seriesKey 固定系列键
-     * @param collectedAt 实际观测时间
-     * @param receivedAt 数据库首次观测接收时间
-     * @param status AVAILABLE 或 UNAVAILABLE
-     * @param reason 不可用固定原因
-     * @param quality 固定质量
-     */
-    private record Availability(String seriesKey,long collectedAt,Instant receivedAt,String status,String reason,Set<String> quality) {}
 
     /**
      * 聚合拒绝观测审计，每探针每分钟至多一行，明确不计作成功/终态逻辑身份数。
@@ -574,13 +507,7 @@ public class MetricReceiptRepository {
      */
     public void auditInput(UUID agentId,UUID sampleId,String reason) {
         String identity=MetricPointIdentity.digest(agentId+"\n"+sampleId+"\n"+reason);
-        jdbc.update("""
-                INSERT INTO metric_input_audits(agent_id,audit_minute,observation_count,reason,identity_digest)
-                VALUES (?,date_trunc('minute',clock_timestamp()),1,?,?) ON CONFLICT(agent_id,audit_minute) DO UPDATE
-                SET observation_count=metric_input_audits.observation_count+1,
-                  reason=CASE WHEN metric_input_audits.reason=excluded.reason THEN excluded.reason ELSE 'MULTIPLE_REASONS' END,
-                  identity_digest=encode(sha256(convert_to(metric_input_audits.identity_digest||excluded.identity_digest,'UTF8')),'hex')
-                """,agentId,reason,identity);
+        mapper.auditInput(agentId,reason,identity);
     }
 
     /**
@@ -600,8 +527,7 @@ public class MetricReceiptRepository {
      * @param received 数据库首次接收时间
      */
     private void ensurePartition(Instant received) {
-        jdbc.queryForObject("SELECT ensure_metric_receipt_partition(?)",Object.class,
-                java.sql.Date.valueOf(received.atZone(ZoneOffset.UTC).toLocalDate()));
+        mapper.ensurePartition(received.atZone(ZoneOffset.UTC).toLocalDate());
     }
 
     /**
@@ -611,39 +537,20 @@ public class MetricReceiptRepository {
     private void audit(Receipt receipt) {
         Instant minute=receipt.terminalAt().truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
         String combined=MetricPointIdentity.digest(receipt.point().key()+receipt.contentHash());
-        jdbc.update("""
-                INSERT INTO metric_terminal_audits(agent_id,audit_minute,reason,status,storage_outcome,point_count,identity_digest)
-                VALUES (?,?,?,?,?,1,?) ON CONFLICT(agent_id,audit_minute,reason,status,storage_outcome) DO UPDATE
-                SET point_count=metric_terminal_audits.point_count+1,
-                  identity_digest=encode(sha256(convert_to(metric_terminal_audits.identity_digest||excluded.identity_digest,'UTF8')),'hex')
-                """,receipt.agentId(),Timestamp.from(minute),receipt.reason(),receipt.status(),receipt.storageOutcome(),combined);
+        mapper.auditTerminal(new TerminalAudit(receipt.agentId(),minute,receipt.reason(),receipt.status(),receipt.storageOutcome(),combined));
     }
 
     /**
-     * 映射严格无指标数值的数据库投影。
-     * @param row 当前元数据行
-     * @param index 行序号，映射不依赖该值
-     * @return 精确身份及状态快照
-     * @throws SQLException 数据库元数据不可读取
+     * 将联表的无值持久化投影还原为现有领域回执，不改变可空确认和终态时间。
+     * @param row MyBatis 已类型化的数据库投影
+     * @return 精确点身份和当前接收裁决
      */
-    private Receipt receiptRow(ResultSet row,int index) throws SQLException {
-        MetricPointTypes.PointKey point=new MetricPointTypes.PointKey(row.getString("canonical_labels"),row.getLong("collected_at"),row.getString("point_key"),row.getString("series_key"));
-        return new Receipt(point,row.getString("content_hash"),row.getObject("host_id",UUID.class),row.getObject("agent_id",UUID.class),
-                row.getString("recovery_generation"),row.getLong("credential_version"),instant(row,"first_received_at"),row.getLong("first_sample_age_ms"),
-                Set.copyOf(Arrays.asList((String[])row.getArray("quality").getArray())),row.getString("status"),row.getString("reason"),row.getString("storage_outcome"),
-                instant(row,"retry_until"),instant(row,"hard_deadline"),instant(row,"protect_until"),instant(row,"first_confirmed_at"),instant(row,"terminal_at"),
-                row.getLong("row_version"),row.getInt("reconciliation_attempts"),instant(row,"db_now"),row.getString("storage_hash"));
-    }
-
-    /**
-     * 保留未发生确认/终结时刻的空语义。
-     * @param row 数据库行
-     * @param column 固定时间字段
-     * @return 可空 UTC 时刻
-     * @throws SQLException 字段不可读取
-     */
-    private static Instant instant(ResultSet row,String column) throws SQLException {
-        Timestamp timestamp=row.getTimestamp(column); return timestamp==null ? null : timestamp.toInstant();
+    private static Receipt receiptRow(ReceiptRow row) {
+        var point=new MetricPointTypes.PointKey(row.canonicalLabels(),row.collectedAt(),row.pointKey(),row.seriesKey());
+        return new Receipt(point,row.contentHash(),row.hostId(),row.agentId(),row.recoveryGeneration(),row.credentialVersion(),
+                row.firstReceivedAt(),row.firstSampleAgeMs(),Set.copyOf(Arrays.asList(row.quality())),row.status(),row.reason(),
+                row.storageOutcome(),row.retryUntil(),row.hardDeadline(),row.protectUntil(),row.firstConfirmedAt(),row.terminalAt(),
+                row.rowVersion(),row.reconciliationAttempts(),row.dbNow(),row.storageHash());
     }
 
     /**

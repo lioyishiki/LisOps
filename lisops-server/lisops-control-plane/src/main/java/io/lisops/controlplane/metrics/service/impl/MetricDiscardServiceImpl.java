@@ -7,32 +7,33 @@ import io.lisops.controlplane.metrics.validation.MetricPointIdentity;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.metrics.MetricTypes;
 import java.time.Instant;
+import io.lisops.controlplane.metrics.dto.MetricPersistenceRows.GenerationRow;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.JdbcTemplate;
+import io.lisops.controlplane.metrics.mapper.MetricDiscardMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** 接收无值丢弃事实，只作身份关联和损失可见性，绝不修改指标状态或代替成功回执。 */
 @Service("metricDiscardService")
 public class MetricDiscardServiceImpl implements MetricDiscardService {
-    private final JdbcTemplate jdbc;
+    private final MetricDiscardMapper mapper;
     private final TransactionTemplate transactions;
     private final MetricIdentityGuard identities;
     private final ObjectMapper json;
 
     /**
      * 注入有界摘要存储及可信连接校验。
-     * @param jdbc 权威数据库入口
+     * @param mapper 参与原业务事务的持久化映射
      * @param transactions 短事务执行器
      * @param identities 当前连接验证
      * @param json 规范摘要编码
      */
-    public MetricDiscardServiceImpl(JdbcTemplate jdbc,TransactionTemplate transactions,MetricIdentityGuard identities,ObjectMapper json) {
-        this.jdbc=jdbc; this.transactions=transactions; this.identities=identities; this.json=json;
+    public MetricDiscardServiceImpl(MetricDiscardMapper mapper,TransactionTemplate transactions,MetricIdentityGuard identities,ObjectMapper json) {
+        this.mapper=mapper; this.transactions=transactions; this.identities=identities; this.json=json;
     }
 
     /**
@@ -46,8 +47,8 @@ public class MetricDiscardServiceImpl implements MetricDiscardService {
         identities.requireCurrent(context); validate(request.summary());
         String digest=digest(request.summary());
         MetricTypes.DiscardAck acknowledgement=transactions.execute(status->{
-            jdbc.execute("SET LOCAL lock_timeout='100ms'");
-            jdbc.query("SELECT id FROM agents WHERE id=? FOR UPDATE",(row,index)->row.getObject(1,UUID.class),request.agentId());
+            mapper.setLockTimeout();
+            mapper.lockAgent(request.agentId());
             return commit(request,digest);
         });
         identities.requireCurrent(context);
@@ -62,19 +63,14 @@ public class MetricDiscardServiceImpl implements MetricDiscardService {
      */
     private MetricTypes.DiscardAck commit(MetricTypes.DiscardIngest request,String hash) {
         var summary=request.summary();
-        var prior=jdbc.query("SELECT summary_hash FROM metric_discard_summaries WHERE agent_id=? AND spool_generation=? AND loss_seq=?",
-                (row,index)->row.getString(1),request.agentId(),summary.spoolGeneration(),summary.lossSeq());
+        var prior=mapper.summaryHashes(request.agentId(),summary.spoolGeneration(),summary.lossSeq());
         if (!prior.isEmpty()) { if (!prior.getFirst().equals(hash)) throw rejected("SUMMARY_CONTENT_CONFLICT"); return acknowledgement(summary); }
         checkTimestamp(summary); checkGeneration(request.agentId(),summary);
         for (var point:summary.points()) checkPoint(request.agentId(),point);
-        Long count=jdbc.queryForObject("SELECT count(*) FROM metric_discard_summaries WHERE agent_id=? AND expires_at>clock_timestamp()",Long.class,request.agentId());
+        Long count=mapper.summaryCount(request.agentId());
         if (count!=null && count>=8192) throw new ApiException("SUMMARY_BACKPRESSURE","丢弃摘要达到容量限制",HttpStatus.TOO_MANY_REQUESTS);
-        jdbc.update("""
-                INSERT INTO metric_discard_summaries(agent_id,spool_generation,loss_seq,summary_hash,point_count,reason,incomplete,missing_summary_count)
-                VALUES (?,?,?,?,?,?,?,?)
-                """,request.agentId(),summary.spoolGeneration(),summary.lossSeq(),hash,summary.count(),summary.reason(),summary.summaryIncomplete(),summary.missingSummaryCount());
-        for (var point:summary.points()) jdbc.update("INSERT INTO metric_discard_points(agent_id,spool_generation,loss_seq,sample_id,point_key_hash) VALUES (?,?,?,?,?)",
-                request.agentId(),summary.spoolGeneration(),summary.lossSeq(),point.sampleId(),point.pointKeyHash());
+        mapper.insertSummary(request.agentId(),summary,hash);
+        for (var point:summary.points()) mapper.insertPoint(request.agentId(),summary,point);
         return acknowledgement(summary);
     }
 
@@ -84,22 +80,20 @@ public class MetricDiscardServiceImpl implements MetricDiscardService {
      * @param summary 当前无值摘要
      */
     private void checkGeneration(UUID agentId,MetricTypes.LossSummary summary) {
-        var current=jdbc.query("SELECT spool_generation,last_loss_seq FROM metric_loss_generations WHERE agent_id=? FOR UPDATE",
-                (row,index)->new Generation(row.getObject(1,UUID.class),row.getLong(2)),agentId);
-        if (!current.isEmpty()) {
-            Generation previous=current.getFirst();
+        var current=mapper.lockGeneration(agentId);
+        if (current!=null) {
+            GenerationRow previous=current;
             if (previous.id().equals(summary.spoolGeneration())) {
                 if (summary.lossSeq()<=previous.sequence()) throw rejected("SUMMARY_SEQUENCE_REPLAY");
             } else {
-                Integer retired=jdbc.queryForObject("SELECT count(*) FROM metric_loss_generation_history WHERE agent_id=? AND spool_generation=?",Integer.class,agentId,summary.spoolGeneration());
+                Integer retired=mapper.retiredCount(agentId,summary.spoolGeneration());
                 if (summary.lossSeq()!=1 || (retired!=null && retired>0)) throw rejected("SUMMARY_GENERATION_REPLAY");
-                Long generations=jdbc.queryForObject("SELECT count(*) FROM metric_loss_generation_history WHERE agent_id=?",Long.class,agentId);
+                Long generations=mapper.retiredGenerationCount(agentId);
                 if (generations!=null && generations>=64) throw new ApiException("SUMMARY_GENERATION_BACKPRESSURE","缓冲代际更换达到保留期容量限制",HttpStatus.TOO_MANY_REQUESTS);
-                jdbc.update("INSERT INTO metric_loss_generation_history(agent_id,spool_generation) VALUES (?,?) ON CONFLICT DO NOTHING",agentId,previous.id());
+                mapper.retireGeneration(agentId,previous.id());
             }
         }
-        jdbc.update("INSERT INTO metric_loss_generations(agent_id,spool_generation,last_loss_seq) VALUES (?,?,?) ON CONFLICT(agent_id) DO UPDATE SET spool_generation=excluded.spool_generation,last_loss_seq=excluded.last_loss_seq",
-                agentId,summary.spoolGeneration(),summary.lossSeq());
+        mapper.advanceGeneration(agentId,summary);
     }
 
     /**
@@ -108,9 +102,9 @@ public class MetricDiscardServiceImpl implements MetricDiscardService {
      * @param point 无值丢弃关联
      */
     private void checkPoint(UUID agentId,MetricTypes.LostPoint point) {
-        var keys=jdbc.query("SELECT point_key FROM metric_sample_associations WHERE agent_id=? AND sample_id=?",(row,index)->row.getString(1),agentId,point.sampleId());
+        var keys=mapper.associationKeys(agentId,point.sampleId());
         if (!keys.isEmpty() && !point.pointKeyHash().equals(keys.getFirst())) throw rejected("SUMMARY_POINT_MISMATCH");
-        var owners=jdbc.query("SELECT agent_id FROM metric_point_keys WHERE point_key=?",(row,index)->row.getObject(1,UUID.class),point.pointKeyHash());
+        var owners=mapper.pointOwners(point.pointKeyHash());
         if (!owners.isEmpty() && !owners.getFirst().equals(agentId)) throw rejected("SUMMARY_POINT_MISMATCH");
         // 从未预留的本地丢弃点允许缺少 PG 对应项；此事实不授予创建、确认或终结点的权限。
     }
@@ -120,7 +114,7 @@ public class MetricDiscardServiceImpl implements MetricDiscardService {
      * @param summary 外部摘要
      */
     private void checkTimestamp(MetricTypes.LossSummary summary) {
-        Instant now=jdbc.queryForObject("SELECT clock_timestamp()",java.sql.Timestamp.class).toInstant();
+        Instant now=mapper.databaseNow();
         if (summary.from()<now.minusSeconds(86400).toEpochMilli() || summary.to()>now.plusSeconds(120).toEpochMilli()) throw rejected("SUMMARY_TIMESTAMP_INVALID");
     }
 
@@ -166,10 +160,4 @@ public class MetricDiscardServiceImpl implements MetricDiscardService {
      */
     private static ApiException rejected(String reason) { return new ApiException(reason,"丢弃摘要的绑定、时限或序号不符合要求",HttpStatus.CONFLICT); }
 
-    /**
-     * 当前缓冲代际快照。
-     * @param id 持久 UUID
-     * @param sequence 最后提交的单调序号
-     */
-    private record Generation(UUID id,long sequence) {}
 }

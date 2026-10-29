@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.lisops.controlplane.metrics.mapper.MetricDimensionMapper">
+    <resultMap id="registration" type="io.lisops.controlplane.metrics.dto.MetricRegistrationTypes$Registration">
+        <constructor>
+            <arg column="dimension" javaType="java.lang.String"/>
+            <arg column="alias" javaType="java.lang.String"/>
+            <arg column="canonical_target" javaType="java.lang.String"/>
+            <arg column="device_identity" javaType="java.lang.String"/>
+            <arg column="filesystem_bytes" javaType="java.lang.Long"/>
+            <arg column="registered_at" javaType="java.time.Instant"/>
+        </constructor>
+    </resultMap>
+    <resultMap id="budget" type="io.lisops.controlplane.metrics.dto.MetricPersistenceRows$BudgetRow">
+        <constructor>
+            <arg column="agent_series" javaType="java.lang.Long"/>
+            <arg column="fleet_series" javaType="java.lang.Long"/>
+            <arg column="points" javaType="java.lang.Long"/>
+            <arg column="bytes" javaType="java.lang.Long"/>
+            <arg column="age" javaType="java.lang.Long"/>
+            <arg column="overdue" javaType="java.lang.Boolean"/>
+        </constructor>
+    </resultMap>
+    <select id="registrations" resultMap="registration">
+        SELECT * FROM metric_dimension_registrations WHERE host_id=#{hostId} AND agent_id=#{agentId} ORDER BY dimension,alias
+    </select>
+    <select id="countRegistration" resultType="int">
+        SELECT count(*) FROM metric_dimension_registrations WHERE host_id=#{hostId} AND agent_id=#{agentId} AND dimension=#{dimension} AND alias=#{alias}
+    </select>
+    <insert id="insertRegistration">
+        INSERT INTO metric_dimension_registrations(host_id,agent_id,dimension,alias,canonical_target,device_identity,filesystem_bytes) VALUES (#{hostId},#{request.agentId},#{request.dimension},#{request.alias},#{request.canonicalTarget},#{request.deviceIdentity},#{request.filesystemBytes})
+    </insert>
+    <select id="seriesLabels" resultType="java.lang.String">
+        SELECT canonical_labels FROM metric_series_registry WHERE series_key=#{seriesKey}
+    </select>
+    <insert id="reserveSeries">
+        INSERT INTO metric_series_registry(series_key,canonical_labels,host_id,agent_id,metric,retain_until)
+        VALUES (#{canonical.key},#{canonical.labels},#{hostId},#{agentId},#{metric},clock_timestamp()+interval '7 days 10 minutes')
+        ON CONFLICT(series_key) DO UPDATE SET retain_until=greatest(metric_series_registry.retain_until,excluded.retain_until)
+    </insert>
+    <select id="budget" resultMap="budget">
+        SELECT (SELECT count(*) FROM metric_series_registry WHERE agent_id=#{agentId}) AS agent_series,
+          (SELECT count(*) FROM metric_series_registry) AS fleet_series,
+          count(*) AS points,coalesce(sum(pg_column_size(r)+pg_column_size(k)+256),0) AS bytes,
+          coalesce(extract(epoch FROM clock_timestamp()-min(r.first_received_at)),0)::bigint AS age,
+          coalesce(bool_or(r.hard_deadline&lt;=clock_timestamp()),false) AS overdue
+        FROM metric_receipts r JOIN metric_point_keys k USING(point_key,first_received_at) WHERE r.status='PENDING'
+    </select>
+    <select id="lockBudget" resultType="java.lang.Object">
+        SELECT pg_advisory_xact_lock(1280267085)
+    </select>
+</mapper>

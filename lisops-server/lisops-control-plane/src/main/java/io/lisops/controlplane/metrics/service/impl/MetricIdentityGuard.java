@@ -8,24 +8,24 @@ import io.lisops.foundation.metrics.MetricTypes;
 import io.lisops.foundation.security.TrustedRecovery;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.JdbcTemplate;
+import io.lisops.controlplane.metrics.mapper.MetricIdentityMapper;
 import org.springframework.stereotype.Component;
 
 /** 在接收、确认和返回成功之前复核主机、凭据和连接权威。 */
 @Component
 public class MetricIdentityGuard {
-    private final JdbcTemplate jdbc;
+    private final MetricIdentityMapper mapper;
     private final TrustedRecovery recovery;
     private final AgentRouteVerifier routes;
 
     /**
      * 注入身份权威和当前路由验证器。
-     * @param jdbc 权威数据库入口
+     * @param mapper 参与原业务事务的持久化映射
      * @param recovery 当前签名恢复代际
      * @param routes 当前网关路由租约验证
      */
-    public MetricIdentityGuard(JdbcTemplate jdbc,TrustedRecovery recovery,AgentRouteVerifier routes) {
-        this.jdbc=jdbc; this.recovery=recovery; this.routes=routes;
+    public MetricIdentityGuard(MetricIdentityMapper mapper,TrustedRecovery recovery,AgentRouteVerifier routes) {
+        this.mapper=mapper; this.recovery=recovery; this.routes=routes;
     }
 
     /**
@@ -35,12 +35,7 @@ public class MetricIdentityGuard {
      */
     public void requireCurrent(MetricTypes.Ingest request) {
         requireActive(request.hostId(),request.agentId());
-        Integer matching=jdbc.queryForObject("""
-                SELECT count(*) FROM agents WHERE id=? AND host_id=? AND credential_version=?
-                  AND connection_credential_version=? AND connection_epoch=? AND gateway_id=? AND connection_id=?
-                  AND recovery_generation=? AND revoked_at IS NULL
-                """,Integer.class,request.agentId(),request.hostId(),request.credentialVersion(),request.credentialVersion(),
-                request.connectionEpoch(),request.gatewayId(),request.connectionId(),request.recoveryGeneration());
+        Integer matching=mapper.countCurrent(request);
         AgentTypes.Connection connection=new AgentTypes.Connection(request.agentId(),request.gatewayId(),request.connectionId(),
                 request.connectionEpoch(),request.recoveryGeneration());
         if (matching==null || matching!=1 || !recovery.current().generation().equals(request.recoveryGeneration()) || !routes.current(connection)) {
@@ -55,10 +50,7 @@ public class MetricIdentityGuard {
      * @throws ApiException 绑定失效、撤销或恢复代际改变
      */
     public void requireActive(UUID hostId,UUID agentId) {
-        Integer matching=jdbc.queryForObject("""
-                SELECT count(*) FROM agents a JOIN hosts h ON h.id=a.host_id
-                WHERE a.id=? AND a.host_id=? AND a.revoked_at IS NULL AND h.deleted_at IS NULL AND a.recovery_generation=?
-                """,Integer.class,agentId,hostId,recovery.current().generation());
+        Integer matching=mapper.countActive(hostId,agentId,recovery.current().generation());
         if (matching==null || matching!=1) throw invalid();
     }
 
@@ -69,12 +61,7 @@ public class MetricIdentityGuard {
      */
     public boolean lockActive(MetricReceiptRepository.Receipt receipt) {
         if (!recovery.current().generation().equals(receipt.recoveryGeneration())) return false;
-        return !jdbc.query("""
-                SELECT a.id FROM agents a JOIN hosts h ON h.id=a.host_id WHERE a.id=? AND a.host_id=?
-                  AND a.credential_version=? AND a.recovery_generation=? AND a.revoked_at IS NULL AND h.deleted_at IS NULL
-                FOR SHARE OF a,h
-                """,(row,index)->row.getObject(1,UUID.class),receipt.agentId(),receipt.hostId(),receipt.credentialVersion(),
-                receipt.recoveryGeneration()).isEmpty();
+        return !mapper.lockActive(receipt.hostId(),receipt.agentId(),receipt.credentialVersion(),receipt.recoveryGeneration()).isEmpty();
     }
 
     /**

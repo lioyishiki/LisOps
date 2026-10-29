@@ -8,6 +8,11 @@ import io.lisops.controlplane.metrics.dto.MetricQueryTypes;
 import io.lisops.controlplane.metrics.dto.MetricRegistrationTypes;
 import io.lisops.controlplane.metrics.integration.VmMetricsClient;
 import io.lisops.controlplane.metrics.repository.MetricReceiptRepository;
+import io.lisops.controlplane.metrics.mapper.MetricIdentityMapper;
+import io.lisops.controlplane.metrics.mapper.MetricDimensionMapper;
+import io.lisops.controlplane.metrics.mapper.MetricReceiptMapper;
+import io.lisops.controlplane.metrics.mapper.MetricDiscardMapper;
+import io.lisops.controlplane.support.MybatisPersistenceTestSupport;
 import io.lisops.controlplane.metrics.service.MetricDimensionRegistry;
 import io.lisops.controlplane.metrics.service.MetricDiscardService;
 import io.lisops.controlplane.metrics.service.MetricIngestionService;
@@ -72,8 +77,11 @@ class MetricLedgerIntegrationTest {
     private UUID agent;
     private UUID binding;
 
-    /** 在随机独立 schema 中应用全部正式迁移，网络地址与凭据仅从显式测试环境注入。 */
-    @BeforeAll void initialize() {
+    /**
+     * 在随机独立 schema 中应用全部正式迁移，网络地址与凭据仅从显式测试环境注入。
+     * @throws Exception 真实 MyBatis-Plus 会话、正式 SQL 映射或隔离数据库初始化失败
+     */
+    @BeforeAll void initialize() throws Exception {
         String url=System.getenv("LISOPS_METRICS_TEST_JDBC_URL");
         String username=System.getenv("LISOPS_METRICS_TEST_USER"); String password=System.getenv("LISOPS_METRICS_TEST_PASSWORD");
         admin=new JdbcTemplate(new DriverManagerDataSource(url,username,password));
@@ -83,16 +91,18 @@ class MetricLedgerIntegrationTest {
         source.setUsername(username); source.setPassword(password); source.setMaximumPoolSize(8); source.setMinimumIdle(0);
         Flyway.configure().dataSource(source).schemas(schema).locations("classpath:db/migration").load().migrate();
         jdbc=new JdbcTemplate(source);
+        var sql=MybatisPersistenceTestSupport.sqlSession(source,MetricIdentityMapper.class,MetricDimensionMapper.class,
+                MetricReceiptMapper.class,MetricDiscardMapper.class);
         var recovery=mock(TrustedRecovery.class); when(recovery.current()).thenReturn(new TrustedRecovery.Current(generation,1));
         var routes=mock(AgentRouteVerifier.class); when(routes.current(any())).thenReturn(true);
-        identities=new MetricIdentityGuard(jdbc,recovery,routes);
+        identities=new MetricIdentityGuard(sql.getMapper(MetricIdentityMapper.class),recovery,routes);
         var transactions=new TransactionTemplate(new DataSourceTransactionManager(source));
-        registry=new MetricDimensionRegistryImpl(jdbc,transactions,identities,mock(HostOperationChangeWriter.class));
-        receipts=new MetricReceiptRepository(jdbc,transactions,registry,identities);
+        registry=new MetricDimensionRegistryImpl(sql.getMapper(MetricDimensionMapper.class),transactions,identities,mock(HostOperationChangeWriter.class));
+        receipts=new MetricReceiptRepository(sql.getMapper(MetricReceiptMapper.class),transactions,registry,identities);
         var dependencies=new DependencyProperties(null,null,null,null,new DependencyProperties.Metrics(URI.create(System.getenv("LISOPS_METRICS_TEST_VM_ENDPOINT")),Duration.ofSeconds(2)),null);
         vm=new VmMetricsClient(dependencies,new ObjectMapper()); origins=new MetricOriginVerifier(vm);
         ingestion=new MetricIngestionServiceImpl(identities,receipts,vm,origins);
-        discards=new MetricDiscardServiceImpl(jdbc,transactions,identities,new ObjectMapper());
+        discards=new MetricDiscardServiceImpl(sql.getMapper(MetricDiscardMapper.class),transactions,identities,new ObjectMapper());
     }
 
     /** 每例使用不同真实数据库身份；签名清单和 Redis 路由仅作为明确的外部权威 fixture。 */
