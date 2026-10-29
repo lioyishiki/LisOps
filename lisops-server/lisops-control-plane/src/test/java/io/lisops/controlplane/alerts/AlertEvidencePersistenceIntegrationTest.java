@@ -250,7 +250,8 @@ class AlertEvidencePersistenceIntegrationTest {
     private AlertNotificationConsumer notificationConsumer() {
         var broker=mock(AlertBroker.class);
         when(broker.queue()).thenReturn("synthetic-notifications");
-        return new AlertNotificationConsumer(broker,jdbc,json,transactions.getTransactionManager());
+        return new AlertNotificationConsumer(broker,new AlertNotificationRepository(mapper(AlertNotificationMapper.class)),
+                json,transactions.getTransactionManager(),mock(ConnectionFactory.class));
     }
     /**
      * 构造真实数据库规则，无指标值副本。

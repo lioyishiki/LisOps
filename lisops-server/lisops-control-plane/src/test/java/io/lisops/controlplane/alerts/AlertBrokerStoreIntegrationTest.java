@@ -7,6 +7,12 @@ import io.lisops.controlplane.alerts.repository.AlertOutboxRepository;
 import io.lisops.controlplane.evidence.integration.EvidenceObjectStore;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.integration.DependencyProperties;
+import io.lisops.foundation.integration.RabbitInfrastructureConfiguration;
+import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
+import org.springframework.amqp.rabbit.core.RabbitAdmin;
+import org.springframework.amqp.core.Binding;
+import org.springframework.amqp.core.DirectExchange;
+import org.springframework.amqp.core.Queue;
 import io.minio.BucketExistsArgs;
 import io.minio.DeleteBucketPolicyArgs;
 import io.minio.MinioClient;
@@ -33,6 +39,7 @@ import static org.mockito.Mockito.when;
 @EnabledIfEnvironmentVariable(named="LISOPS_TEST_ALERT_MQ_PORT",matches=".+")
 class AlertBrokerStoreIntegrationTest {
     private AlertBroker broker;
+    private CachingConnectionFactory messageFactory;
     private EvidenceObjectStore objects;
     private MinioClient minio;
     private String storeEndpoint;
@@ -47,7 +54,14 @@ class AlertBrokerStoreIntegrationTest {
         storeEndpoint="http://127.0.0.1:"+required("LISOPS_TEST_EVIDENCE_STORE_PORT");
         when(dependencies.store()).thenReturn(new DependencyProperties.Store(URI.create(storeEndpoint),required("LISOPS_TEST_EVIDENCE_STORE_ACCESS_KEY"),
                 required("LISOPS_TEST_EVIDENCE_STORE_SECRET_KEY"),Duration.ofSeconds(2)));
-        broker=new AlertBroker(runtime,dependencies,new ObjectMapper(),"http://127.0.0.1:"+required("LISOPS_TEST_ALERT_MQ_MANAGEMENT_PORT"));
+        messageFactory=new RabbitInfrastructureConfiguration().rabbitConnectionFactory(dependencies);
+        var template=new RabbitInfrastructureConfiguration().rabbitTemplate(messageFactory);
+        var admin=new RabbitAdmin(messageFactory);
+        String queue="lisops.local.alerts";
+        admin.declareExchange(new DirectExchange(queue,true,false));
+        admin.declareQueue(new Queue(queue,true,false,false));
+        admin.declareBinding(new Binding(queue,Binding.DestinationType.QUEUE,queue,"alert",java.util.Map.of()));
+        broker=new AlertBroker(runtime,dependencies,new ObjectMapper(),template,"http://127.0.0.1:"+required("LISOPS_TEST_ALERT_MQ_MANAGEMENT_PORT"));
         objects=new EvidenceObjectStore(runtime,dependencies);
         minio=MinioClient.builder().endpoint(storeEndpoint).credentials(required("LISOPS_TEST_EVIDENCE_STORE_ACCESS_KEY"),required("LISOPS_TEST_EVIDENCE_STORE_SECRET_KEY")).build();
     }
@@ -64,12 +78,13 @@ class AlertBrokerStoreIntegrationTest {
         if (minio!=null) minio.close();
         if (objects!=null) objects.close();
         if (broker!=null) broker.close();
+        if (messageFactory!=null) messageFactory.destroy();
     }
 
     /** 实际解绑后Broker先return再ACK，应用保持待发且不自动修复该绑定。 */
     @Test void realUnroutableAckIsNeverPublished() throws Exception {
         assertThat(broker.publish(pending(),coordinates->{}).published()).isTrue();
-        try(Channel admin=broker.consumerChannel()) {
+        try(var connection=messageFactory.createConnection(); Channel admin=connection.createChannel(false)) {
             admin.queueUnbind(broker.queue(),broker.queue(),"alert");
             try {
                 assertThat(broker.topologyAvailable()).isFalse();

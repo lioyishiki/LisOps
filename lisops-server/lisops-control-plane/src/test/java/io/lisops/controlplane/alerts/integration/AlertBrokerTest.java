@@ -1,7 +1,7 @@
 package io.lisops.controlplane.alerts.integration;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.rabbitmq.client.*;
+import com.rabbitmq.client.Channel;
 import com.sun.net.httpserver.HttpServer;
 import io.lisops.controlplane.alerts.repository.AlertOutboxRepository;
 import io.lisops.foundation.config.RuntimeProperties;
@@ -9,88 +9,164 @@ import io.lisops.foundation.integration.DependencyProperties;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.amqp.core.Message;
+import org.springframework.amqp.core.MessageProperties;
+import org.springframework.amqp.core.ReturnedMessage;
+import org.springframework.amqp.rabbit.connection.CorrelationData;
+import org.springframework.amqp.rabbit.core.ChannelCallback;
+import org.springframework.amqp.rabbit.core.RabbitOperations;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-/** 合成原生客户端回调顺序，仅验证本地仲裁，不冒充真实Broker故障结果。 */
+/** 验证官方模板的关联 future 与 returned 结果投影，不伪造原生客户端回调实现。 */
 class AlertBrokerTest {
     private HttpServer management;
     private AlertBroker broker;
-    private final Channel channel=mock(Channel.class);
-    private final AtomicReference<ReturnCallback> returned=new AtomicReference<>();
-    private final AtomicReference<ConfirmCallback> acknowledged=new AtomicReference<>();
-    private final AtomicReference<ConfirmCallback> rejected=new AtomicReference<>();
-    private String topology="{\"durable\":true,\"type\":\"direct\",\"arguments\":{},\"effective_policy_definition\":{}}";
+    private final Channel channel = mock(Channel.class);
+    private final RabbitTemplate template = mock(RabbitTemplate.class);
+    private final RabbitOperations operations = mock(RabbitOperations.class);
+    private String topology = "{\"durable\":true,\"type\":\"direct\",\"arguments\":{},\"effective_policy_definition\":{}}";
+
+    /** 创建回环管理事实夹具，仅替换明确的官方操作接口。 */
+    @BeforeEach void setUp() throws Exception {
+        management = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        management.createContext("/", exchange -> {
+            byte[] body = topology.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            try (var output = exchange.getResponseBody()) { output.write(body); }
+        });
+        management.start();
+        var runtime = mock(RuntimeProperties.class);
+        when(runtime.environment()).thenReturn("local");
+        var dependencies = mock(DependencyProperties.class);
+        when(dependencies.broker()).thenReturn(new DependencyProperties.Broker("127.0.0.1", 5672,
+                "synthetic-user", "synthetic-test-secret", "/", Duration.ofSeconds(2)));
+        broker = new AlertBroker(runtime, dependencies, new ObjectMapper(), template,
+                "http://127.0.0.1:" + management.getAddress().getPort());
+        when(channel.getNextPublishSeqNo()).thenReturn(1L);
+        when(template.invoke(any())).thenAnswer(call ->
+                call.<RabbitOperations.OperationsCallback<AlertBroker.Outcome>>getArgument(0).doInRabbit(operations));
+        when(operations.execute(any())).thenAnswer(call -> call.<ChannelCallback<Object>>getArgument(0).doInRabbit(channel));
+    }
+
+    /** 停止测试自己的管理 HTTP 资源。 */
+    @AfterEach void tearDown() {
+        if (broker != null) broker.close();
+        if (management != null) management.stop(0);
+        Thread.interrupted();
+    }
+
+    /** 同尝试退回后收到 ACK 仍不能发布成功。 */
+    @Test void returnFollowedByAckIsNotPublished() {
+        complete(true, true, false, false);
+        var outcome = broker.publish(pending(), coordinates -> {});
+        assertThat(outcome.published()).isFalse();
+        assertThat(outcome.returned()).isTrue();
+        assertThat(outcome.confirmed()).isTrue();
+    }
+
+    /** 未退回的 ACK 必须通过原队列屏障，且坐标先于实际发送保存。 */
+    @Test void orderedAckWithoutReturnIsPublished() throws Exception {
+        var coordinates = new ArrayList<AlertBroker.Coordinates>();
+        doAnswer(call -> {
+            assertThat(coordinates).hasSize(2);
+            assertThat(coordinates.getLast().sequence()).isEqualTo(1);
+            var message = call.<Message>getArgument(2);
+            assertThat(message.getMessageProperties().getDeliveryMode()).isEqualTo(org.springframework.amqp.core.MessageDeliveryMode.PERSISTENT);
+            call.<CorrelationData>getArgument(3).getFuture().complete(new CorrelationData.Confirm(true, null));
+            return null;
+        }).when(operations).send(anyString(), eq("alert"), any(Message.class), any(CorrelationData.class));
+        assertThat(broker.publish(pending(), coordinates::add).published()).isTrue();
+        verify(channel).queueDeclarePassive("lisops.local.alerts");
+        assertThat(coordinates.getFirst().sequence()).isZero();
+    }
+
+    /** NACK 不能成功；即使 future 先完成，只要读取时已退回仍不能成功。 */
+    @Test void nackAndReorderedReturnRemainUncertain() {
+        complete(false, false, false, false);
+        assertThat(broker.publish(pending(), coordinates -> {}).published()).isFalse();
+        complete(true, true, true, false);
+        assertThat(broker.publish(pending(), coordinates -> {}).published()).isFalse();
+    }
+
+    /** 管理策略出现备用交换器时，在发送前停止。 */
+    @Test void alternateExchangePolicyStopsPublishing() {
+        topology = "{\"durable\":true,\"type\":\"direct\",\"arguments\":{},\"effective_policy_definition\":{\"alternate-exchange\":\"hidden\"}}";
+        assertThat(broker.publish(pending(), coordinates -> {}).published()).isFalse();
+        verify(operations, never()).send(anyString(), anyString(), any(Message.class), any(CorrelationData.class));
+    }
+
+    /** 官方关联失败或退回身份不一致均不能变成当前尝试的成功。 */
+    @Test void failedAndMismatchedCorrelationNeverPublish() {
+        doAnswer(call -> {
+            call.<CorrelationData>getArgument(3).getFuture().completeExceptionally(new IllegalStateException("synthetic shutdown"));
+            return null;
+        }).when(operations).send(anyString(), eq("alert"), any(Message.class), any(CorrelationData.class));
+        assertThat(broker.publish(pending(), coordinates -> {}).reason()).isEqualTo("CONNECTION_UNCERTAIN");
+        complete(true, true, false, true);
+        assertThat(broker.publish(pending(), coordinates -> {}).reason()).isEqualTo("CONFIRM_ASSOCIATION_UNKNOWN");
+    }
+
+    /** 没有真实发布序号时不发送，不伪造关联成功。 */
+    @Test void unknownSequenceNeverPublishes() throws Exception {
+        when(channel.getNextPublishSeqNo()).thenReturn(0L);
+        assertThat(broker.publish(pending(), coordinates -> {}).reason()).isEqualTo("CONFIRM_ASSOCIATION_UNKNOWN");
+        verify(operations, never()).send(anyString(), anyString(), any(Message.class), any(CorrelationData.class));
+    }
+
+    /** 等待超时保留待发；中断不被吞掉。 */
+    @Test void timeoutAndInterruptRemainUnpublished() {
+        assertThat(broker.publish(pending(), coordinates -> {}).reason()).isEqualTo("CONFIRM_TIMEOUT");
+        Thread.currentThread().interrupt();
+        assertThat(broker.publish(pending(), coordinates -> {}).published()).isFalse();
+        assertThat(Thread.currentThread().isInterrupted()).isTrue();
+    }
+
+    /** 存储层不能接收退回且已发布的矛盾结果。 */
+    @Test void contradictoryOutcomeIsRejected() {
+        assertThatThrownBy(() -> new AlertBroker.Outcome(true, true, true, "ACK_ROUTED")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new AlertBroker.Outcome(true, false, null, "ACK_ROUTED")).isInstanceOf(IllegalArgumentException.class);
+    }
 
     /**
-     * 仅启动回环管理API夹具，并替换消息连接为明确的mock。
-     * @throws Exception 夹具初始化失败
+     * 设置标准官方回执对象；故意错序时也在调用返回前完成，验证读取顺序。
+     *
+     * @param ack 是否 ACK
+     * @param returned 是否退回
+     * @param futureFirst 是否先完成 future
+     * @param mismatched 是否损坏退回身份
      */
-    @BeforeEach void setUp() throws Exception {
-        management=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
-        management.createContext("/",exchange->{ byte[] response=topology.getBytes(StandardCharsets.UTF_8); exchange.sendResponseHeaders(200,response.length); try(var output=exchange.getResponseBody()) { output.write(response); } }); management.start();
-        var runtime=mock(RuntimeProperties.class); when(runtime.environment()).thenReturn("local");
-        var dependencies=mock(DependencyProperties.class);
-        when(dependencies.broker()).thenReturn(new DependencyProperties.Broker("127.0.0.1",5672,"synthetic-user","synthetic-test-secret","/",Duration.ofSeconds(2)));
-        broker=new AlertBroker(runtime,dependencies,new ObjectMapper(),"http://127.0.0.1:"+management.getAddress().getPort());
-        var connection=mock(Connection.class); when(connection.isOpen()).thenReturn(true); when(connection.createChannel()).thenReturn(channel);
-        ReflectionTestUtils.setField(broker,"connection",connection); when(channel.getNextPublishSeqNo()).thenReturn(1L);
-        doAnswer(call->{ returned.set(call.getArgument(0)); return null; }).when(channel).addReturnListener(any(ReturnCallback.class));
-        doAnswer(call->{ acknowledged.set(call.getArgument(0)); rejected.set(call.getArgument(1)); return null; }).when(channel).addConfirmListener(any(ConfirmCallback.class),any(ConfirmCallback.class));
+    private void complete(boolean ack, boolean returned, boolean futureFirst, boolean mismatched) {
+        doAnswer(call -> {
+            var correlation = call.<CorrelationData>getArgument(3);
+            var message = call.<Message>getArgument(2);
+            if (futureFirst) correlation.getFuture().complete(new CorrelationData.Confirm(ack, null));
+            if (returned) {
+                if (mismatched) {
+                    var wrong = new MessageProperties();
+                    wrong.setMessageId("synthetic-wrong-event");
+                    message = new Message(message.getBody(), wrong);
+                }
+                correlation.setReturned(new ReturnedMessage(message, 312, "NO_ROUTE", "alerts", "alert"));
+            }
+            correlation.getFuture().complete(new CorrelationData.Confirm(ack, null));
+            return null;
+        }).when(operations).send(anyString(), eq("alert"), any(Message.class), any(CorrelationData.class));
     }
-    /** 停止夹具HTTP与客户端连接池。 */
-    @AfterEach void tearDown() { if (broker!=null) broker.close(); if (management!=null) management.stop(0); }
-    /** 同attempt先return后ACK始终保持未published。 */
-    @Test void returnFollowedByAckIsNotPublished() throws Exception {
-        var pending=pending();
-        doAnswer(call->{ returned.get().handle(new Return(312,"NO_ROUTE","alerts","alert",call.getArgument(3),call.getArgument(4))); acknowledged.get().handle(1,false); return null; })
-                .when(channel).basicPublish(anyString(),eq("alert"),eq(true),any(AMQP.BasicProperties.class),any(byte[].class));
-        var outcome=broker.publish(pending,coordinates->{});
-        assertThat(outcome.published()).isFalse(); assertThat(outcome.returned()).isTrue(); assertThat(outcome.confirmed()).isTrue();
-    }
-    /** 独立ACK且通道RPC屏障正常才允许发布成功。 */
-    @Test void orderedAckWithoutReturnIsPublished() throws Exception {
-        doAnswer(call->{ acknowledged.get().handle(1,false); return null; }).when(channel).basicPublish(anyString(),eq("alert"),eq(true),any(AMQP.BasicProperties.class),any(byte[].class));
-        var outcome=broker.publish(pending(),coordinates->{});
-        assertThat(outcome.published()).isTrue(); verify(channel).queueDeclarePassive("lisops.local.alerts");
-    }
-    /** NACK和ACK后排队的反序return都不可伪成功。 */
-    @Test void nackAndReorderedReturnRemainUncertain() throws Exception {
-        doAnswer(call->{ rejected.get().handle(1,false); return null; }).when(channel).basicPublish(anyString(),eq("alert"),eq(true),any(AMQP.BasicProperties.class),any(byte[].class));
-        assertThat(broker.publish(pending(),coordinates->{}).published()).isFalse();
-        doAnswer(call->{ acknowledged.get().handle(1,false); returned.get().handle(new Return(312,"NO_ROUTE","alerts","alert",call.getArgument(3),call.getArgument(4))); return null; })
-                .when(channel).basicPublish(anyString(),eq("alert"),eq(true),any(AMQP.BasicProperties.class),any(byte[].class));
-        assertThat(broker.publish(pending(),coordinates->{}).published()).isFalse();
-    }
-    /** Broker policy注入AE时在发送前拒绝。 */
-    @Test void alternateExchangePolicyStopsPublishing() throws Exception {
-        topology="{\"durable\":true,\"type\":\"direct\",\"arguments\":{},\"effective_policy_definition\":{\"alternate-exchange\":\"hidden\"}}";
-        assertThat(broker.publish(pending(),coordinates->{}).published()).isFalse();
-        verify(channel,never()).basicPublish(anyString(),anyString(),anyBoolean(),any(AMQP.BasicProperties.class),any(byte[].class));
-    }
-    /** 无法关联序号、回调队列满、断线均不可标成功。 */
-    @Test void unknownConfirmationAndOverflowNeverPublish() throws Exception {
-        doAnswer(call->{ acknowledged.get().handle(999,false); return null; }).when(channel).basicPublish(anyString(),eq("alert"),eq(true),any(AMQP.BasicProperties.class),any(byte[].class));
-        assertThat(broker.publish(pending(),coordinates->{}).published()).isFalse();
-        doAnswer(call->{ for(int count=0;count<17;count++) acknowledged.get().handle(1,false); return null; })
-                .when(channel).basicPublish(anyString(),eq("alert"),eq(true),any(AMQP.BasicProperties.class),any(byte[].class));
-        assertThat(broker.publish(pending(),coordinates->{}).published()).isFalse();
-    }
-    /** 存储层不能接收return且published的矛盾结果。 */
-    @Test void contradictoryOutcomeIsRejected() {
-        assertThatThrownBy(()->new AlertBroker.Outcome(true,true,true,"ACK_ROUTED")).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(()->new AlertBroker.Outcome(true,false,null,"ACK_ROUTED")).isInstanceOf(IllegalArgumentException.class);
-    }
+
     /**
-     * 创建完全合成的发布租约。
-     * @return 独立事件/attempt
+     * 创建无实际权限的合成事件租约。
+     *
+     * @return 独立事件和尝试
      */
-    private static AlertOutboxRepository.Pending pending() { return new AlertOutboxRepository.Pending(UUID.randomUUID(),UUID.randomUUID(),1,"{}"); }
+    private static AlertOutboxRepository.Pending pending() {
+        return new AlertOutboxRepository.Pending(UUID.randomUUID(), UUID.randomUUID(), 1, "{}");
+    }
 }
