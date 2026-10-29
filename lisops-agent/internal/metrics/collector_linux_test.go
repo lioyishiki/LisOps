@@ -2,37 +2,23 @@ package metrics
 
 import (
 	"context"
+	"github.com/shirou/gopsutil/v4/cpu"
 	"testing"
 )
 
-// TestLinuxCPUFixture 排除 guest 重复计数并按手算验证利用率。
+// TestLinuxCPUFixture 验证成熟库的原始时间映射仍排除 guest，并把 iowait 计入空闲。
 func TestLinuxCPUFixture(t *testing.T) {
-	previous, cores, err := parseLinuxCPU("cpu 100 0 100 800 0 0 0 0 50 0\ncpu0 0\ncpu1 0\n")
-	if err != nil || cores != 2 || previous != [2]uint64{1000, 800} {
+	previous, err := linuxCPUCounterPair(cpu.TimesStat{User: 1, System: 1, Idle: 7, Iowait: 1, Guest: .5})
+	if err != nil || previous != [2]uint64{100000000, 80000000} {
 		t.Fatal("CPU first fixture invalid", err)
 	}
-	current, _, err := parseLinuxCPU("cpu 120 0 130 850 0 0 0 0 99 0\ncpu0 0\ncpu1 0\n")
+	current, err := linuxCPUCounterPair(cpu.TimesStat{User: 1.2, System: 1.3, Idle: 7.5, Iowait: 1, Guest: .99})
 	if err != nil {
 		t.Fatal(err)
 	}
 	percent := DeltaPercent(previous, current)
 	if percent == nil || *percent != 50 {
 		t.Fatal("CPU hand-computed 50% mismatch")
-	}
-	if _, _, err := parseLinuxCPU("cpu unavailable 0 1 1\n"); err == nil {
-		t.Fatal("malformed Linux counters accepted")
-	}
-}
-
-// TestLinuxNetworkFixture 固定验证内核列索引，避免把包数当作字节或错误数。
-func TestLinuxNetworkFixture(t *testing.T) {
-	counters, err := parseLinuxNetwork("eth0: 1000 2 3 4 5 6 7 8 2000 10 11 12 13 14 15 16\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	counter := counters["eth0"]
-	if counter.receive != 1000 || counter.transmit != 2000 || counter.receiveErrors != 3 || counter.transmitErrors != 11 {
-		t.Fatal("Linux network columns incorrect")
 	}
 }
 

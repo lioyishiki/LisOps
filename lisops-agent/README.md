@@ -4,9 +4,9 @@ Go 主机探针，支持 Linux amd64 和 Windows amd64。通过一次性注册�
 
 ## 包职责
 
-`cmd/` 负责正式探针与模拟器入口；`internal/connection` 管理会话、重连和消息关联；`internal/protocol` 持有协议校验与类型化回执；`internal/metrics` 管理采样、持久缓冲及补传；`internal/evidence` 提供受控证据采集。`internal/identity` 管理身份内容，`internal/securefile` 统一受保护文件读取、平台权限、原子替换及遗留项清理，供身份和缓冲复用。
+`cmd/` 负责正式探针与模拟器入口；`internal/connection` 管理会话、重连和消息关联；`internal/protocol` 持有协议校验与类型化回执；`internal/metrics` 管理采样、持久缓冲及补传；`internal/evidence` 提供受控证据采集。`internal/hostsource` 固定本机系统接口来源，防止环境变量把统计库重定向到其他 proc/sys 树。`internal/identity` 管理身份内容，`internal/securefile` 统一受保护文件读取、平台权限、原子替换及遗留项清理，供身份和缓冲复用。
 
-采集目前使用标准库、Linux `/proc` / 系统调用及 Windows Win32 API，尚未接入 gopsutil。协议源仍由 `contracts/agent` 管理，探针的连接与业务代码复用协议层已验证的回执模型。
+系统 CPU、物理内存、磁盘 total/used、Linux 网络累计量及进程 CPU/RSS 复用 `gopsutil/v4 v4.26.9`；Linux 时钟频率复用 `go-sysconf`。项目适配层负责登记身份、采样口径、单飞、期限和缺失质量。严格 JSON 复用 `sigs.k8s.io/json` 的精确字段、重复字段及未知字段检查，并补充 UTF-8 拒绝、深度 32 和单值门禁；固定版本与摘要保存在 `go.mod` / `go.sum`。协议源仍由 `contracts/agent` 管理，连接与业务代码复用协议层已验证的回执模型。
 
 ## 构建
 
@@ -20,7 +20,22 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 GOTOOLCHAIN=local go build -o lisops-agent
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 GOTOOLCHAIN=local go build -o lisops-agent-windows-amd64.exe ./cmd/lisops-agent
 ```
 
-PowerShell 使用 `$env:GOTOOLCHAIN='local'` 等语法设置当前进程环境变量。WebSocket 实现使用锁定版本的 `github.com/coder/websocket`；Windows 文件 ACL 使用 `golang.org/x/sys/windows`，依赖摘要保存在 `go.sum`。协议模型由仓库根目录的 `python scripts/contracts-agent.py` 生成，`--check` 检查 schema 与模型是否一致。
+PowerShell 使用 `$env:GOTOOLCHAIN='local'` 等语法设置当前进程环境变量。WebSocket 实现使用锁定版本的 `github.com/coder/websocket`；Windows 文件 ACL 与必要的原生身份检查使用 `golang.org/x/sys/windows`，依赖摘要保存在 `go.sum`。协议模型由仓库根目录的 `python scripts/contracts-agent.py` 生成，`--check` 检查 schema 与模型是否一致。
+
+## 依赖边界检查
+
+官方 depguard v2.3.0 通过 Go `tool` 声明锁定；在本模块目录执行：
+
+```sh
+GOTOOLCHAIN=local go tool depguard -test=false ./cmd/... ./internal/...
+```
+
+`.depguard.json` 限制基础包向业务包反向依赖，固定协议、身份、采集和会话的允许依赖，并限制 WebSocket、严格 JSON 与系统采集库的能力所有者。PowerShell 脚本同时检查 Linux/Windows amd64 的实际源码，并要求故意违规的测试夹具被拒绝：
+
+```powershell
+$env:GOTOOLCHAIN='local'
+./tools/check-dependencies.ps1
+```
 
 ## 配置与启动
 
@@ -60,13 +75,15 @@ Linux 可由 systemd 以专用账户运行控制台程序，设置 `ExecStart` �
 
 ## 指标与只读证据
 
-正式探针每十五秒采样，各来源独立单飞、最多两秒，整轮最多十秒；首次 CPU 样本、计数回退及不支持项使用明确 `UNAVAILABLE`。Linux 通过 `/proc` 与 `statfs` 采集 CPU/load、内存、uptime、登记磁盘及网络；Windows 通过 Win32 只读 API 采集能力交集，不伪造 Linux load、swap 或 inode 数值。目录含二十二种指标语义；真实系列数按登记映射计算，最多二百条，容量模拟器的二十条画像单独固定。
+正式探针每十五秒采样，各来源独立单飞、最多两秒，整轮最多十秒；首次 CPU 样本、计数回退及不支持项使用明确 `UNAVAILABLE`。Linux 与 Windows 的 CPU、内存和磁盘原始统计复用 gopsutil，继续按项目定义计算 CPU 差分、内存 total-available、磁盘 used/total 和网络单调速率；Windows 不伪造 Linux load、swap 或 inode 数值。Linux load 保留逐字段缺值读取，uptime 保留小数秒；Windows uptime 保留毫秒精度，因为库的统一接口会整组回退或舍入。Linux 仍要求内核原生 MemAvailable，拒绝估算替代；挂载、接口和卷身份门禁继续使用只读原生接口。Windows 另用 x/sys 读取调用账户配额下的磁盘 available；库的 Free 仅表示卷总空闲。Windows 网络也保持逐登记接口读取，因为库会查询全部接口并可能被无关接口故障中断；Linux 网络累计量使用库，输出集合仍受登记限制。目录含二十二种指标语义；真实系列数按登记映射计算，最多二百条，容量模拟器的二十条画像单独固定。
 
 挂载别名、网络别名和 sourceId 使用 `[a-z][a-z0-9_]{0,63}`。Linux 磁盘 `deviceIdentity` 使用实际 `major:minor`；Windows 使用八位大写十六进制卷序列号。网络 `interfaceIdentities` 逐个绑定接口名与小写 MAC，例如 `{"eth0":"02:00:00:00:00:01"}` 只说明配置结构，不能直接当作实际设备身份。管理员须先在平台为相同主机/探针登记别名与身份，再将映射部署到本地配置。探针不自动将任意目录或接口加入指标标签，映射变化时返回 `UNAVAILABLE/MAPPING_CHANGED`。示例中的空映射须按部署需求填写，不能用模拟值代替实际设备身份。
 
 指标在当前身份专属缓冲中刷盘后上传，稳定 sampleId 与逻辑点键不包含连接 epoch。正常逐点 `STORED`、永久 `REJECTED` 和明确 `UNAVAILABLE` 才移除对应 payload，`RETRY` 或丢失 ack 继续保留。缓冲预算二十 MiB，其中摘要最多一 MiB，并预留五百一十二 KiB 临时写和目录开销；同时核算逻辑长度、OS 文件 allocation、真实分配单元和每文件四 KiB 元数据余量，不单按 JSON 长度计费。支持的文件系统分配单元为四至六十四 KiB，无法核算或超范围时明确拒绝；这份预算不承诺所有文件系统、快照或后台元数据开销的通用物理磁盘绝对上限。较大的分配单元会降低可容纳点数，部署时须核对实际成本。指标点最长十分钟，触限丢最旧点并持久记录精确身份摘要，摘要最长二十四小时；摘要缺失另报 `SUMMARY_INCOMPLETE`，摘要回执不能当作指标成功。后台完成采集、刷盘、到期与回执持久化，网络线程只读内存发送视图，补传和证据不会同步阻塞心跳。五分钟离线未触限时可补传，吞吐与追赶耗时仍取决于服务端和部署资源。
 
-进程证据仅返回 pid、ppid、短名称、整机归一化 CPU%、RSS、状态和启动时间。整批共享默认五百毫秒双样本窗口（允许二百五十至一千毫秒），按 CPU 降序与 PID 稳定排序，最多一百进程。缺少样本、PID 复用、新建/退出或权限不足保留 null CPU 与质量原因，不读取命令行、环境变量、cwd 或完整可执行路径。
+进程证据仅返回 pid、ppid、短名称、整机归一化 CPU%、RSS、状态和启动时间。整批共享默认五百毫秒双样本窗口（允许二百五十至一千毫秒），按 CPU 降序与 PID 稳定排序，最多一百进程。缺少样本、PID 复用、新建/退出或权限不足保留 null CPU 与质量原因，不读取命令行、环境变量、cwd 或完整可执行路径。gopsutil 的 Linux Name/Status 可能补读命令行，Windows Name 会读取完整可执行路径，因此不使用这些 API；短名称、状态和未舍入启动身份保留最小平台适配。Linux 枚举、父 PID、CPU/RSS 读取及 Windows CPU/RSS 读取均复用库，仍在整批共享窗口内完成。
+
+缓冲继续使用受保护 JSON 文件：单文件 KV 删除后可能保留文件高水位，压缩又需要临时副本。在证明这些实际分配与存量迁移仍满足现有二十 MiB 预算之前，不切换存储引擎。
 
 持久缓冲年龄使用操作系统启动身份和包含休眠的 uptime：Linux 为内核 boot_id/CLOCK_BOOTTIME，Windows 为启动 GUID/GetTickCount64。同一次系统启动内，进程重启与系统时间回拨都不会延长指标或摘要 TTL。若操作系统重启、uptime 回退或旧记录缺少可信时钟锚点，年龄不能证明，探针会保守提前淘汰旧 payload 并生成精确 `TTL_EXPIRED` 摘要；旧摘要转为可见的 `SUMMARY_INCOMPLETE`。原 collectedAt 和 value 不会被改写。时钟来源不可读时明确停止缓冲操作，不退回墙上时钟。
 

@@ -8,6 +8,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+var getTickCount64 = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetTickCount64")
+
 // bootEnvironment 对应 SYSTEM_BOOT_ENVIRONMENT_INFORMATION，只读取本次系统启动 GUID。
 type bootEnvironment struct {
 	BootIdentifier [16]byte
