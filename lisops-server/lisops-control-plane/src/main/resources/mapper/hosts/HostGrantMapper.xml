@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.lisops.controlplane.hosts.mapper.HostGrantMapper">
+    <resultMap id="grantRow" type="io.lisops.controlplane.hosts.entity.HostGrantEntity">
+        <constructor>
+            <idArg column="id" javaType="java.util.UUID" typeHandler="org.apache.ibatis.type.ObjectTypeHandler"/>
+            <arg column="host_id" javaType="java.util.UUID" typeHandler="org.apache.ibatis.type.ObjectTypeHandler"/>
+            <arg column="user_id" javaType="java.util.UUID" typeHandler="org.apache.ibatis.type.ObjectTypeHandler"/>
+            <arg column="role_id" javaType="java.util.UUID" typeHandler="org.apache.ibatis.type.ObjectTypeHandler"/>
+            <arg column="recovery_generation" javaType="java.lang.String"/>
+            <arg column="created_by" javaType="java.util.UUID" typeHandler="org.apache.ibatis.type.ObjectTypeHandler"/>
+            <arg column="created_at" javaType="java.time.Instant"/>
+        </constructor>
+    </resultMap>
+
+    <select id="listCurrent" resultMap="grantRow">
+        SELECT id,host_id,user_id,role_id,recovery_generation,created_by,created_at FROM host_grants
+        WHERE host_id=#{hostId} AND recovery_generation=#{generation} ORDER BY created_at,id
+    </select>
+
+    <delete id="deleteCurrent">
+        DELETE FROM host_grants WHERE id=#{grantId} AND recovery_generation=#{generation}
+    </delete>
+
+    <select id="countEnabledUser" resultType="long">
+        SELECT COUNT(*) FROM iam_users WHERE id=#{userId} AND enabled=TRUE AND recovery_generation=#{generation}
+    </select>
+
+    <select id="countRole" resultType="long">SELECT COUNT(*) FROM iam_roles WHERE id=#{roleId}</select>
+
+    <update id="advanceUserPermissions">
+        UPDATE iam_users SET permission_version=permission_version+1,updated_at=CURRENT_TIMESTAMP WHERE id=#{userId}
+    </update>
+
+    <update id="advanceRolePermissions">
+        UPDATE iam_users SET permission_version=permission_version+1,updated_at=CURRENT_TIMESTAMP
+        WHERE id IN (SELECT user_id FROM iam_user_roles WHERE role_id=#{roleId})
+    </update>
+</mapper>

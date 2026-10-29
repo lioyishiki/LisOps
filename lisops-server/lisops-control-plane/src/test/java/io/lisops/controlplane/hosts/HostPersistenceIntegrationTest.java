@@ -1,32 +1,30 @@
 package io.lisops.controlplane.hosts;
 
-import io.lisops.controlplane.audit.service.impl.HostOperationChangeWriterImpl;
-import io.lisops.controlplane.audit.service.impl.AuditWriterImpl;
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyCollection;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
-
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.spring.MybatisSqlSessionFactoryBean;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import io.lisops.controlplane.audit.service.AuditWriter;
 import io.lisops.controlplane.audit.service.HostOperationChangeWriter;
+import io.lisops.controlplane.audit.service.impl.AuditWriterImpl;
+import io.lisops.controlplane.audit.service.impl.HostOperationChangeWriterImpl;
 import io.lisops.controlplane.hosts.dto.HostTypes;
+import io.lisops.controlplane.configuration.ControlPlaneMybatisConfiguration;
 import io.lisops.controlplane.hosts.repository.HostGrantRepository;
 import io.lisops.controlplane.hosts.repository.HostGroupRepository;
 import io.lisops.controlplane.hosts.repository.HostRepository;
 import io.lisops.controlplane.hosts.service.HostGroupService;
+import io.lisops.controlplane.hosts.service.HostGrantService;
 import io.lisops.controlplane.hosts.service.HostService;
 import io.lisops.controlplane.hosts.service.impl.HostGroupServiceImpl;
+import io.lisops.controlplane.hosts.service.impl.HostGrantServiceImpl;
 import io.lisops.controlplane.hosts.service.impl.HostServiceImpl;
-import io.lisops.controlplane.identity.validation.IdentityActions;
-import io.lisops.controlplane.identity.service.SecurityAccess;
 import io.lisops.controlplane.identity.dto.IdentityDtos;
+import io.lisops.controlplane.identity.service.SecurityAccess;
+import io.lisops.controlplane.identity.validation.IdentityActions;
 import io.lisops.foundation.http.ApiException;
+import io.lisops.foundation.persistence.PersistenceConfiguration;
 import io.lisops.foundation.security.SecuritySecrets;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -43,6 +41,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.flywaydb.core.Flyway;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -50,12 +49,20 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /** 用隔离数据库验证主机授权范围、乐观锁和资产审计原子性。 */
 class HostPersistenceIntegrationTest {
@@ -209,6 +216,70 @@ class HostPersistenceIntegrationTest {
         assertThat(groups.find(target.id()).memberCount()).isZero();
     }
 
+    /** 验证 XML 的空授权分支不泄露资产或成员数，删除仍检查不可见的有效成员。 */
+    @Test void emptyVisibilityMatchesNoHostsAndCountsNoVisibleMembers() {
+        HostTypes.Group group = groups.create(new HostTypes.GroupCreate("空授权边界"));
+        createHost("invisible", "Hidden", "hidden.example.test", group.id());
+        visible.set(Set.of());
+        assertThat(hosts.page(filter(1, 20)).items()).isEmpty();
+        assertThat(hosts.page(filter(1, 20)).total()).isZero();
+        assertThat(groups.find(group.id()).memberCount()).isZero();
+        assertThat(groups.list()).filteredOn(candidate -> candidate.id().equals(group.id()))
+                .singleElement().extracting(HostTypes.Group::memberCount).isEqualTo(0L);
+        assertStatus(() -> groups.delete(group.id(), group.version()), HttpStatus.CONFLICT);
+    }
+
+    /** 验证真实分组版本更新、空分组绑定和数据库默认值在 Mapper 切换后保持一致。 */
+    @Test void groupVersionChecksAndNullAssignmentPreserveExistingContracts() {
+        HostTypes.Group group = groups.create(new HostTypes.GroupCreate("  初始名称  "));
+        assertThat(group.name()).isEqualTo("初始名称");
+        assertThat(group.version()).isZero();
+        assertThat(group.createdAt()).isNotNull();
+        HostTypes.Group renamed = groups.update(group.id(), new HostTypes.GroupUpdate("  新名称  ", group.version()));
+        assertThat(renamed.name()).isEqualTo("新名称");
+        assertThat(renamed.version()).isEqualTo(1L);
+        assertStatus(() -> groups.update(group.id(), new HostTypes.GroupUpdate("过期", group.version())), HttpStatus.CONFLICT);
+        HostTypes.Host host = createHost("unbind", "Ungroup", "unbind.example.test", group.id());
+        hosts.assignGroup(new HostTypes.BatchGroup(List.of(new HostTypes.HostVersion(host.id(), host.version())), null));
+        assertThat(hosts.find(host.id()).groupId()).isNull();
+        assertThat(hosts.find(host.id()).version()).isEqualTo(1L);
+        groups.delete(group.id(), renamed.version());
+        assertStatus(() -> groups.find(group.id()), HttpStatus.NOT_FOUND);
+    }
+
+    /** 验证用户与角色授权的代际、目标校验、排序读回及权限版本推进。 */
+    @Test void grantMappersPreserveGenerationTargetValidationAndPermissionVersions() {
+        HostTypes.Host host = createHost("grant-mapping", "Grant", "grant.example.test", null);
+        HostGrantService grants = context.getBean(HostGrantService.class);
+        HostGrantRepository repository = context.getBean(HostGrantRepository.class);
+        UUID targetId = UUID.randomUUID();
+        UUID roleId = UUID.fromString("00000000-0000-0000-0000-000000000003");
+        jdbc.update("INSERT INTO iam_users(id,username,password_hash,recovery_generation) VALUES (?,'granttarget',?,?)",
+                targetId, "$argon2id$v=19$SYNTHETIC_HASH_NOT_USED_FOR_LOGIN", generation);
+        jdbc.update("INSERT INTO iam_user_roles(user_id,role_id) VALUES (?,?)", targetId, roleId);
+        assertStatus(() -> grants.create(host.id(), new HostTypes.GrantCreate(null, null)), HttpStatus.BAD_REQUEST);
+        assertStatus(() -> grants.create(host.id(), new HostTypes.GrantCreate(targetId, roleId)), HttpStatus.BAD_REQUEST);
+        assertStatus(() -> grants.create(host.id(), new HostTypes.GrantCreate(UUID.randomUUID(), null)), HttpStatus.NOT_FOUND);
+        assertStatus(() -> grants.create(host.id(), new HostTypes.GrantCreate(null, UUID.randomUUID())), HttpStatus.NOT_FOUND);
+        jdbc.update("UPDATE iam_users SET enabled=FALSE WHERE id=?", targetId);
+        assertStatus(() -> grants.create(host.id(), new HostTypes.GrantCreate(targetId, null)), HttpStatus.NOT_FOUND);
+        jdbc.update("UPDATE iam_users SET enabled=TRUE WHERE id=?", targetId);
+        HostTypes.Grant direct = grants.create(host.id(), new HostTypes.GrantCreate(targetId, null));
+        HostTypes.Grant role = grants.create(host.id(), new HostTypes.GrantCreate(null, roleId));
+        assertThat(direct.userId()).isEqualTo(targetId);
+        assertThat(direct.roleId()).isNull();
+        assertThat(role.userId()).isNull();
+        assertThat(role.roleId()).isEqualTo(roleId);
+        assertThat(grants.list(host.id())).extracting(HostTypes.Grant::id).contains(direct.id(), role.id());
+        assertThat(repository.list(host.id(), SecuritySecrets.randomToken())).isEmpty();
+        assertStatus(() -> repository.delete(direct.id(), SecuritySecrets.randomToken()), HttpStatus.NOT_FOUND);
+        assertThat(jdbc.queryForObject("SELECT permission_version FROM iam_users WHERE id=?", Long.class, targetId)).isEqualTo(2L);
+        grants.delete(host.id(), direct.id());
+        grants.delete(host.id(), role.id());
+        assertThat(jdbc.queryForObject("SELECT permission_version FROM iam_users WHERE id=?", Long.class, targetId)).isEqualTo(4L);
+        assertThat(grants.list(host.id())).extracting(HostTypes.Grant::id).doesNotContain(direct.id(), role.id());
+    }
+
     /**
      * 注入审计失败，验证资产、创建者授权和权限版本全部回滚。
      *
@@ -235,8 +306,9 @@ class HostPersistenceIntegrationTest {
     /** 装配真实数据库事务和动态可见主机集合，模拟明确资源授权。 */
     private void configureTransactions() {
         context = new AnnotationConfigApplicationContext();
-        context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("isolated-role", Map.of("lisops.role", "control-plane")));
-        context.register(TransactionConfiguration.class);
+        context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("isolated-role",
+                Map.of("lisops.role", "control-plane", "lisops.database.enabled", "true")));
+        context.register(TransactionConfiguration.class, ControlPlaneMybatisConfiguration.class);
         context.registerBean(JdbcTemplate.class, () -> jdbc);
         context.registerBean(Clock.class, Clock::systemUTC);
         context.registerBean(ObjectMapper.class, () -> new ObjectMapper().findAndRegisterModules());
@@ -249,7 +321,7 @@ class HostPersistenceIntegrationTest {
                 .when(access).requireHosts(anyCollection());
         context.registerBean(SecurityAccess.class, () -> access);
         context.register(AuditWriterImpl.class, HostRepository.class, HostGroupRepository.class, HostGrantRepository.class,
-                HostServiceImpl.class, HostGroupServiceImpl.class, HostOperationChangeWriterImpl.class);
+                HostServiceImpl.class, HostGroupServiceImpl.class, HostGrantServiceImpl.class, HostOperationChangeWriterImpl.class);
         context.refresh();
     }
 
@@ -387,6 +459,25 @@ class HostPersistenceIntegrationTest {
     @Configuration(proxyBeanMethods = false)
     @EnableTransactionManagement
     static class TransactionConfiguration {
+        /**
+         * 为真实 Mapper 装配与 JDBC 审计共享的会话工厂，保持同一数据源事务。
+         *
+         * @param jdbc 当前隔离 schema 的 JDBC 访问入口
+         * @return 装载生产 XML 和拦截器的 MyBatis-Plus 会话工厂
+         * @throws Exception 会话工厂或映射资源初始化失败
+         */
+        @Bean SqlSessionFactory sqlSessionFactory(JdbcTemplate jdbc) throws Exception {
+            var factory = new MybatisSqlSessionFactoryBean();
+            factory.setDataSource(jdbc.getDataSource());
+            var configuration = new MybatisConfiguration();
+            configuration.setMapUnderscoreToCamelCase(true);
+            new ControlPlaneMybatisConfiguration().uuidTypeHandler().customize(configuration);
+            factory.setConfiguration(configuration);
+            factory.setMapperLocations(new PathMatchingResourcePatternResolver().getResources("classpath*:/mapper/**/*.xml"));
+            factory.setPlugins(new PersistenceConfiguration().mybatisPlusInterceptor());
+            return factory.getObject();
+        }
+
         /**
          * 将测试数据源包装为真实 JDBC 事务管理器。
          *

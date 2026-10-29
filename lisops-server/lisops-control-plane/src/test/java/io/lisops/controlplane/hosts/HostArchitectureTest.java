@@ -1,12 +1,11 @@
 package io.lisops.controlplane.hosts;
 
-import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
-import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
-
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
 /** 固定主机模块职责边界，阻止控制器或跨业务调用绕过服务合同。 */
 @AnalyzeClasses(packages = "io.lisops.controlplane", importOptions = ImportOption.DoNotIncludeTests.class)
@@ -42,4 +41,10 @@ class HostArchitectureTest {
             .that().resideInAPackage("..hosts.dto..")
             .should().dependOnClassesThat().resideInAnyPackage(
                     "..hosts.controller..", "..hosts.service..", "..hosts.repository..", "..hosts.validation..");
+
+    /** 主机持久化复用 MyBatis 映射，防止仓储重新构建 JDBC 查询与行映射。 */
+    @ArchTest
+    static final ArchRule REPOSITORIES_DO_NOT_REINTRODUCE_JDBC = noClasses()
+            .that().resideInAPackage("..hosts.repository..")
+            .should().dependOnClassesThat().resideInAnyPackage("org.springframework.jdbc..", "java.sql..");
 }

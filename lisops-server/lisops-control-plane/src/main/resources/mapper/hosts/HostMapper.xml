@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.lisops.controlplane.hosts.mapper.HostMapper">
+    <!-- PostgreSQL 驱动原生读写 UUID，复用 MyBatis ObjectTypeHandler，避免将主键转为文本。 -->
+    <resultMap id="hostRow" type="io.lisops.controlplane.hosts.entity.HostEntity">
+        <constructor>
+            <idArg column="id" javaType="java.util.UUID" typeHandler="org.apache.ibatis.type.ObjectTypeHandler"/>
+            <arg column="identifier" javaType="java.lang.String"/>
+            <arg column="name" javaType="java.lang.String"/>
+            <arg column="address" javaType="java.lang.String"/>
+            <arg column="description" javaType="java.lang.String"/>
+            <arg column="platform" javaType="io.lisops.controlplane.hosts.dto.HostTypes$Platform"/>
+            <arg column="registration_status" javaType="io.lisops.controlplane.hosts.dto.HostTypes$RegistrationStatus"/>
+            <arg column="group_id" javaType="java.util.UUID" typeHandler="org.apache.ibatis.type.ObjectTypeHandler"/>
+            <arg column="version" javaType="java.lang.Long"/>
+            <arg column="created_at" javaType="java.time.Instant"/>
+            <arg column="updated_at" javaType="java.time.Instant"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="columns">
+        h.id,h.identifier,h.name,h.address,h.description,h.platform,h.registration_status,
+        h.group_id,h.version,h.created_at,h.updated_at
+    </sql>
+
+    <!-- 空授权集合必须匹配零行；非空集合只绑定参数，不能拼接用户提供的主键。 -->
+    <sql id="visibleFilter">
+        WHERE h.deleted_at IS NULL
+        <choose>
+            <when test="!visibleHosts.isEmpty()">
+                AND h.id IN
+                <foreach collection="visibleHosts" item="hostId" open="(" separator="," close=")">#{hostId}</foreach>
+            </when>
+            <otherwise>AND FALSE</otherwise>
+        </choose>
+        <if test="filter.groupId != null">AND h.group_id=#{filter.groupId}</if>
+        <if test="filter.name != null and !filter.name.isBlank()">AND POSITION(LOWER(#{filter.name}) IN LOWER(h.name))&gt;0</if>
+        <if test="filter.status != null">AND h.registration_status=#{filter.status}</if>
+    </sql>
+
+    <select id="findActive" resultMap="hostRow">
+        SELECT <include refid="columns"/> FROM hosts h WHERE h.id=#{hostId} AND h.deleted_at IS NULL
+    </select>
+
+    <select id="lockActive" resultMap="hostRow">
+        SELECT <include refid="columns"/> FROM hosts h WHERE h.id IN
+        <foreach collection="hostIds" item="hostId" open="(" separator="," close=")">#{hostId}</foreach>
+        AND h.deleted_at IS NULL ORDER BY h.id FOR UPDATE
+    </select>
+
+    <select id="countVisible" resultType="long">
+        SELECT COUNT(*) FROM hosts h <include refid="visibleFilter"/>
+    </select>
+
+    <select id="pageVisible" resultMap="hostRow">
+        SELECT <include refid="columns"/> FROM hosts h <include refid="visibleFilter"/>
+        <!-- sorting 只接收 HostValidation.sort 返回值；筛选值仍全部参数绑定。 -->
+        ORDER BY ${sorting} LIMIT #{filter.size} OFFSET #{offset}
+    </select>
+
+    <update id="updateVersioned">
+        UPDATE hosts SET identifier=#{host.identifier},name=#{host.name},address=#{host.address},
+        description=#{host.description},platform=#{host.platform},group_id=#{host.groupId},version=version+1,
+        updated_at=CURRENT_TIMESTAMP WHERE id=#{host.id} AND version=#{host.version} AND deleted_at IS NULL
+    </update>
+
+    <update id="deleteVersioned">
+        UPDATE hosts SET deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP,group_id=NULL,version=version+1
+        WHERE id=#{hostId} AND version=#{version} AND deleted_at IS NULL
+    </update>
+
+    <update id="assignGroupVersioned">
+        UPDATE hosts SET group_id=#{groupId},version=version+1,updated_at=CURRENT_TIMESTAMP
+        WHERE id=#{host.id} AND version=#{host.version} AND deleted_at IS NULL
+    </update>
+</mapper>
