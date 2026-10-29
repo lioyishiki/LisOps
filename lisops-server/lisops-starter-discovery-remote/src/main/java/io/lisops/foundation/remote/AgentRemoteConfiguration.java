@@ -13,7 +13,13 @@ import org.springframework.core.env.Environment;
         AgentRemoteApis.Probe.class, AgentRemoteApis.Evidence.class,
         AgentRemoteApis.OwnerProbe.class, AgentRemoteApis.OwnerEvidence.class})
 public class AgentRemoteConfiguration {
-    /** 仅显式回环开发配置可登记明文实例，生产默认登记 HTTPS。 */
+    /**
+     * 仅显式回环开发配置可登记明文实例，生产默认登记 HTTPS。
+     *
+     * @param runtime 当前服务的监听地址，用于约束明文开发入口只能绑定回环地址
+     * @param environment 提供显式内部回环 HTTP 开关的 Spring 环境
+     * @return 注册前设置安全传输标志及元数据的定制器，非法明文监听地址会被拒绝
+     */
     @Bean public NacosRegistrationCustomizer serviceTransport(RuntimeProperties runtime, Environment environment) {
         return registration -> {
             boolean local = environment.getProperty("lisops.agent.internal-http-loopback", Boolean.class, false);

@@ -52,7 +52,11 @@ class EvidenceServiceTest {
         doAnswer(call->{ EvidenceResponsePolicy.validate(call.getArgument(0),call.getArgument(1),now); return null; }).when(authorizer).validateResponse(any(),any());
         service=new EvidenceServiceImpl(authorizer,gateway,new EvidenceArchiveService(repository,objects,access,json),new EvidenceReadService(access,repository,objects,json));
     }
-    /** 对象完整读回后才能开放索引，七天TTL与完整字节摘要可复算。 */
+    /**
+     * 对象完整读回后才能开放索引，七天TTL与完整字节摘要可复算。
+     *
+     * @throws Exception 配置对象存储替身或序列化、读取合成证据失败
+     */
     @Test void privateObjectAndHashCommitPrecedeVisibleReference() throws Exception {
         var metadata=service.freeze(response(),new EvidenceTypes.Window(null,null,1));
         var order=inOrder(repository,objects); order.verify(repository).reserve(any(),any()); order.verify(objects).create(anyString(),any());
@@ -60,7 +64,11 @@ class EvidenceServiceTest {
         assertThat(metadata.expiresAt()).isEqualTo(now.plusSeconds(604800));
         assertThat(metadata.sha256()).isEqualTo(EvidenceDigest.sha256(uploaded.get()));
     }
-    /** MinIO失败不能返回引用，也不删除已留下的PG清理意图。 */
+    /**
+     * MinIO失败不能返回引用，也不删除已留下的PG清理意图。
+     *
+     * @throws Exception 配置对象存储替身或序列化、读取合成证据失败
+     */
     @Test void uploadFailureKeepsReservationUnpublished() throws Exception {
         doThrow(new IOException("synthetic transport failure")).when(objects).create(anyString(),any());
         assertThatThrownBy(()->service.freeze(response(),new EvidenceTypes.Window(null,null,1))).isInstanceOf(ApiException.class);
@@ -77,14 +85,22 @@ class EvidenceServiceTest {
         EntityId id=nextId(); doThrow(new ApiException("FORBIDDEN","拒绝",HttpStatus.FORBIDDEN)).when(access).requireAction("evidence:read");
         assertThatThrownBy(()->service.content(id)).isInstanceOf(ApiException.class); verifyNoInteractions(objects,repository);
     }
-    /** 存储被篡改或损坏时拒绝内容，而不提供错误证据。 */
+    /**
+     * 存储被篡改或损坏时拒绝内容，而不提供错误证据。
+     *
+     * @throws Exception 配置对象存储替身或序列化、读取合成证据失败
+     */
     @Test void hashMismatchIsRejected() throws Exception {
         var metadata=service.freeze(response(),new EvidenceTypes.Window(null,null,1));
         when(repository.find(metadata.evidenceId())).thenReturn(new StoredEvidence(metadata,"synthetic.json"));
         when(objects.read("synthetic.json")).thenReturn("{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
         assertThatThrownBy(()->service.content(metadata.evidenceId())).isInstanceOf(ApiException.class).extracting("code").isEqualTo("EVIDENCE_INTEGRITY_FAILED");
     }
-    /** HTTP的data对象保持归档原字节，科学计数和空白不会被二次JSON编码改写。 */
+    /**
+     * HTTP的data对象保持归档原字节，科学计数和空白不会被二次JSON编码改写。
+     *
+     * @throws Exception 配置对象存储替身或序列化、读取合成证据失败
+     */
     @Test void contentSerializationPreservesFrozenJsonBytes() throws Exception {
         byte[] frozen="{ \"number\":1.000000000000000000001e-9, \"empty\":null }".getBytes(java.nio.charset.StandardCharsets.UTF_8);
         var metadata=new EvidenceTypes.Metadata(nextId(),host,null,0,UUID.randomUUID(),EvidenceTypes.Type.HOST_SUMMARY,"platform-host",

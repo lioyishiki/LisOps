@@ -12,7 +12,11 @@ import org.springframework.format.support.DefaultFormattingConversionService;
 class EntityIdBoundaryTest {
     private final ObjectMapper json = new ObjectMapper().registerModule(new EntityIdJsonModule());
 
-    /** 验证超出 JavaScript 安全整数范围的身份仍逐位往返，普通版本字段维持数值。 */
+    /**
+     * 验证超出 JavaScript 安全整数范围的身份仍逐位往返，普通版本字段维持数值。
+     *
+     * @throws Exception 序列化或反序列化身份边界 JSON 失败
+     */
     @Test
     void preservesAllBigintDigitsWithoutChangingCounters() throws Exception {
         for (long value : new long[] {1, 9007199254740993L, Long.MAX_VALUE}) {
@@ -55,6 +59,11 @@ class EntityIdBoundaryTest {
         assertEquals(new EntityId(42), EntityId.parse("42"));
     }
 
-    /** 承载身份和普通版本字段，用于验证定向序列化范围。 */
+    /**
+     * 承载身份和普通版本字段，用于验证定向序列化范围。
+     *
+     * @param id 需要按精确十进制字符串传输的实体身份，可为空
+     * @param version 维持 JSON 数值语义的普通版本计数
+     */
     record Document(EntityId id, long version) {}
 }

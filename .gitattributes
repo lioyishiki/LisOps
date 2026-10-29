@@ -1,5 +1,5 @@
 * text=auto eol=lf
-# Preserve the checksum-verified license bytes on Windows checkouts.
+# 在 Windows 检出时保留许可证的固定换行，确保校验和对应的原始字节不变。
 deploy/local/minio/LICENSE text eol=lf
 *.proto text eol=lf
 *.py text eol=lf

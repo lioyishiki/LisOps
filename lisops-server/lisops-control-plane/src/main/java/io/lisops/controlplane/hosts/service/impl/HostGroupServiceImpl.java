@@ -40,7 +40,11 @@ public class HostGroupServiceImpl implements HostGroupService {
         this.audit = audit;
     }
 
-    /** {@inheritDoc} */
+    /**
+     * 要求分组读取动作权限，并按当前可见主机范围裁剪分组列表。
+     *
+     * {@inheritDoc}
+     */
     @Override
     @Transactional(readOnly = true)
     public List<HostTypes.Group> list() {
@@ -48,7 +52,11 @@ public class HostGroupServiceImpl implements HostGroupService {
         return groups.list(access.visibleHostIds());
     }
 
-    /** {@inheritDoc} */
+    /**
+     * 要求分组读取动作权限，并通过当前可见主机范围约束分组查询。
+     *
+     * {@inheritDoc}
+     */
     @Override
     @Transactional(readOnly = true)
     public HostTypes.Group find(EntityId groupId) {
@@ -56,7 +64,11 @@ public class HostGroupServiceImpl implements HostGroupService {
         return groups.find(groupId, access.visibleHostIds());
     }
 
-    /** {@inheritDoc} */
+    /**
+     * 同时校验分组和主机读取动作，只分页返回当前资源范围内的分组成员。
+     *
+     * {@inheritDoc}
+     */
     @Override
     @Transactional(readOnly = true)
     public HostTypes.Page<HostTypes.Host> members(EntityId groupId, HostTypes.HostFilter filter) {
@@ -68,7 +80,11 @@ public class HostGroupServiceImpl implements HostGroupService {
         return hosts.page(scoped, access.visibleHostIds());
     }
 
-    /** {@inheritDoc} */
+    /**
+     * 要求分组写入权限，在同一事务内创建雪花身份分组并记录审计。
+     *
+     * {@inheritDoc}
+     */
     @Override
     @Transactional
     public HostTypes.Group create(HostTypes.GroupCreate request) {
@@ -80,7 +96,11 @@ public class HostGroupServiceImpl implements HostGroupService {
         return groups.find(groupId, access.visibleHostIds());
     }
 
-    /** {@inheritDoc} */
+    /**
+     * 持有分组行锁完成版本更新与审计，避免并发成员变更或删除交错。
+     *
+     * {@inheritDoc}
+     */
     @Override
     @Transactional
     public HostTypes.Group update(EntityId groupId, HostTypes.GroupUpdate request) {
@@ -92,7 +112,11 @@ public class HostGroupServiceImpl implements HostGroupService {
         return groups.find(groupId, access.visibleHostIds());
     }
 
-    /** {@inheritDoc} */
+    /**
+     * 锁定分组后执行版本和成员约束检查，删除结果与审计在同一事务提交。
+     *
+     * {@inheritDoc}
+     */
     @Override
     @Transactional
     public void delete(EntityId groupId, long version) {

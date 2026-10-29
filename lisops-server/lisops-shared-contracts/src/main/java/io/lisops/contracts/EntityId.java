@@ -1,6 +1,10 @@
 package io.lisops.contracts;
 
-/** 数据库实体的正有符号 64 位雪花身份，与随机令牌和请求关联身份分开建模。 */
+/**
+ * 数据库实体的正有符号 64 位雪花身份，与随机令牌和请求关联身份分开建模。
+ *
+ * @param value 数据库使用的正有符号 64 位雪花整数
+ */
 public record EntityId(long value) implements Comparable<EntityId>, java.io.Serializable {
     @java.io.Serial
     private static final long serialVersionUID = 1L;

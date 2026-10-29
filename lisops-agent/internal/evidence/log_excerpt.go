@@ -21,7 +21,7 @@ type LogLine struct {
 	Text      string `json:"text"`
 }
 
-// LogExcerpt 保存批准文件窗口及截断、无法解析时间的可见计数。
+// LogExcerpt 保存批准日志源的时间窗口、已脱敏行及无法解析时间的行数。
 type LogExcerpt struct {
 	Lines            []LogLine `json:"lines"`
 	SourceID         string    `json:"sourceId"`

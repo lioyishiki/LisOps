@@ -71,7 +71,11 @@ class MetricIngestionServiceTest {
         verifyNoInteractions(vm,origins);
     }
 
-    /** 批量读写不能替代持久确认，批确认返回的投影无序且未终结点只能继续重试。 */
+    /**
+     * 批量读写不能替代持久确认，批确认返回的投影无序且未终结点只能继续重试。
+     *
+     * @throws IOException 配置或校验声明了 I/O 异常的 VM 写入、原点读取替身失败
+     */
     @Test void writesAndVerifiesPendingBatchOnceButAcknowledgesOnlyPersistedConfirmation() throws IOException {
         var fixture=new Fixture();
         var first=sample("lisops_host_cpu_utilization_percent_v1",25,NOW);
@@ -103,7 +107,12 @@ class MetricIngestionServiceTest {
         verify(fixture.receipts,never()).confirm(any());
     }
 
-    /** 写入和原点读取任一失败都保留全部已预留点，不将批量操作的部分进展误报为成功。 */
+    /**
+     * 写入和原点读取任一失败都保留全部已预留点，不将批量操作的部分进展误报为成功。
+     *
+     * @param writeFails true 注入 VM 写入失败，false 注入原点读取失败
+     * @throws IOException 配置或校验声明了 I/O 异常的 VM 写入、原点读取替身失败
+     */
     @ParameterizedTest @ValueSource(booleans={true,false})
     void vmFailureRetainsEveryReservedPointForRetry(boolean writeFails) throws IOException {
         var fixture=new Fixture();
@@ -130,7 +139,11 @@ class MetricIngestionServiceTest {
         if (writeFails) verifyNoInteractions(fixture.origins);
     }
 
-    /** 非法点独立拒绝，合法未决点仍参与同一批原点核验和持久确认。 */
+    /**
+     * 非法点独立拒绝，合法未决点仍参与同一批原点核验和持久确认。
+     *
+     * @throws IOException 配置或校验声明了 I/O 异常的 VM 写入、原点读取替身失败
+     */
     @Test void invalidSampleDoesNotBlockPendingSampleInTheSameBatch() throws IOException {
         var fixture=new Fixture();
         var invalid=sample("lisops_host_cpu_utilization_percent_v1",101,NOW);
@@ -155,7 +168,12 @@ class MetricIngestionServiceTest {
         verify(fixture.receipts).auditInput(request.agentId(),invalid.sampleId(),"METRIC_INPUT_INVALID");
     }
 
-    /** 十分钟重写截止恰界及之后均只能只读核验，十五分钟硬截止仍由数据库 CAS 裁决。 */
+    /**
+     * 十分钟重写截止恰界及之后均只能只读核验，十五分钟硬截止仍由数据库 CAS 裁决。
+     *
+     * @param retryOffsetMillis 重写截止相对固定当前时间的毫秒偏移，覆盖恰界与已过期
+     * @throws IOException 配置或校验声明了 I/O 异常的 VM 写入、原点读取替身失败
+     */
     @ParameterizedTest @ValueSource(longs={0,-1})
     void expiredReplayWindowCanConfirmFromOriginWithoutRewriting(long retryOffsetMillis) throws IOException {
         var fixture=new Fixture();
@@ -180,7 +198,11 @@ class MetricIngestionServiceTest {
         verify(fixture.receipts).confirmBatch(List.of(pending));
     }
 
-    /** 同点同值的新关联保持输入顺序，同点异值在预留边界拒绝且绝不混入批量写入。 */
+    /**
+     * 同点同值的新关联保持输入顺序，同点异值在预留边界拒绝且绝不混入批量写入。
+     *
+     * @throws IOException 配置或校验声明了 I/O 异常的 VM 写入、原点读取替身失败
+     */
     @Test void duplicatePointAssociationsKeepOrderAndConflictingValueNeverReachesStorage() throws IOException {
         var fixture=new Fixture();
         var first=sample("lisops_host_cpu_utilization_percent_v1",25,NOW);
@@ -216,7 +238,12 @@ class MetricIngestionServiceTest {
         verify(fixture.receipts).auditInput(request.agentId(),conflict.sampleId(),"METRIC_POINT_CONFLICT");
     }
 
-    /** 二十点确认组发生 DAO 或提交异常时只让该组重试，下一组仍能提交且回执顺序不变。 */
+    /**
+     * 二十点确认组发生 DAO 或提交异常时只让该组重试，下一组仍能提交且回执顺序不变。
+     *
+     * @param unavailable 注入首个确认组的 DAO 或事务提交异常
+     * @throws IOException 配置或校验声明了 I/O 异常的 VM 写入、原点读取替身失败
+     */
     @ParameterizedTest @MethodSource("chunkTransactionFailures")
     void failedConfirmationChunkDoesNotPreventNextChunkFromConfirming(RuntimeException unavailable) throws IOException {
         var fixture=new Fixture();
@@ -246,7 +273,12 @@ class MetricIngestionServiceTest {
         verify(fixture.receipts,never()).confirm(any());
     }
 
-    /** 首个预留组发生 DAO 或提交异常时不阻断下一组，未预留点不能进入 VM 写入或成功确认。 */
+    /**
+     * 首个预留组发生 DAO 或提交异常时不阻断下一组，未预留点不能进入 VM 写入或成功确认。
+     *
+     * @param unavailable 注入首个预留组的 DAO 或事务提交异常
+     * @throws IOException 配置或校验声明了 I/O 异常的 VM 写入、原点读取替身失败
+     */
     @ParameterizedTest @MethodSource("chunkTransactionFailures")
     void failedReservationChunkDoesNotPreventNextChunkFromConfirming(RuntimeException unavailable) throws IOException {
         var fixture=new Fixture();
@@ -282,13 +314,21 @@ class MetricIngestionServiceTest {
         verify(fixture.receipts).confirmBatch(List.of(pending));
     }
 
-    /** 分别覆盖语句执行失败和事务提交失败，避免只捕获 DAO 异常而丢失整组重试责任。 */
+    /**
+     * 分别覆盖语句执行失败和事务提交失败，避免只捕获 DAO 异常而丢失整组重试责任。
+     *
+     * @return 分别代表行锁获取失败与事务提交失败的参数化异常流
+     */
     private static Stream<RuntimeException> chunkTransactionFailures() {
         return Stream.of(new CannotAcquireLockException("fixture transaction lock unavailable"),
                 new TransactionSystemException("fixture transaction commit unavailable"));
     }
 
-    /** 一个预留点的数据库失败只让自身重试，左右合法点仍一起写入并持久确认。 */
+    /**
+     * 一个预留点的数据库失败只让自身重试，左右合法点仍一起写入并持久确认。
+     *
+     * @throws IOException 配置或校验声明了 I/O 异常的 VM 写入、原点读取替身失败
+     */
     @Test void reservationPointFailureDoesNotAbortSuccessfulPeers() throws IOException {
         var fixture=new Fixture();
         var first=sample("lisops_host_cpu_utilization_percent_v1",25,NOW);
@@ -320,7 +360,13 @@ class MetricIngestionServiceTest {
         verify(fixture.origins).verify(List.of(firstPending,lastPending));
     }
 
-    /** 批量预留夹具按稳定 sampleId 分配独立结果，避免单点失败被伪装成整组成功。 */
+    /**
+     * 批量预留夹具按稳定 sampleId 分配独立结果，避免单点失败被伪装成整组成功。
+     *
+     * @param repository 需要安装批量预留行为的回执仓储替身
+     * @param current 按 sampleId 索引的各点当前持久回执
+     * @param failures 按 sampleId 索引的独立预留异常
+     */
     private static void stubReservations(MetricReceiptRepository repository,Map<UUID,MetricReceiptRepository.Receipt> current,
                                          Map<UUID,RuntimeException> failures) {
         when(repository.reserveBatch(anyList())).thenAnswer(invocation->{
@@ -329,7 +375,14 @@ class MetricIngestionServiceTest {
         });
     }
 
-    /** 每次调用均断言一至二十点预算；返回顺序遵守仓库合同，异常仅绑定到指定采样。 */
+    /**
+     * 每次调用均断言一至二十点预算；返回顺序遵守仓库合同，异常仅绑定到指定采样。
+     *
+     * @param batch 本次一至二十点的有界预留请求
+     * @param current 按 sampleId 索引的成功回执投影
+     * @param failures 按 sampleId 索引的预留异常
+     * @return 与输入顺序一致且逐点区分回执和异常的预留结果
+     */
     private static List<MetricReceiptRepository.ReservationResult> reservationResults(List<MetricReceiptRepository.Reserve> batch,
             Map<UUID,MetricReceiptRepository.Receipt> current,Map<UUID,RuntimeException> failures) {
         assertThat(batch).hasSizeBetween(1,20);
@@ -337,13 +390,25 @@ class MetricIngestionServiceTest {
                 current.get(reservation.sampleId()),failures.get(reservation.sampleId()))).toList();
     }
 
-    /** 创建固定身份、可变观测的内部请求，禁止测试通过探针载荷自报主机标签。 */
+    /**
+     * 创建固定身份、可变观测的内部请求，禁止测试通过探针载荷自报主机标签。
+     *
+     * @param samples 保持原有顺序的结构合法观测
+     * @return 使用固定权威主机与探针身份的内部接收请求
+     */
     private static MetricTypes.Ingest request(List<MetricTypes.Sample> samples) {
         return new MetricTypes.Ingest(new EntityId(11L),
                 new EntityId(22L),1,"fixture","fixture",1,"a".repeat(43),samples);
     }
 
-    /** 创建无值接收投影，测试只控制真实编排需要的身份、期限和持久状态。 */
+    /**
+     * 创建无值接收投影，测试只控制真实编排需要的身份、期限和持久状态。
+     *
+     * @param request 提供主机与探针权威身份的接收请求
+     * @param sample 提供系列标签和整数毫秒的原始采样
+     * @param status 该场景需要模拟的持久回执状态
+     * @return 带规范点身份、固定期限和指定状态的无值回执替身
+     */
     private static MetricReceiptRepository.Receipt receipt(MetricTypes.Ingest request,MetricTypes.Sample sample,String status) {
         var receipt=mock(MetricReceiptRepository.Receipt.class);
         var series=MetricPointIdentity.series(request.hostId(),request.agentId(),new MetricTypes.Series(sample.metric(),sample.dimensions()));

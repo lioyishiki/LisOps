@@ -42,7 +42,11 @@ class AlertNotificationConsumerTest {
         listener = (ChannelAwareMessageListener) capture.getValue();
     }
 
-    /** 消费成功必须先提交通知事务，再确认该次消息。 */
+    /**
+     * 消费成功必须先提交通知事务，再确认该次消息。
+     *
+     * @throws Exception 调用监听器或校验 AMQP 确认、拒绝操作失败
+     */
     @Test void successfulTransactionCommitsBeforeAck() throws Exception {
         listener.onMessage(message(), channel);
         var order = inOrder(repository, manager, channel);
@@ -51,7 +55,11 @@ class AlertNotificationConsumerTest {
         order.verify(channel).basicAck(7, false);
     }
 
-    /** 业务回滚后只有独立持久失败意图提交才可以 ACK。 */
+    /**
+     * 业务回滚后只有独立持久失败意图提交才可以 ACK。
+     *
+     * @throws Exception 调用监听器或校验 AMQP 确认、拒绝操作失败
+     */
     @Test void failedBusinessMustPersistRetryBeforeAck() throws Exception {
         doThrow(new DataAccessResourceFailureException("synthetic unavailable")).when(repository).notifyEvent(id);
         listener.onMessage(message(), channel);
@@ -62,7 +70,11 @@ class AlertNotificationConsumerTest {
         order.verify(channel).basicAck(7, false);
     }
 
-    /** 数据库无法保存重试意图时不能丢弃 Broker 中尚未确认的投递。 */
+    /**
+     * 数据库无法保存重试意图时不能丢弃 Broker 中尚未确认的投递。
+     *
+     * @throws Exception 调用监听器或校验 AMQP 确认、拒绝操作失败
+     */
     @Test void failedRetryPersistenceNeverAcknowledges() throws Exception {
         doThrow(new DataAccessResourceFailureException("synthetic unavailable")).when(repository).notifyEvent(id);
         doThrow(new DataAccessResourceFailureException("synthetic unavailable")).when(repository).defer(id);
@@ -71,7 +83,11 @@ class AlertNotificationConsumerTest {
         verify(channel, never()).basicReject(anyLong(), anyBoolean());
     }
 
-    /** 已有持久失败意图的重投不绕过数据库重试预算。 */
+    /**
+     * 已有持久失败意图的重投不绕过数据库重试预算。
+     *
+     * @throws Exception 调用监听器或校验 AMQP 确认、拒绝操作失败
+     */
     @Test void existingFailureSkipsNewBusinessAttempt() throws Exception {
         when(repository.hasFailure(id)).thenReturn(true);
         listener.onMessage(message(), channel);
@@ -79,7 +95,11 @@ class AlertNotificationConsumerTest {
         verify(channel).basicAck(7, false);
     }
 
-    /** 身份属性不一致的消息直接拒绝且不重入队列。 */
+    /**
+     * 身份属性不一致的消息直接拒绝且不重入队列。
+     *
+     * @throws Exception 调用监听器或校验 AMQP 确认、拒绝操作失败
+     */
     @Test void malformedIdentityIsRejectedWithoutBusinessWrite() throws Exception {
         var message = message();
         message.getMessageProperties().setMessageId("synthetic-wrong-id");
@@ -89,7 +109,11 @@ class AlertNotificationConsumerTest {
         verify(manager, never()).commit(any());
     }
 
-    /** 消息正文的实体身份必须为十进制字符串，JSON 数字不能绕过字符串精度合同。 */
+    /**
+     * 消息正文的实体身份必须为十进制字符串，JSON 数字不能绕过字符串精度合同。
+     *
+     * @throws Exception 调用监听器或校验 AMQP 确认、拒绝操作失败
+     */
     @Test void numericEventIdentityIsRejectedBeforeAuthorityLookup() throws Exception {
         var properties=message().getMessageProperties();
         var numeric=new Message(("{\"eventId\":"+id+"}").getBytes(StandardCharsets.UTF_8),properties);

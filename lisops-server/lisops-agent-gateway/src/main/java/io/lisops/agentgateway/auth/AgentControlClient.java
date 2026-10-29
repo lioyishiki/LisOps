@@ -190,7 +190,12 @@ public final class AgentControlClient {
         } catch (NacosException unavailable) { throw unavailable(); }
     }
 
-    /** 将 Feign 传输或解码失败映射为稳定错误；上游业务拒绝继续保留原状态。 */
+    /**
+     * 将 Feign 传输或解码失败映射为稳定错误；上游业务拒绝继续保留原状态。
+     *
+     * @param call 已装配鉴权与有界传输的声明式远程调用
+     * @return 远端返回且已完成 JSON 解码的响应
+     */
     private JsonNode invoke(java.util.function.Supplier<JsonNode> call) {
         try { return call.get(); }
         catch (FeignException unavailable) { throw unavailable(); }

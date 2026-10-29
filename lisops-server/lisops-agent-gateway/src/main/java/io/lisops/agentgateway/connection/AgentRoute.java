@@ -18,6 +18,12 @@ public record AgentRoute(String agentId, String gatewayId, String connectionId, 
     /**
      * 验证路由实体身份，随机连接标识和连接代次不参与雪花主键转换。
      *
+     * @param agentId 规范正 BIGINT 十进制字符串形式的探针身份
+     * @param gatewayId 当前持有连接的网关实例标识
+     * @param connectionId 随机连接标识，用于隔离同一探针的不同连接
+     * @param epoch 由权威分配的整数连接代次
+     * @param leaseExpiresAt 平台接收时间推导的租约截止时间文本
+     * @param recoveryGeneration 当前恢复世代，用于拒绝跨世代旧路由
      * @throws IllegalArgumentException 探针身份不是规范正 bigint 字符串
      */
     public AgentRoute { EntityId.parse(agentId); }

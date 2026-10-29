@@ -95,7 +95,11 @@ class AgentPersistenceIntegrationTest {
         pool=new HikariDataSource(config);jdbc=MybatisPersistenceTestSupport.jdbc(pool);seed();configure();
     }
 
-    /** 装配真实事务服务及可控恢复权威、主机权限和路由校验依赖。 */
+    /**
+     * 装配真实事务服务及可控恢复权威、主机权限和路由校验依赖。
+     *
+     * @throws Exception 解析真实 MyBatis 映射或创建事务测试上下文失败
+     */
     private void configure() throws Exception {
         context=new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource("isolated-role",java.util.Map.of("lisops.role","control-plane")));

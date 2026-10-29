@@ -23,7 +23,11 @@ class MetricOriginVerifierTest {
     private final VmMetricsClient vm=mock(VmMetricsClient.class);
     private final MetricOriginVerifier origins=new MetricOriginVerifier(vm);
 
-    /** 高精度 CPU 根据独立存储摘要核对，原值再投影不能代替读回值的直接摘要。 */
+    /**
+     * 高精度 CPU 根据独立存储摘要核对，原值再投影不能代替读回值的直接摘要。
+     *
+     * @throws Exception 配置 VM 原点读取替身或执行原点核验失败
+     */
     @Test void matchesRoundedCpuButRejectsAdditionalStorageChange() throws Exception {
         var receipt=receipt(1000,7.202400800266756);
         when(vm.readForVerification(any())).thenReturn(List.of(raw(1000,7.202400800266)));
@@ -32,7 +36,11 @@ class MetricOriginVerifierTest {
         assertThat(origins.verify(receipt)).isEqualTo(MetricOriginVerifier.Outcome.CONFLICT);
     }
 
-    /** 同点重复同值可匹配，但不同物理值即便后面又有同值也必须冲突。 */
+    /**
+     * 同点重复同值可匹配，但不同物理值即便后面又有同值也必须冲突。
+     *
+     * @throws Exception 配置 VM 原点读取替身或执行原点核验失败
+     */
     @Test void neverHidesOneConflictingPhysicalDuplicate() throws Exception {
         var receipt=receipt(1000,7.202400800266756);
         when(vm.readForVerification(any())).thenReturn(List.of(raw(1000,7.202400800266),raw(1000,7.202400800266)));
@@ -41,7 +49,11 @@ class MetricOriginVerifierTest {
         assertThat(origins.verify(receipt)).isEqualTo(MetricOriginVerifier.Outcome.CONFLICT);
     }
 
-    /** 同系列其它毫秒的原点不能证明当前点存在，整批仅执行一次读取。 */
+    /**
+     * 同系列其它毫秒的原点不能证明当前点存在，整批仅执行一次读取。
+     *
+     * @throws Exception 配置 VM 原点读取替身或执行原点核验失败
+     */
     @Test void batchSeparatesExactMillisecondsWithinOneRead() throws Exception {
         var matched=receipt(1000,3);
         var absent=receipt(1001,4);
@@ -51,7 +63,11 @@ class MetricOriginVerifierTest {
         verify(vm,times(1)).readForVerification(any());
     }
 
-    /** 历史未知编码不会把真实 CPU 截断误判冲突，异值物理重复仍保留冲突证据。 */
+    /**
+     * 历史未知编码不会把真实 CPU 截断误判冲突，异值物理重复仍保留冲突证据。
+     *
+     * @throws Exception 配置 VM 原点读取替身或执行原点核验失败
+     */
     @Test void legacyReceiptRequiresReplayUnlessOriginalHashMatches() throws Exception {
         var legacy=receipt(1000,7.202400800266756);
         when(legacy.storageHash()).thenReturn(null);
@@ -63,7 +79,11 @@ class MetricOriginVerifierTest {
         assertThat(origins.verify(legacy)).isEqualTo(MetricOriginVerifier.Outcome.CONFLICT);
     }
 
-    /** 极端动态范围引起公共块缩放后，额外丢失的值必须明确冲突。 */
+    /**
+     * 极端动态范围引起公共块缩放后，额外丢失的值必须明确冲突。
+     *
+     * @throws Exception 配置 VM 原点读取替身或执行原点核验失败
+     */
     @Test void blockScaleLossCannotBeAcceptedAsScalarEncoding() throws Exception {
         var receipt=receipt(1000,7.202400800266756);
         when(vm.readForVerification(any())).thenReturn(List.of(raw(1000,7.202)));

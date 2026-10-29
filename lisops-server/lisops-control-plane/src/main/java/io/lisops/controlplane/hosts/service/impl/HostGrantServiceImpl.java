@@ -40,7 +40,11 @@ public class HostGrantServiceImpl implements HostGrantService {
         this.audit = audit;
     }
 
-    /** {@inheritDoc} */
+    /**
+     * 校验当前主机访问范围后，只列出本恢复世代的显式授权。
+     *
+     * {@inheritDoc}
+     */
     @Override
     @Transactional(readOnly = true)
     public List<HostTypes.Grant> list(EntityId hostId) {
@@ -48,7 +52,11 @@ public class HostGrantServiceImpl implements HostGrantService {
         return grants.list(hostId, access.current().recoveryGeneration());
     }
 
-    /** {@inheritDoc} */
+    /**
+     * 在同一事务内锁定并校验授权目标、创建授权、推进权限版本并记录审计。
+     *
+     * {@inheritDoc}
+     */
     @Override
     @Transactional
     public HostTypes.Grant create(EntityId hostId, HostTypes.GrantCreate request) {
@@ -65,7 +73,11 @@ public class HostGrantServiceImpl implements HostGrantService {
                 .filter(created -> created.id().equals(grantId)).findFirst().orElseThrow(HostValidation::missing);
     }
 
-    /** {@inheritDoc} */
+    /**
+     * 校验目标授权归属后原子撤销授权并推进权限版本，使既有会话及时失效。
+     *
+     * {@inheritDoc}
+     */
     @Override
     @Transactional
     public void delete(EntityId hostId, EntityId grantId) {

@@ -27,7 +27,11 @@ class AgentProtocolTest {
         assertEquals("PROBE_RESPONSE", router.incoming(Files.readString(fixtures.resolve("probe_response.json"))).type());
     }
 
-    /** 验证雪花实体身份精度及严格字符串类型，随机消息身份仍维持原合同。 */
+    /**
+     * 验证雪花实体身份精度及严格字符串类型，随机消息身份仍维持原合同。
+     *
+     * @throws Exception 读取协议夹具或解析 JSON 边界输入失败
+     */
     @Test void entityIdsPreserveBigintDigitsAndRejectLegacyOrRoundedValues() throws Exception {
         for (String id : List.of("9007199254740993", "9223372036854775807")) {
             ObjectNode envelope = heartbeat(); envelope.put("agentId", id);

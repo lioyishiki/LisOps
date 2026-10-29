@@ -20,7 +20,11 @@ public class AgentProbeServiceImpl implements AgentProbeService {
     public AgentProbeServiceImpl(AgentManagementService agents,AgentProbeClient probes) {
         this.agents=agents; this.probes=probes;
     }
-    /** {@inheritDoc} */
+    /**
+     * 校验当前主机访问权与在线连接，在探测返回前重新核对连接代次，避免撤权或换连接后泄露结果。
+     *
+     * {@inheritDoc}
+     */
     @Override
     public AgentTypes.Probe probe(EntityId id) {
         var agent=agents.find(id);

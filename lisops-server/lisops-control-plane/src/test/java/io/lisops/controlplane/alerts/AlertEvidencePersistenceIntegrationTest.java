@@ -83,7 +83,11 @@ class AlertEvidencePersistenceIntegrationTest {
     private SnowflakeIds ids;
     private SecurityAccess access;
 
-    /** 创建随机schema并执行全部正式迁移，全部种子明确为测试数据。 */
+    /**
+     * 创建随机schema并执行全部正式迁移，全部种子明确为测试数据。
+     *
+     * @throws Exception 解析正式持久化映射或初始化隔离测试数据失败
+     */
     @BeforeEach void setUp() throws Exception {
         String url=required("LISOPS_TEST_DB_URL"),username=required("LISOPS_TEST_DB_MIGRATION_USERNAME"),password=required("LISOPS_TEST_DB_MIGRATION_PASSWORD");
         Flyway.configure().dataSource(url,username,password).schemas(schema).defaultSchema(schema).load().migrate();

@@ -23,7 +23,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** 验证 VM 原始响应的标签、毫秒和物理重复边界，不发起网络请求。 */
 class VmMetricsClientTest {
-    /** 精确原点保留物理重复，错误标签、浮点时间和错配数组明确失败。 */
+    /**
+     * 精确原点保留物理重复，错误标签、浮点时间和错配数组明确失败。
+     *
+     * @throws Exception 解析合成 VM 原点导出正文失败
+     */
     @Test void rawExportRequiresExactLabelsAndIntegralMilliseconds() throws Exception {
         var configuration=new DependencyProperties(null,null,null,null,new DependencyProperties.Metrics(URI.create("http://metrics.invalid"),Duration.ofSeconds(2)),null);
         var client=new VmMetricsClient(configuration,new ObjectMapper().registerModule(new io.lisops.foundation.http.EntityIdJsonModule()));
@@ -38,7 +42,11 @@ class VmMetricsClientTest {
         } finally { client.close(); }
     }
 
-    /** 二百条内部系列共享一次表单导出，公开查询仍保持二十条限制。 */
+    /**
+     * 二百条内部系列共享一次表单导出，公开查询仍保持二十条限制。
+     *
+     * @throws Exception 启动回环 HTTP 服务或执行有界批量原点读取失败
+     */
     @Test void internalVerificationExportsAllSelectorsInOneBoundedHttpCall() throws Exception {
         var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
         var calls=new AtomicInteger();

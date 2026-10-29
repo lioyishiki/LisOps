@@ -82,7 +82,11 @@ class AlertBrokerStoreIntegrationTest {
         if (messageFactory!=null) messageFactory.destroy();
     }
 
-    /** 实际解绑后Broker先return再ACK，应用保持待发且不自动修复该绑定。 */
+    /**
+     * 实际解绑后Broker先return再ACK，应用保持待发且不自动修复该绑定。
+     *
+     * @throws Exception 操作真实 AMQP 队列绑定或关闭测试通道失败
+     */
     @Test void realUnroutableAckIsNeverPublished() throws Exception {
         assertThat(broker.publish(pending(),coordinates->{}).published()).isTrue();
         try(var connection=messageFactory.createConnection(); Channel admin=connection.createChannel(false)) {
@@ -96,7 +100,11 @@ class AlertBrokerStoreIntegrationTest {
         assertThat(broker.topologyAvailable()).isTrue();
     }
 
-    /** 同键条件创建不得覆盖原对象，私有桶对象匿名访问始终拒绝。 */
+    /**
+     * 同键条件创建不得覆盖原对象，私有桶对象匿名访问始终拒绝。
+     *
+     * @throws Exception 操作私有对象存储或发送匿名 HTTP 请求失败
+     */
     @Test void privateConditionalObjectCreationIsImmutableAndAnonymousDenied() throws Exception {
         byte[] content="{\"syntheticEvidence\":true}".getBytes(StandardCharsets.UTF_8); objects.create(objectKey,content);
         assertThat(objects.read(objectKey)).containsExactly(content);
@@ -108,7 +116,11 @@ class AlertBrokerStoreIntegrationTest {
         }
     }
 
-    /** 私有桶策略被改成匿名可读时应用拒绝继续使用该桶，不能悄悄暴露证据。 */
+    /**
+     * 私有桶策略被改成匿名可读时应用拒绝继续使用该桶，不能悄悄暴露证据。
+     *
+     * @throws Exception 创建合成对象或设置测试桶策略失败
+     */
     @Test void publicBucketPolicyDriftIsRejected() throws Exception {
         objects.create(objectKey,"{}".getBytes(StandardCharsets.UTF_8));
         String policy="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":[\"*\"]},\"Action\":[\"s3:GetObject\"],\"Resource\":[\"arn:aws:s3:::lisops-local-evidence/*\"]}]}";

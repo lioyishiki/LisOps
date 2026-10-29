@@ -170,7 +170,11 @@ class AuthorizationHttpBoundaryTest {
         verifyNoInteractions(access, sessions);
     }
 
-    /** 超过 2^53 的路径与 JSON 角色身份经实际 MVC 绑定和响应序列化后保持每一位。 */
+    /**
+     * 超过 2^53 的路径与 JSON 角色身份经实际 MVC 绑定和响应序列化后保持每一位。
+     *
+     * @throws Exception 执行真实 HTTP 请求或解析身份边界响应失败
+     */
     @Test void decimalEntityIdsRemainExactAcrossRealHttpRequestsAndResponses() throws Exception {
         var identities = context.getBean(IdentityManagementService.class);
         EntityId userId = EntityId.parse("9007199254740993");
@@ -188,7 +192,11 @@ class AuthorizationHttpBoundaryTest {
         verify(identities).updateUser(userId, change);
     }
 
-    /** 非规范、溢出和数值身份在 HTTP 参数或 JSON 边界拒绝，业务写入不能被调用。 */
+    /**
+     * 非规范、溢出和数值身份在 HTTP 参数或 JSON 边界拒绝，业务写入不能被调用。
+     *
+     * @throws Exception 执行真实 HTTP 请求或解析身份边界响应失败
+     */
     @Test void invalidEntityIdsNeverReachIdentityMutation() throws Exception {
         var identities = context.getBean(IdentityManagementService.class);
         clearInvocations(identities);

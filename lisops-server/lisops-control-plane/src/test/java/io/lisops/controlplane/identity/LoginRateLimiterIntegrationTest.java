@@ -52,6 +52,12 @@ class LoginRateLimiterIntegrationTest {
     }
     private static final java.util.List<org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory> testConnections = new java.util.ArrayList<>();
 
+    /**
+     * 使用隔离测试配置创建 Redis 模板，并登记连接工厂以便每个用例结束后释放。
+     *
+     * @param dependencies 外部隔离测试 Redis 的连接与超时配置
+     * @return 由本测试生命周期负责销毁连接工厂的字符串模板
+     */
     private static org.springframework.data.redis.core.StringRedisTemplate testRedisTemplate(DependencyProperties dependencies) {
         var connection = new io.lisops.foundation.integration.RedisInfrastructureConfiguration().redisConnectionFactory(dependencies);
         connection.afterPropertiesSet();
@@ -59,6 +65,9 @@ class LoginRateLimiterIntegrationTest {
         return new org.springframework.data.redis.core.StringRedisTemplate(connection);
     }
 
+    /**
+     * 逐一销毁本用例创建的 Redis 连接工厂并清空登记，避免后续测试复用关闭资源。
+     */
     @org.junit.jupiter.api.AfterEach void closeTestConnections() {
         testConnections.forEach(org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory::destroy);
         testConnections.clear();

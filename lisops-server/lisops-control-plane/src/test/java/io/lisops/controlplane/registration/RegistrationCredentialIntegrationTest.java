@@ -97,7 +97,11 @@ class RegistrationCredentialIntegrationTest {
         }
     }
 
-    /** 装配真实数据库事务、固定时钟及可控恢复和权限依赖。 */
+    /**
+     * 装配真实数据库事务、固定时钟及可控恢复和权限依赖。
+     *
+     * @throws Exception 解析真实 MyBatis 映射或创建注册凭据事务上下文失败
+     */
     private void configureTransactions() throws Exception {
         context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource(

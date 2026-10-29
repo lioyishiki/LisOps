@@ -81,6 +81,10 @@ public class AlertBroker {
         /**
          * 拒绝互相矛盾的发布结果，避免写入错误的已发布事实。
          *
+         * @param published 是否已确认路由成功并可记录为已发布
+         * @param returned 是否收到无法路由的消息退回
+         * @param confirmed 发布确认结果；null 表示尚无确定确认
+         * @param reason 稳定裁决原因；成功必须为 ACK_ROUTED
          * @throws IllegalArgumentException 已发布结果同时包含退回、未确认或非成功原因
          */
         public Outcome {

@@ -154,7 +154,17 @@ class GatewayForwardingTest {
      */
     @Test void unknownRequestLengthCannotBypassBudget() throws IOException {
         var request = new MockHttpServletRequest() {
+            /**
+             * 模拟未声明正文长度的请求，确保网关仍按实际读取字节执行预算。
+             *
+             * @return -1，表示客户端未声明正文长度
+             */
             @Override public int getContentLength() { return -1; }
+            /**
+             * 模拟长整数形式的未知正文长度，防止预算依赖 Content-Length。
+             *
+             * @return -1，表示客户端未声明长整数正文长度
+             */
             @Override public long getContentLengthLong() { return -1; }
         };
         request.setMethod("POST");
@@ -427,7 +437,14 @@ class GatewayForwardingTest {
         finally { exchange.close(); }
     }
 
-    /** 记录真实上游所见内容，避免仅验证请求构建器而未发生网络转发。 */
+    /**
+     * 记录真实上游所见内容，避免仅验证请求构建器而未发生网络转发。
+     *
+     * @param method 上游实际收到的 HTTP 方法
+     * @param uri 上游实际收到的路径和查询参数
+     * @param headers 上游实际收到的请求头
+     * @param body 上游实际读取的原始正文字节
+     */
     private record CapturedRequest(String method, URI uri, com.sun.net.httpserver.Headers headers, byte[] body) {}
 
     /** 最小真实 MVC 装配，排除与此网关转发回归无关的外部基础设施。 */

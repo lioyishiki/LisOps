@@ -13,6 +13,9 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 
 /** 固定共享资源所有权，防止新增业务重新创建 Redis 工厂。 */
 class RedisInfrastructureConfigurationTest {
+    /**
+     * 验证命名空间视图和认证服务共享容器管理的唯一工厂，避免重复连接池与销毁责任。
+     */
     @Test void namespaceViewsAndAuthenticationShareOneContainerOwnedFactory() {
         new ApplicationContextRunner().withUserConfiguration(RedisInfrastructureConfiguration.class)
                 .withBean(DependencyProperties.class, () -> new DependencyProperties(null,

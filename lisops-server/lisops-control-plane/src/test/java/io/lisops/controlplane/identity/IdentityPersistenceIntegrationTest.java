@@ -337,7 +337,11 @@ class IdentityPersistenceIntegrationTest {
         assertEquals(401, assertThrows(ApiException.class, () -> context.getBean(SecurityAccess.class).current()).status().value());
     }
 
-    /** 装配真实事务、可推进时钟、恢复代际和 Redis 会话服务。 */
+    /**
+     * 装配真实事务、可推进时钟、恢复代际和 Redis 会话服务。
+     *
+     * @throws Exception 解析持久化映射或初始化真实事务和会话依赖失败
+     */
     private void configureContext() throws Exception {
         context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("role", java.util.Map.of("lisops.role", "control-plane")));

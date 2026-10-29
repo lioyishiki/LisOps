@@ -24,17 +24,29 @@ public class MetricRegistrationServiceImpl implements MetricRegistrationService 
     public MetricRegistrationServiceImpl(SecurityAccess access,MetricDimensionRegistry registry,MetricJson json) {
         this.access=access; this.registry=registry; this.json=json;
     }
-    /** {@inheritDoc} */
+    /**
+     * 验证主机访问权后读取该主机与探针的已登记维度映射。
+     *
+     * {@inheritDoc}
+     */
     @Override
     public List<MetricRegistrationTypes.Registration> registrations(EntityId hostId,EntityId agentId) {
         access.requireHost(hostId); return registry.registrations(hostId,agentId);
     }
-    /** {@inheritDoc} */
+    /**
+     * 验证主机访问权并严格解码请求，复用映射登记组件的唯一性与预算事务。
+     *
+     * {@inheritDoc}
+     */
     @Override
     public MetricRegistrationTypes.Registration register(EntityId hostId,byte[] body) {
         access.requireHost(hostId); return registry.register(hostId,json.read(body,MetricRegistrationTypes.Register.class));
     }
-    /** {@inheritDoc} */
+    /**
+     * 验证主机访问范围及主机探针关联后读取当前有限维度预算。
+     *
+     * {@inheritDoc}
+     */
     @Override
     public MetricRegistrationTypes.Budget budget(EntityId hostId,EntityId agentId) {
         access.requireHost(hostId); registry.registrations(hostId,agentId);

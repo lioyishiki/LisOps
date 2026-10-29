@@ -35,7 +35,11 @@ class AlertBrokerTest {
     private final RabbitOperations operations = mock(RabbitOperations.class);
     private String topology = "{\"durable\":true,\"type\":\"direct\",\"arguments\":{},\"effective_policy_definition\":{}}";
 
-    /** 创建回环管理事实夹具，仅替换明确的官方操作接口。 */
+    /**
+     * 创建回环管理事实夹具，仅替换明确的官方操作接口。
+     *
+     * @throws Exception 启动回环管理 HTTP 服务或配置 AMQP 通道替身失败
+     */
     @BeforeEach void setUp() throws Exception {
         management = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         management.createContext("/", exchange -> {
@@ -73,7 +77,11 @@ class AlertBrokerTest {
         assertThat(outcome.confirmed()).isTrue();
     }
 
-    /** 未退回的 ACK 必须通过原队列屏障，且坐标先于实际发送保存。 */
+    /**
+     * 未退回的 ACK 必须通过原队列屏障，且坐标先于实际发送保存。
+     *
+     * @throws Exception 配置发送回调或校验 AMQP 队列屏障失败
+     */
     @Test void orderedAckWithoutReturnIsPublished() throws Exception {
         var coordinates = new ArrayList<AlertPublishCoordinates>();
         doAnswer(call -> {
@@ -115,7 +123,11 @@ class AlertBrokerTest {
         assertThat(broker.publish(pending(), coordinates -> {}).reason()).isEqualTo("CONFIRM_ASSOCIATION_UNKNOWN");
     }
 
-    /** 没有真实发布序号时不发送，不伪造关联成功。 */
+    /**
+     * 没有真实发布序号时不发送，不伪造关联成功。
+     *
+     * @throws Exception 配置通道发布序号或校验消息发送替身失败
+     */
     @Test void unknownSequenceNeverPublishes() throws Exception {
         when(channel.getNextPublishSeqNo()).thenReturn(0L);
         assertThat(broker.publish(pending(), coordinates -> {}).reason()).isEqualTo("CONFIRM_ASSOCIATION_UNKNOWN");

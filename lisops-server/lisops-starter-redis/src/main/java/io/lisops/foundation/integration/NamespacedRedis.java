@@ -37,7 +37,14 @@ public class NamespacedRedis {
         this(runtime.environment(), redis, json);
     }
 
-    /** 命名空间视图只持有模板引用，禁止自行关闭进程共享连接。 */
+    /**
+     * 命名空间视图只持有模板引用，禁止自行关闭进程共享连接。
+     *
+     * @param environment 待按项目命名规则校验的目标环境标识
+     * @param redis 容器管理的共享 Redis 模板，视图不拥有其生命周期
+     * @param json 项目使用的 JSON 编码器，供严格文档编解码器复制配置
+     * @throws IllegalArgumentException 目标环境缺失或不符合命名空间规则
+     */
     private NamespacedRedis(String environment, StringRedisTemplate redis, ObjectMapper json) {
         namespace(environment);
         this.environment = environment;
@@ -46,7 +53,13 @@ public class NamespacedRedis {
         codec = new RedisDocumentCodec(json);
     }
 
-    /** 创建同一共享连接上的独立环境视图，不新增网络资源。 */
+    /**
+     * 创建同一共享连接上的独立环境视图，不新增网络资源。
+     *
+     * @param environment 目标环境命名空间，必须满足项目环境标识规则
+     * @return 复用当前模板及编码器配置的新环境视图
+     * @throws IllegalArgumentException 目标环境缺失或不符合命名空间规则
+     */
     public NamespacedRedis forEnvironment(String environment) {
         return new NamespacedRedis(environment, redis, json);
     }

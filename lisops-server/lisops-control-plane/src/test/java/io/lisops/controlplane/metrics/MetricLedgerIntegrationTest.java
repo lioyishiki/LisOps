@@ -125,7 +125,11 @@ class MetricLedgerIntegrationTest {
                 """,agent,host,binding,generation);
     }
 
-    /** 真实写入和原点确认后才成功，同点换 sampleId 不产生第二个逻辑点。 */
+    /**
+     * 真实写入和原点确认后才成功，同点换 sampleId 不产生第二个逻辑点。
+     *
+     * @throws Exception 写入、读回真实 VM 原点或等待持久确认失败
+     */
     @Test void exactOriginConfirmationAndStableIdentity() throws Exception {
         long timestamp=receipts.databaseNow().minusSeconds(1).toEpochMilli();
         var sample=sample(timestamp,25);
@@ -138,7 +142,11 @@ class MetricLedgerIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM information_schema.columns WHERE table_schema=? AND table_name IN ('metric_receipts','metric_point_keys') AND column_name IN ('value','measurement','metric_value')",Long.class,schema)).isZero();
     }
 
-    /** 实际失败 CPU 浮点可确认和进入曲线，原值仅差一个 ULP 的重传仍永久拒绝。 */
+    /**
+     * 实际失败 CPU 浮点可确认和进入曲线，原值仅差一个 ULP 的重传仍永久拒绝。
+     *
+     * @throws Exception 写入、读回真实 VM 原点或等待持久确认失败
+     */
     @Test void realCpuFloatConfirmsWithoutWeakeningOriginalContentConflict() throws Exception {
         var cpu=sample(receipts.databaseNow().minusSeconds(1).toEpochMilli(),7.202400800266756);
         assertThat(awaitStored(cpu).status()).isEqualTo(MetricTypes.AckStatus.STORED);
@@ -153,7 +161,11 @@ class MetricLedgerIntegrationTest {
         assertThat(new MetricQualityJoiner().join(series,originals,List.of(confirmed)).points()).hasSize(1);
     }
 
-    /** 旧浮点未决账不被误判冲突，只有合法原 payload 重传才能补齐存储摘要并确认。 */
+    /**
+     * 旧浮点未决账不被误判冲突，只有合法原 payload 重传才能补齐存储摘要并确认。
+     *
+     * @throws Exception 写入、读回真实 VM 原点或等待持久确认失败
+     */
     @Test void legacyFloatPendingRequiresOriginalReplayBeforeConfirmation() throws Exception {
         var legacy=historical(receipts.databaseNow().minusSeconds(20),"PENDING",7.202400800266756);
         vm.write(legacy.point(),7.202400800266756);
@@ -171,7 +183,11 @@ class MetricLedgerIntegrationTest {
                 .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
     }
 
-    /** 批量确认保留逐点期限、版本和凭据栅栏，不能将过期、旧版本或轮换身份误确认为成功。 */
+    /**
+     * 批量确认保留逐点期限、版本和凭据栅栏，不能将过期、旧版本或轮换身份误确认为成功。
+     *
+     * @throws Exception 写入、读回真实 VM 原点或等待持久确认失败
+     */
     @Test void boundedBatchConfirmationPreservesIndependentCasFences() throws Exception {
         var active=historical(receipts.databaseNow().minusSeconds(1),"PENDING",25);
         vm.write(active.point(),25);
@@ -374,7 +390,11 @@ class MetricLedgerIntegrationTest {
         return backlog.samples().size();
     }
 
-    /** 原 payload 已不可重传时仍可只读确认已经写入的原点，不重新写入。 */
+    /**
+     * 原 payload 已不可重传时仍可只读确认已经写入的原点，不重新写入。
+     *
+     * @throws Exception 写入、读回真实 VM 原点或等待持久确认失败
+     */
     @Test void readonlyReconciliationAfterRetryWindow() throws Exception {
         Instant first=receipts.databaseNow().minusSeconds(720);
         var receipt=historical(first,"PENDING",30);
@@ -388,7 +408,11 @@ class MetricLedgerIntegrationTest {
         assertThat(point.realtimeEligible()).isFalse();
     }
 
-    /** 读回早于到期、确认提交晚于到期时，只能持久拒绝，终态不能复活。 */
+    /**
+     * 读回早于到期、确认提交晚于到期时，只能持久拒绝，终态不能复活。
+     *
+     * @throws Exception 写入或读回 VM 原点失败，或等待数据库截止时间时被中断
+     */
     @Test void databaseDeadlineRejectsLateConfirmation() throws Exception {
         Instant first=receipts.databaseNow().minusSeconds(885);
         var receipt=historical(first,"PENDING",40);
@@ -404,7 +428,11 @@ class MetricLedgerIntegrationTest {
         assertThat(new MetricQualityJoiner().join(series,List.of(new VmMetricsClient.RawPoint(receipt.point().labels(),receipt.point().collectedAt(),40)),List.of(rejected)).points()).isEmpty();
     }
 
-    /** 轮换后的旧凭据预留不能被后台确认，VM 中残留点也不能成为查询值。 */
+    /**
+     * 轮换后的旧凭据预留不能被后台确认，VM 中残留点也不能成为查询值。
+     *
+     * @throws Exception 写入、读回真实 VM 原点或等待持久确认失败
+     */
     @Test void rotatedIdentityCannotConfirmPendingReceipt() throws Exception {
         Instant first=receipts.databaseNow().minusSeconds(1);
         var receipt=historical(first,"PENDING",50); vm.write(receipt.point(),50);
@@ -447,7 +475,11 @@ class MetricLedgerIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM metric_discard_points WHERE agent_id=? AND loss_seq=2",Long.class,agent)).isEqualTo(1);
     }
 
-    /** 不可用原因有持久来源且不创建值点，恢复确认后不再显示旧原因。 */
+    /**
+     * 不可用原因有持久来源且不创建值点，恢复确认后不再显示旧原因。
+     *
+     * @throws Exception 写入、读回真实 VM 原点或等待持久确认失败
+     */
     @Test void unavailableReasonIsValueFreeAndClearedOnlyByConfirmedNewPoint() throws Exception {
         long timestamp=receipts.databaseNow().minusSeconds(1).toEpochMilli();
         var unavailable=new MetricTypes.Sample(UUID.randomUUID(),series.metric(),Map.of(),timestamp,null,1000,

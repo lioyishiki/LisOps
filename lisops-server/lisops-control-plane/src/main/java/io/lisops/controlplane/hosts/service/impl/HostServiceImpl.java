@@ -52,7 +52,11 @@ public class HostServiceImpl implements HostService {
         this.changes = changes;
     }
 
-    /** {@inheritDoc} */
+    /**
+     * 要求主机读取动作权限，并按当前可见资源范围执行分页查询。
+     *
+     * {@inheritDoc}
+     */
     @Override
     @Transactional(readOnly = true)
     public HostTypes.Page<HostTypes.Host> page(HostTypes.HostFilter filter) {
@@ -60,7 +64,11 @@ public class HostServiceImpl implements HostService {
         return hosts.page(filter, access.visibleHostIds());
     }
 
-    /** {@inheritDoc} */
+    /**
+     * 核对主机读取动作与目标资源权限后返回资产详情。
+     *
+     * {@inheritDoc}
+     */
     @Override
     @Transactional(readOnly = true)
     public HostTypes.Host find(EntityId hostId) {
@@ -70,7 +78,11 @@ public class HostServiceImpl implements HostService {
         return host;
     }
 
-    /** {@inheritDoc} */
+    /**
+     * 锁定可选分组，在同一事务内创建资产、授予创建者访问权并记录变更。
+     *
+     * {@inheritDoc}
+     */
     @Override
     @Transactional
     public HostTypes.Host create(HostTypes.HostCreate request) {
@@ -85,7 +97,11 @@ public class HostServiceImpl implements HostService {
         return hosts.find(hostId);
     }
 
-    /** {@inheritDoc} */
+    /**
+     * 校验动作与主机资源权限后锁定目标分组，原子更新资产版本与变更事实。
+     *
+     * {@inheritDoc}
+     */
     @Override
     @Transactional
     public HostTypes.Host update(EntityId hostId, HostTypes.HostUpdate request) {
@@ -100,7 +116,11 @@ public class HostServiceImpl implements HostService {
         return hosts.find(hostId);
     }
 
-    /** {@inheritDoc} */
+    /**
+     * 校验动作和主机资源权限后按版本软删除资产，并原子记录变更事实。
+     *
+     * {@inheritDoc}
+     */
     @Override
     @Transactional
     public void delete(EntityId hostId, long version) {
@@ -111,7 +131,11 @@ public class HostServiceImpl implements HostService {
         changes.record(hostId,"host:delete",hostId,java.util.Map.of("version",version+1));
     }
 
-    /** {@inheritDoc} */
+    /**
+     * 锁定分组及整批主机，完整验证资源范围后才执行版本更新，避免部分成功。
+     *
+     * {@inheritDoc}
+     */
     @Override
     @Transactional
     public void assignGroup(HostTypes.BatchGroup request) {
