@@ -51,24 +51,28 @@ Go 探针主动建立 WSS 连接，上报主机数据并接收任务；Java 服�
 
 ## 技术栈
 
-| 领域 | 计划采用的技术 |
-| --- | --- |
-| 后端服务 | Java 21、Maven |
-| 主机探针 | Go、WSS |
-| AI 服务 | Python、LangGraph、gRPC |
-| 管理界面 | Vue 3、TypeScript |
-| 业务与向量数据 | PostgreSQL、pgvector |
-| 时序指标 | VictoriaMetrics |
-| 缓存与消息 | Redis、RabbitMQ |
-| 服务注册与配置 | Nacos |
-| 对象存储 | MinIO |
-| 本地部署 | Docker Compose |
+| 领域 | 当前实现 | 使用边界与后续工作 |
+| --- | --- | --- |
+| Java 工程 | JDK 21、Maven Wrapper 3.9.11、Spring Boot 3.5.16、Spring MVC、Bean Validation | 四个运行角色；Cloud 2025.0.0 / Alibaba 2025.0.0.0 目前提供 BOM 管理，尚未使用 Gateway / OpenFeign |
+| 认证授权 | Sa-Token 1.46.0、会话 Cookie、CSRF、服务端动作及主机授权 | 业务授权由 control-plane 裁决 |
+| 数据访问 | PostgreSQL、JdbcTemplate、Flyway；MyBatis-Plus 3.5.17 基础示例 | 现有业务 SQL 主要由 JdbcTemplate 执行，业务层尚未全面迁移 MyBatis-Plus |
+| 服务通信 | HTTP / OkHttp、Nacos 官方 Java SDK、gRPC Java 1.84.0 / Protobuf 4.35.1、WSS | Java HTTP 调用使用现有发现与传输封装；Java → Python 使用 gRPC，探针主动连接 WSS |
+| 主机探针 | Go 1.27.3、coder/websocket 1.8.14、x/sys 0.38.0 | Linux `/proc` / 系统调用、Windows Win32 只读采集；尚未接入 gopsutil |
+| Python AI | Python 3.12、grpcio 1.84.0、Protobuf 7.36.2、LangGraph 1.2.16 | 当前为 `grpc.aio` 与两节点合成图；尚无真实模型诊断。锁文件中的 FastAPI / Uvicorn 未用于运行入口 |
+| 管理界面 | Vue 3.5.44、TypeScript 5.9.3、Vite 8.3.5、Fetch、有类型业务 API | 当前使用页面状态切换与 SVG 图表；Vue Router、Pinia、组件库和 ECharts 尚未接入 |
+| 缓存与连接路由 | Redis、Spring Data Redis / Lettuce | 已有连接路由及缓存；客户端配置仍有待统一 |
+| 消息 | RabbitMQ、RabbitMQ Java Client | 已有告警 outbox / inbox；虽有 Spring AMQP 依赖，运行链路尚未迁移其模板和监听容器 |
+| 指标与观测 | VictoriaMetrics、Actuator、Micrometer / Prometheus | VM 保存主机时序值；Python 探测与指标仍由现有实现提供，尚未统一监控 SDK |
+| 证据对象 | MinIO Java SDK 8.5.17 | 私有证据对象；权限与读取期限由业务接口核验 |
+| 本地部署 | Docker Compose、PostgreSQL + pgvector、Redis、RabbitMQ、Nacos、VictoriaMetrics、MinIO | pgvector 环境已准备，向量检索业务尚未实现 |
+
+版本以各模块 POM 和锁文件为准。后续框架接入需单独完成兼容性与行为验证；当前技术基线不代表所有依赖组合均已完成生产维护期评估。
 
 ## 模块职责
 
 | 目录 | 职责 |
 | --- | --- |
-| `lisops-server` | Java 后端，包括 API 网关、控制服务、探针网关、任务处理与共享契约 |
+| `lisops-server` | Java 后端，包括四个运行角色、纯协议契约与共享运行基础；[模块及依赖说明](lisops-server/README.md) |
 | `lisops-agent` | HTTPS 注册、WSS 心跳、主机指标、持久补传和受控进程/日志采集 |
 | `lisops-ai-service` | Python gRPC 合成诊断和 LangGraph 最小图；后续接入真实诊断工作流 |
 | `lisops-web` | 登录、资产、权限、审计、探针连接、指标图表、规则告警和证据查询界面 |
