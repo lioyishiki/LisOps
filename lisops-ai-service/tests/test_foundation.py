@@ -12,10 +12,10 @@ from langgraph.graph import START, StateGraph
 from lisops.ai.v1 import diagnosis_pb2 as protocol
 from lisops.ai.v1.diagnosis_pb2_grpc import DiagnosisServiceStub, add_DiagnosisServiceServicer_to_server
 from lisops_ai.configuration import ServerConfiguration, configuration_from_environment
-from lisops_ai.diagnostic_service import DiagnosticService
-from lisops_ai.server import build_server
-from lisops_ai.synthetic_graph import SyntheticState, compile_synthetic_graph, prepare_synthetic
-from lisops_ai.telemetry import RpcTelemetry, RpcTrace
+from lisops_ai.rpc.diagnostic_service import DiagnosticService
+from lisops_ai.runtime.server import build_server
+from lisops_ai.runtime.telemetry import RpcTelemetry, RpcTrace
+from lisops_ai.workflows.synthetic_graph import SyntheticState, compile_synthetic_graph, prepare_synthetic
 
 TRACE_ID = "1234567890abcdef1234567890abcdef"
 METADATA = (("traceparent", f"00-{TRACE_ID}-1234567890abcdef-01"), ("x-request-id", "synthetic-request"))
@@ -104,7 +104,7 @@ class ConfigurationTests(unittest.TestCase):
     def test_server_logs_keep_deployment_environment_with_test_profile(self):
         """验证测试运行模式下启动与完成日志仍记录真实部署环境。"""
         configuration = ServerConfiguration("test", "127.0.0.1", 50051, environment="g02-runtime")
-        with patch("lisops_ai.server.grpc.aio.server") as create_server:
+        with patch("lisops_ai.runtime.server.grpc.aio.server") as create_server:
             create_server.return_value.add_insecure_port.return_value = configuration.port
             _, service = build_server(configuration)
         self.assertEqual("test", service.profile)

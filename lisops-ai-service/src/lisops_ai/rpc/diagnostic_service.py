@@ -7,11 +7,11 @@ from langgraph.errors import GraphRecursionError
 
 from lisops.ai.v1 import diagnosis_pb2 as protocol
 from lisops.ai.v1 import diagnosis_pb2_grpc as rpc
-from lisops_ai.request_validation import (
+from lisops_ai.rpc.request_validation import (
     OPAQUE_ID, validate_deadline, validate_diagnosis, validated_trace,
 )
-from lisops_ai.synthetic_graph import compile_synthetic_graph
-from lisops_ai.telemetry import RpcTelemetry
+from lisops_ai.runtime.telemetry import RpcTelemetry
+from lisops_ai.workflows.synthetic_graph import compile_synthetic_graph
 
 
 class DiagnosticService(rpc.DiagnosisServiceServicer):
