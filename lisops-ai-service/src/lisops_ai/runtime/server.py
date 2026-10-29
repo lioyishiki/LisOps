@@ -85,7 +85,18 @@ async def serve() -> None:
 
 async def _serve_transports(server: grpc.aio.Server, runtime: uvicorn.Server,
                             listener: socket.socket, telemetry: RpcTelemetry) -> None:
-    """任一传输结束后关闭另一个，避免探测端口或 gRPC 留在后台。"""
+    """任一传输结束后关闭另一个，避免探测端口或 gRPC 留在后台。
+
+    Args:
+        server: 已装配服务和安全配置、尚未启动的异步 gRPC 服务。
+        runtime: 已配置 Starlette 应用与有界退出策略的 Uvicorn 服务。
+        listener: 调用方已绑定且负责最终关闭的回环 HTTP 监听套接字。
+        telemetry: 当前服务实例拥有的遥测资源，用于输出启动事件。
+
+    Raises:
+        asyncio.CancelledError: 调用方取消组合传输，关闭运行监听与后台等待后继续传播。
+        OSError: 传输启动或监听发生操作系统错误。
+    """
     await server.start()
     runtime_task = asyncio.create_task(runtime.serve(sockets=[listener]))
     rpc_task = asyncio.create_task(server.wait_for_termination())
