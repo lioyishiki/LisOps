@@ -14,15 +14,15 @@ export function createHostGroup(group: CreateHostGroup): Promise<HostGroup> {
 
 /** 以当前版本更新分组名称。 */
 export function updateHostGroup(groupId: string, group: UpdateHostGroup): Promise<HostGroup> {
-  return request(`/host-groups/${groupId}`, 'HostGroup', { method: 'PUT', body: group });
+  return request(`/host-groups/${encodeURIComponent(groupId)}`, 'HostGroup', { method: 'PUT', body: group });
 }
 
 /** 删除指定版本的空分组，非空约束由服务端执行。 */
 export function deleteHostGroup(groupId: string, version: number): Promise<null> {
-  return request(`/host-groups/${groupId}` + queryString({ version }), 'NullResult', { method: 'DELETE' });
+  return request(`/host-groups/${encodeURIComponent(groupId)}` + queryString({ version }), 'NullResult', { method: 'DELETE' });
 }
 
 /** 查询组内当前账户可见成员，不扩大资源授权。 */
 export function listGroupMembers(groupId: string, query: { page: number; size: number }): Promise<HostPage> {
-  return request(`/host-groups/${groupId}/members` + queryString(query), 'HostPage');
+  return request(`/host-groups/${encodeURIComponent(groupId)}/members` + queryString(query), 'HostPage');
 }

@@ -101,7 +101,7 @@ function exportPage(): void {
           ]"
           ><el-input
             v-model="filters.actorId"
-            placeholder="UUID"
+            placeholder="用户 ID（十进制）"
             pattern="[0-9a-fA-F-]{36}" /></el-form-item
         ><el-button native-type="submit" :disabled="pending">查询</el-button
         ><el-button native-type="button" :disabled="pending" @click="execute(loadEvents)"

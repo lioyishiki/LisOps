@@ -9,7 +9,7 @@ export function getMetricCatalog(): Promise<MetricCatalog> {
 
 /** 读取指定探针的批准维度映射。 */
 export function listMetricRegistrations(hostId: string, agentId: string): Promise<MetricRegistrations> {
-  return request(`/hosts/${hostId}/metrics/registrations` + queryString({ agentId }), 'MetricRegistrations');
+  return request(`/hosts/${encodeURIComponent(hostId)}/metrics/registrations` + queryString({ agentId }), 'MetricRegistrations');
 }
 
 /** 并行读取页面共用的系列来源，保持目录和登记的请求顺序与失败语义。 */
@@ -26,15 +26,15 @@ export async function getMetricSeriesSources(
 
 /** 查询当前探针预算，避免页面假设固定采集容量。 */
 export function getMetricBudget(hostId: string, agentId: string): Promise<MetricBudget> {
-  return request(`/hosts/${hostId}/metrics/budget` + queryString({ agentId }), 'MetricBudget');
+  return request(`/hosts/${encodeURIComponent(hostId)}/metrics/budget` + queryString({ agentId }), 'MetricBudget');
 }
 
 /** 登记用户明确批准的维度，幂等与不可变约束由服务端执行。 */
 export function registerMetricDimension(hostId: string, registration: MetricRegisterRequest): Promise<MetricRegistration> {
-  return request(`/hosts/${hostId}/metrics/registrations`, 'MetricRegistration', { method: 'POST', body: registration });
+  return request(`/hosts/${encodeURIComponent(hostId)}/metrics/registrations`, 'MetricRegistration', { method: 'POST', body: registration });
 }
 
 /** 发送有限窗口和明确系列的查询，不接受任意表达式。 */
 export function queryMetrics(hostId: string, query: MetricQuery): Promise<MetricQueryResult> {
-  return request(`/hosts/${hostId}/metrics/query`, 'MetricQueryResult', { method: 'POST', body: query });
+  return request(`/hosts/${encodeURIComponent(hostId)}/metrics/query`, 'MetricQueryResult', { method: 'POST', body: query });
 }

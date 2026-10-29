@@ -11,25 +11,25 @@ export function listAgents(query: AgentPageQuery): Promise<AgentPage> {
 
 /** 读取服务端确认的单个探针状态。 */
 export function getAgent(agentId: string): Promise<Agent> {
-  return request(`/agents/${agentId}`, 'Agent');
+  return request(`/agents/${encodeURIComponent(agentId)}`, 'Agent');
 }
 
 /** 改名后使用返回记录更新页面，避免客户端拼造状态。 */
 export function renameAgent(agentId: string, change: RenameAgent): Promise<Agent> {
-  return request(`/agents/${agentId}`, 'Agent', { method: 'PATCH', body: change });
+  return request(`/agents/${encodeURIComponent(agentId)}`, 'Agent', { method: 'PATCH', body: change });
 }
 
 /** 轮换身份并仅返回本次签发的秘密。 */
 export function rotateAgentIdentity(agentId: string): Promise<AgentIdentity> {
-  return request(`/agents/${agentId}/credentials/rotate`, 'AgentIdentity', { method: 'POST' });
+  return request(`/agents/${encodeURIComponent(agentId)}/credentials/rotate`, 'AgentIdentity', { method: 'POST' });
 }
 
 /** 吊销身份后返回服务端的新连接状态。 */
 export function revokeAgentIdentity(agentId: string): Promise<Agent> {
-  return request(`/agents/${agentId}/revoke`, 'Agent', { method: 'POST' });
+  return request(`/agents/${encodeURIComponent(agentId)}/revoke`, 'Agent', { method: 'POST' });
 }
 
 /** 发起受控只读探测，不提供任意远程命令。 */
 export function probeAgent(agentId: string): Promise<AgentProbe> {
-  return request(`/agents/${agentId}/probe`, 'AgentProbe', { method: 'POST' });
+  return request(`/agents/${encodeURIComponent(agentId)}/probe`, 'AgentProbe', { method: 'POST' });
 }

@@ -24,17 +24,17 @@ export function createUser(user: CreateUser): Promise<User> {
 
 /** 更新启用状态与角色，用户名保持创建时的身份。 */
 export function updateUser(userId: string, user: UpdateUser): Promise<User> {
-  return request(`/users/${userId}`, 'User', { method: 'PATCH', body: user });
+  return request(`/users/${encodeURIComponent(userId)}`, 'User', { method: 'PATCH', body: user });
 }
 
 /** 删除指定用户，受影响会话由服务端撤销。 */
 export function deleteUser(userId: string): Promise<null> {
-  return request(`/users/${userId}`, 'NullResult', { method: 'DELETE' });
+  return request(`/users/${encodeURIComponent(userId)}`, 'NullResult', { method: 'DELETE' });
 }
 
 /** 重置密码后由调用方清除表单并重新确认会话。 */
 export function resetUserPassword(userId: string, password: ResetPassword): Promise<null> {
-  return request(`/users/${userId}/password`, 'NullResult', { method: 'POST', body: password });
+  return request(`/users/${encodeURIComponent(userId)}/password`, 'NullResult', { method: 'POST', body: password });
 }
 
 /** 创建角色并提交明确的动作集合。 */
@@ -44,10 +44,10 @@ export function createRole(role: CreateRole): Promise<Role> {
 
 /** 更新名称和动作，角色编码不随编辑变化。 */
 export function updateRole(roleId: string, role: UpdateRole): Promise<Role> {
-  return request(`/roles/${roleId}`, 'Role', { method: 'PUT', body: role });
+  return request(`/roles/${encodeURIComponent(roleId)}`, 'Role', { method: 'PUT', body: role });
 }
 
 /** 删除指定角色，内置角色限制仍由服务端执行。 */
 export function deleteRole(roleId: string): Promise<null> {
-  return request(`/roles/${roleId}`, 'NullResult', { method: 'DELETE' });
+  return request(`/roles/${encodeURIComponent(roleId)}`, 'NullResult', { method: 'DELETE' });
 }

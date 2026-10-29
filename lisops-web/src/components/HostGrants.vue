@@ -105,7 +105,7 @@ function subjectLabel(grant: HostGrant): string {
             v-model="subjectId"
             required
             pattern="[0-9a-fA-F-]{36}"
-            placeholder="对象 UUID"
+            placeholder="对象 ID（十进制）"
         /></el-form-item>
       </div>
       <el-button type="primary" class="primary" native-type="submit" :disabled="pending"

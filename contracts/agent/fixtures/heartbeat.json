@@ -1,7 +1,7 @@
 {
   "protocolVersion": 1,
   "messageId": "fixture-2",
-  "agentId": "00000000-0000-4000-8000-000000000001",
+  "agentId": "9007199254740993",
   "connectionEpoch": 1,
   "sequence": 2,
   "correlationId": null,

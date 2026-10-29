@@ -6,6 +6,8 @@ Go 探针与 Java 探针网关之间的 WSS JSON 消息契约，覆盖基础信�
 
 探针主动连接 WSS `/agent/v1/connect`，通过 `Authorization: Bearer <credential>` 与 `X-Lisops-Agent-Id` 握手。身份不放在 URL。所有外部连接验证可信 CA、证书有效期与主机名，无跳过校验选项。
 
+主机、探针和授权用户的实体 ID 都是 `1` 至 `9223372036854775807` 的规范十进制字符串，不能以 JSON 数值、UUID、前导零或科学计数表示。注册和连接身份遵循相同边界。`sampleId`、`spoolGeneration` 和诊断 `correlationId` 继续使用随机 UUID，不能用实体 ID 替代。
+
 每条 JSON 消息恰有以下九个字段，均不可省略：
 
 | 字段 | 约束 |

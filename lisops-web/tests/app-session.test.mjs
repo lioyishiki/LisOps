@@ -183,7 +183,7 @@ function sessionTransport() {
   globalThis.fetch = async (path) => {
     if (path === '/api/v1/auth/session') return response(null, 503, ++sessionRequests === 1 ? 'synthetic-initial-503' : 'synthetic-new-503');
     if (path === '/api/v1/auth/login-nonce') return response({ nonce: 'synthetic-nonce' });
-    if (path === '/api/v1/auth/login') return response({ csrfToken: 'synthetic-csrf', permissions: ['host:read'], recoveryGeneration: 'synthetic-generation', userId: '11111111-1111-4111-8111-111111111111', username: 'synthetic-user' });
+    if (path === '/api/v1/auth/login') return response({ csrfToken: 'synthetic-csrf', permissions: ['host:read'], recoveryGeneration: 'synthetic-generation', userId: '9007199254740993', username: 'synthetic-user' });
     assert.ok(path.startsWith('/api/v1/agents?'), path);
     agentRequests++;
     return response({ items: [], total: 0, page: 1, size: 20 });

@@ -80,7 +80,7 @@ test('schema validation preserves payloads and JavaScript safe integer boundarie
 
 /** 标准 oneOf 生成类型和运行时合同共同保留用户/角色只能选择一个的授权语义。 */
 test('host grant subjects remain exactly one user or role', () => {
-  const subject = '11111111-1111-4111-8111-111111111111';
+  const subject = '9007199254740993';
   for (const grant of [{ userId: subject, roleId: null }, { userId: null, roleId: subject }]) assert.equal(schema.matchesSchema(definitions.CreateHostGrant, grant), true);
   for (const grant of [{ userId: subject, roleId: subject }, { userId: null, roleId: null }]) assert.equal(schema.matchesSchema(definitions.CreateHostGrant, grant), false);
 });

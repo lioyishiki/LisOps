@@ -99,10 +99,10 @@ test('401 expires local identity; 403 and 409 preserve the current identity', as
 /** 确认凭证元数据不能夹带可重复读取的秘密字段。 */
 test('credential metadata rejects an unexpected reusable secret field', async () => {
     const metadata = {
-        id: '11111111-1111-4111-8111-111111111111',
-        hostId: '22222222-2222-4222-8222-222222222222',
+        id: '9007199254740993',
+        hostId: '9007199254740994',
         status: 'ISSUED',
-        issuedBy: '33333333-3333-4333-8333-333333333333',
+        issuedBy: '9223372036854775807',
         issuedAt: '2026-01-01T00:00:00Z',
         expiresAt: '2026-01-01T00:10:00Z',
         consumedAt: null,
@@ -111,13 +111,52 @@ test('credential metadata rejects an unexpected reusable secret field', async ()
     };
     const { secret, ...validMetadata } = metadata;
     globalThis.fetch = async () => response(validMetadata);
-    assert.deepEqual(await client.request('/hosts/synthetic/registration-credentials/synthetic', 'CredentialMetadata'), validMetadata);
+    assert.deepEqual(await client.request('/hosts/9007199254740994/registration-credentials/9007199254740993', 'CredentialMetadata'), validMetadata);
     assert.ok(secret);
     globalThis.fetch = async () => response(metadata);
     await assert.rejects(
-        client.request('/hosts/synthetic/registration-credentials/synthetic', 'CredentialMetadata'),
+        client.request('/hosts/9007199254740994/registration-credentials/9007199254740993', 'CredentialMetadata'),
         client.ContractError
     );
+});
+
+/** 实际领域方法和统一请求边界保留超过 2^53 的路径、查询及载荷每一位。 */
+test('large entity IDs round-trip through actual domain requests without numeric conversion', async () => {
+    const hosts = await compiler.ssrLoadModule('/src/api/hosts.ts');
+    const hostId = '9007199254740993';
+    const groupId = '9223372036854775807';
+    const captured = [];
+    globalThis.fetch = async (path, options) => {
+        captured.push({ path, body: options.body });
+        return response(null);
+    };
+    await hosts.deleteHost(hostId, 0);
+    const selection = { hosts: [{ id: hostId, version: 0 }], groupId };
+    await hosts.moveHostsToGroup(selection);
+    assert.deepEqual(captured, [
+        { path: `/api/v1/hosts/${hostId}?version=0`, body: undefined },
+        { path: '/api/v1/hosts/batch-group', body: JSON.stringify(selection) }
+    ]);
+    globalThis.fetch = async (path) => {
+        assert.equal(path, `/api/v1/hosts?page=1&size=20&groupId=${groupId}`);
+        return response({ items: [], total: 0, page: 1, size: 20 });
+    };
+    await hosts.listHosts({ page: 1, size: 20, groupId });
+});
+
+/** 非规范字符串、数字和路径分隔符必须在发网前由正式合同拒绝。 */
+test('entity ID request validation rejects invalid path, query and body inputs before fetch', async () => {
+    const hosts = await compiler.ssrLoadModule('/src/api/hosts.ts');
+    globalThis.fetch = async () => assert.fail('invalid entity ID reached transport');
+    const invalidIds = ['0', '01', '-1', '+1', '1.0', '1e3', '1\n', '9223372036854775808', '11111111-1111-4111-8111-111111111111', '1?extra=2', '1/2', '1#fragment'];
+    const rejected = (failure) => failure instanceof client.ApiError && failure.status === 400;
+    for (const invalidId of invalidIds) {
+        await assert.rejects(hosts.deleteHost(invalidId, 0), rejected);
+        await assert.rejects(hosts.listHosts({ page: 1, size: 20, groupId: invalidId }), rejected);
+        await assert.rejects(hosts.moveHostsToGroup({ hosts: [{ id: invalidId, version: 0 }], groupId: null }), rejected);
+    }
+    await assert.rejects(hosts.moveHostsToGroup({ hosts: [{ id: 9007199254740992, version: 0 }], groupId: null }), rejected);
+    await assert.rejects(client.request('/hosts?groupId=1&groupId=2', 'HostPage'), rejected);
 });
 
 /** 确认结构错误的集合响应明确失败。 */

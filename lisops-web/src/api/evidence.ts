@@ -4,7 +4,7 @@ import type { DiagnosticQuery, DiagnosticQueryResult, EvidenceDocument, Evidence
 
 /** 提交有限诊断参数，采集权限及归档规则由服务端负责。 */
 export function collectDiagnosticEvidence(hostId: string, query: DiagnosticQuery): Promise<DiagnosticQueryResult> {
-  return request(`/hosts/${hostId}/diagnostic-query`, 'DiagnosticQueryResult', { method: 'POST', body: query });
+  return request(`/hosts/${encodeURIComponent(hostId)}/diagnostic-query`, 'DiagnosticQueryResult', { method: 'POST', body: query });
 }
 
 /** 按用户提供的引用读取元数据，标识只作为单个路径段。 */
