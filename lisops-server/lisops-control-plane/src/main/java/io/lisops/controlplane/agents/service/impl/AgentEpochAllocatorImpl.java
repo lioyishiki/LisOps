@@ -6,9 +6,9 @@ import io.lisops.controlplane.agents.service.AgentEpochAllocator;
 import io.lisops.controlplane.audit.service.AuditWriter;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.security.TrustedRecovery;
-import java.util.List;
+import io.lisops.controlplane.agents.entity.AgentEpochEntity;
+import io.lisops.controlplane.agents.repository.AgentConnectionRepository;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -16,7 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service("agentEpochAllocator")
 public class AgentEpochAllocatorImpl implements AgentEpochAllocator {
     private static final long MAX_EPOCH=9007199254740991L;
-    private final JdbcTemplate jdbc;
+    private final AgentConnectionRepository connections;
     private final AgentCredentialService credentials;
     private final TrustedRecovery recovery;
     private final AuditWriter audit;
@@ -24,13 +24,13 @@ public class AgentEpochAllocatorImpl implements AgentEpochAllocator {
     /**
      * 注入数据库、探针认证与恢复权威，确保代际分配使用统一事务。
      *
-     * @param jdbc 参与当前业务事务的 JDBC 数据库访问入口
+     * @param connections 连接分配及在线事件仓储
      * @param credentials 探针凭据认证与引导注册服务
      * @param recovery 提供已验证签名清单与当前代际的恢复权威
      * @param audit 写入固定标识符事件的事务审计服务
      */
-    public AgentEpochAllocatorImpl(JdbcTemplate jdbc,AgentCredentialService credentials,TrustedRecovery recovery,AuditWriter audit) {
-        this.jdbc=jdbc; this.credentials=credentials; this.recovery=recovery; this.audit=audit;
+    public AgentEpochAllocatorImpl(AgentConnectionRepository connections,AgentCredentialService credentials,TrustedRecovery recovery,AuditWriter audit) {
+        this.connections=connections; this.credentials=credentials; this.recovery=recovery; this.audit=audit;
     }
 
     /**
@@ -43,18 +43,15 @@ public class AgentEpochAllocatorImpl implements AgentEpochAllocator {
     @Transactional
     public AgentTypes.Allocated allocate(AgentTypes.Allocation request) {
         // 同一请求先取事务锁，避免并发重试各自分配序号后才碰到唯一约束。
-        jdbc.queryForObject("SELECT pg_advisory_xact_lock(?)",String.class,
-                request.requestId().getMostSignificantBits() ^ request.requestId().getLeastSignificantBits());
+        connections.lockRequest(request.requestId());
         var identity=credentials.authenticate(new AgentTypes.Authentication(request.agentId(),request.credential()));
         if (!identity.recoveryGeneration().equals(request.recoveryGeneration())) throw AgentCredentialServiceImpl.rejected();
         // 高水位来自已签名恢复权威；即使数据库回滚也不能从旧序号重新开始。
         long floor=trustedFloor(request.recoveryGeneration());
-        List<Allocation> previous=jdbc.query("SELECT * FROM agent_epoch_allocations WHERE request_id=?",
-                (row,index)->new Allocation(row.getObject("agent_id",java.util.UUID.class),row.getString("gateway_id"),row.getString("connection_id"),row.getString("recovery_generation"),row.getLong("epoch")),request.requestId());
-        if (!previous.isEmpty()) return replay(request,previous.getFirst(),floor);
+        var previous=connections.allocation(request.requestId());
+        if (previous!=null) return replay(request,previous,floor);
         long epoch=nextEpoch(floor);
-        jdbc.update("INSERT INTO agent_epoch_allocations(request_id,agent_id,gateway_id,connection_id,recovery_generation,epoch) VALUES (?,?,?,?,?,?)",
-                request.requestId(),request.agentId(),request.gatewayId(),request.connectionId(),request.recoveryGeneration(),epoch);
+        connections.insertAllocation(request,epoch);
         replaceConnection(request,epoch);
         return new AgentTypes.Allocated(request.agentId(),epoch,request.recoveryGeneration());
     }
@@ -83,10 +80,10 @@ public class AgentEpochAllocatorImpl implements AgentEpochAllocator {
      * @throws ApiException 持久化高水位不可用或下一代际超过协议安全整数范围
      */
     private long nextEpoch(long floor) {
-        Long high=jdbc.queryForObject("SELECT high_water FROM agent_epoch_allocator WHERE singleton_id=1 FOR UPDATE",Long.class);
+        Long high=connections.lockHighWater();
         if (high==null || high<floor || high>=MAX_EPOCH) throw unavailable();
         long epoch=high+1;
-        jdbc.update("UPDATE agent_epoch_allocator SET high_water=? WHERE singleton_id=1",epoch);
+        connections.advanceHighWater(epoch);
         return epoch;
     }
 
@@ -99,9 +96,9 @@ public class AgentEpochAllocatorImpl implements AgentEpochAllocator {
      * @return 本请求唯一持久化的连接代际与恢复代际
      * @throws ApiException 幂等请求改绑到其他身份，或原分配已经不再是当前有效连接
      */
-    private AgentTypes.Allocated replay(AgentTypes.Allocation request,Allocation previous,long floor) {
-        Long current=jdbc.queryForObject("SELECT connection_epoch FROM agents WHERE id=?",Long.class,request.agentId());
-        if (!previous.matches(request) || previous.epoch()<=floor || current==null || current!=previous.epoch()) throw conflict();
+    private AgentTypes.Allocated replay(AgentTypes.Allocation request,AgentEpochEntity previous,long floor) {
+        Long current=connections.connectionEpoch(request.agentId());
+        if (!matches(previous,request) || previous.epoch()<=floor || current==null || current.longValue()!=previous.epoch()) throw conflict();
         return new AgentTypes.Allocated(request.agentId(),previous.epoch(),request.recoveryGeneration());
     }
 
@@ -112,39 +109,24 @@ public class AgentEpochAllocatorImpl implements AgentEpochAllocator {
      * @param epoch 需要核对或写入的连接代际序号
      */
     private void replaceConnection(AgentTypes.Allocation request,long epoch) {
-        String oldStatus=jdbc.queryForObject("SELECT status FROM agents WHERE id=?",String.class,request.agentId());
-        jdbc.update("""
-                UPDATE agents SET connection_epoch=?,gateway_id=?,connection_id=?,connection_credential_version=credential_version,status='OFFLINE',
-                    disconnect_reason='CONNECTION_REPLACED',updated_at=clock_timestamp() WHERE id=?
-                """,epoch,request.gatewayId(),request.connectionId(),request.agentId());
+        String oldStatus=connections.status(request.agentId());
+        connections.replaceConnection(request,epoch);
         audit.event("agent-gateway","agent:connection-replace",request.agentId().toString(),"SUCCESS");
         if ("ONLINE".equals(oldStatus)) {
-            jdbc.update("INSERT INTO agent_presence_outbox(id,agent_id,connection_epoch,status,reason,occurred_at) VALUES (?,?,?,'OFFLINE','CONNECTION_REPLACED',clock_timestamp())",
-                    java.util.UUID.randomUUID(),request.agentId(),epoch);
+            connections.replacementEvent(request.agentId(),epoch);
             audit.event("agent-gateway","agent:offline",request.agentId().toString(),"SUCCESS");
         }
     }
 
     /**
-     * 记录同一请求已分配的连接身份，用于幂等重试时逐项比对。
-     *
-     * @param agentId 目标探针的唯一标识
-     * @param gatewayId 当前连接所属的网关实例标识
-     * @param connectionId 由网关分配的具体连接标识
-     * @param generation 目标身份或证明绑定的恢复代际
-     * @param epoch 需要核对或写入的连接代际序号
+     * 核对已持久化分配的探针、网关、连接与恢复代际，拒绝请求标识改绑。
+     * @param previous 原分配实体
+     * @param request 当前重试请求
+     * @return 所有身份字段均与原分配一致时为 true
      */
-    private record Allocation(java.util.UUID agentId,String gatewayId,String connectionId,String generation,long epoch) {
-        /**
-         * 核对幂等请求的探针、网关、连接和恢复代际，拒绝复用请求标识改绑。
-         *
-         * @param request 带请求标识的连接分配请求，用于幂等重试
-         * @return 原持久化分配与重试请求的探针、网关、连接及恢复代际全部一致时为 true
-         */
-        boolean matches(AgentTypes.Allocation request) {
-            return agentId.equals(request.agentId()) && gatewayId.equals(request.gatewayId())
-                    && connectionId.equals(request.connectionId()) && generation.equals(request.recoveryGeneration());
-        }
+    private static boolean matches(AgentEpochEntity previous,AgentTypes.Allocation request) {
+        return previous.agentId().equals(request.agentId()) && previous.gatewayId().equals(request.gatewayId())
+                && previous.connectionId().equals(request.connectionId()) && previous.recoveryGeneration().equals(request.recoveryGeneration());
     }
     /**
      * 构造已失效或与原分配内容冲突的请求错误。

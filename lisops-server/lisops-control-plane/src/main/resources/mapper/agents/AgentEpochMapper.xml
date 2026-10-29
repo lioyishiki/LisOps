@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.lisops.controlplane.agents.mapper.AgentEpochMapper">
+    <resultMap id="allocation" type="io.lisops.controlplane.agents.entity.AgentEpochEntity">
+        <constructor>
+            <idArg column="request_id" javaType="java.util.UUID"/>
+            <arg column="agent_id" javaType="java.util.UUID"/>
+            <arg column="gateway_id" javaType="java.lang.String"/>
+            <arg column="connection_id" javaType="java.lang.String"/>
+            <arg column="recovery_generation" javaType="java.lang.String"/>
+            <arg column="epoch" javaType="java.lang.Long"/>
+            <arg column="created_at" javaType="java.time.Instant"/>
+        </constructor>
+    </resultMap>
+    <select id="lockRequest" resultType="java.lang.Object" flushCache="true" useCache="false">SELECT pg_advisory_xact_lock(#{lockKey})</select>
+    <select id="findAllocation" resultMap="allocation">SELECT * FROM agent_epoch_allocations WHERE request_id=#{requestId}</select>
+    <select id="lockHighWater" resultType="java.lang.Long">SELECT high_water FROM agent_epoch_allocator WHERE singleton_id=1 FOR UPDATE</select>
+    <update id="advanceHighWater">UPDATE agent_epoch_allocator SET high_water=#{epoch} WHERE singleton_id=1</update>
+</mapper>

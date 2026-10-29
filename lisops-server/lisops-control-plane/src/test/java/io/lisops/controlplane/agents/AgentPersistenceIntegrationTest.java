@@ -4,6 +4,14 @@ import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import io.lisops.controlplane.agents.dto.AgentTypes;
 import io.lisops.controlplane.agents.repository.AgentRepository;
+import io.lisops.controlplane.agents.repository.AgentConnectionRepository;
+import io.lisops.controlplane.agents.mapper.AgentMapper;
+import io.lisops.controlplane.agents.mapper.AgentEpochMapper;
+import io.lisops.controlplane.agents.mapper.AgentPresenceMapper;
+import io.lisops.controlplane.audit.mapper.AuditMapper;
+import io.lisops.controlplane.audit.repository.AuditRepository;
+import io.lisops.controlplane.registration.mapper.RegistrationCredentialMapper;
+import io.lisops.controlplane.support.MybatisPersistenceTestSupport;
 import io.lisops.controlplane.agents.service.AgentCredentialService;
 import io.lisops.controlplane.agents.service.AgentEpochAllocator;
 import io.lisops.controlplane.agents.service.AgentManagementService;
@@ -85,11 +93,19 @@ class AgentPersistenceIntegrationTest {
     }
 
     /** 装配真实事务服务及可控恢复权威、主机权限和路由校验依赖。 */
-    private void configure() {
+    private void configure() throws Exception {
         context=new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource("isolated-role",java.util.Map.of("lisops.role","control-plane")));
         context.register(Transactions.class);
         context.registerBean(JdbcTemplate.class,()->jdbc);context.registerBean(Clock.class,()->clock);
+        var sql=MybatisPersistenceTestSupport.sqlSession(pool,AgentMapper.class,AgentEpochMapper.class,AgentPresenceMapper.class,
+                RegistrationCredentialMapper.class,AuditMapper.class);
+        context.registerBean(AgentMapper.class,()->sql.getMapper(AgentMapper.class));
+        context.registerBean(AgentEpochMapper.class,()->sql.getMapper(AgentEpochMapper.class));
+        context.registerBean(AgentPresenceMapper.class,()->sql.getMapper(AgentPresenceMapper.class));
+        context.registerBean(RegistrationCredentialMapper.class,()->sql.getMapper(RegistrationCredentialMapper.class));
+        context.registerBean(AuditMapper.class,()->sql.getMapper(AuditMapper.class));
+        context.register(AuditRepository.class,AgentConnectionRepository.class);
         recovery=mock(TrustedRecovery.class);when(recovery.current()).thenReturn(new TrustedRecovery.Current(generation,1));
         var manifest=new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode().put("epochHighWaterH",0).put("businessOpen",true);
         when(recovery.snapshot()).thenReturn(new TrustedRecovery.Snapshot(new TrustedRecovery.Current(generation,1),manifest,"0".repeat(64)));
@@ -148,6 +164,7 @@ class AgentPersistenceIntegrationTest {
     /** 验证幂等分配及新旧连接栅栏，旧心跳和关闭请求不能覆盖新连接。 */
     @Test void epochsAreIdempotentAndOldHeartbeatCloseCannotReplaceNewConnection() {
         var identity=register();var allocator=context.getBean(AgentEpochAllocator.class);var presence=context.getBean(AgentPresenceService.class);
+        jdbc.update("UPDATE agent_epoch_allocator SET high_water=200");
         var firstRequest=allocation(identity,"gateway-a");var first=allocator.allocate(firstRequest);
         assertThat(allocator.allocate(firstRequest)).isEqualTo(first);
         assertThat(agent(identity).status()).isEqualTo(AgentTypes.Status.OFFLINE);
@@ -159,6 +176,25 @@ class AgentPersistenceIntegrationTest {
         assertThat(presence.close(new AgentTypes.Close(identity.agentId(),firstRequest.gatewayId(),firstRequest.connectionId(),first.connectionEpoch(),generation,"CONNECTION_CLOSED")).accepted()).isFalse();
         assertThat(agent(identity).status()).isEqualTo(AgentTypes.Status.ONLINE);
         assertThatThrownBy(()->allocator.allocate(firstRequest)).isInstanceOf(ApiException.class);
+    }
+
+    /** 验证 Unicode 名称、空原生能力数组、授权分页与并发新心跳的条件保护。 */
+    @Test void nativeArraysAndConditionalPresenceKeepRegistrationAndQuerySemantics() {
+        var identity=context.getBean(AgentCredentialService.class).register(new AgentTypes.Registration(host,bootstrap(),
+                "\u2003agent\u2003",AgentTypes.Platform.LINUX,List.of()));
+        var repository=context.getBean(AgentRepository.class);
+        assertThat(repository.find(identity.agentId()).name()).isEqualTo("agent");
+        assertThat(repository.find(identity.agentId()).capabilities()).isEmpty();
+        var filter=new AgentTypes.Filter(1,1,AgentTypes.Status.OFFLINE,"lastValidHeartbeatAt","desc");
+        assertThat(repository.page(filter,Set.of()).total()).isZero();
+        assertThat(repository.page(filter,Set.of(host)).items()).extracting(AgentTypes.Agent::id).containsExactly(identity.agentId());
+        var request=allocation(identity,"gateway-a");
+        long epoch=context.getBean(AgentEpochAllocator.class).allocate(request).connectionEpoch();
+        context.getBean(AgentPresenceService.class).heartbeat(heartbeat(request,epoch));
+        var earlier=repository.find(identity.agentId());
+        jdbc.update("UPDATE agents SET last_valid_heartbeat_at=? WHERE id=?",Timestamp.from(clock.instant().plusSeconds(1)),identity.agentId());
+        assertThat(repository.markOffline(earlier,"HEARTBEAT_TIMEOUT",clock.instant().plusSeconds(30))).isZero();
+        assertThat(repository.find(identity.agentId()).status()).isEqualTo(AgentTypes.Status.ONLINE);
     }
 
     /**

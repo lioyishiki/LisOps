@@ -7,19 +7,17 @@ import io.lisops.controlplane.agents.service.AgentRouteVerifier;
 import io.lisops.controlplane.agents.validation.AgentText;
 import io.lisops.controlplane.audit.service.AuditWriter;
 import io.lisops.foundation.security.TrustedRecovery;
-import java.sql.Timestamp;
+import io.lisops.controlplane.agents.repository.AgentConnectionRepository;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Set;
-import java.util.UUID;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /** 以服务端心跳、连接栅栏和事务事件维护探针在线状态。 */
 @Service("agentPresenceService")
 public class AgentPresenceServiceImpl implements AgentPresenceService {
-    private final JdbcTemplate jdbc;
+    private final AgentConnectionRepository connections;
     private final AgentRepository agents;
     private final AgentRouteVerifier routes;
     private final TrustedRecovery recovery;
@@ -30,15 +28,15 @@ public class AgentPresenceServiceImpl implements AgentPresenceService {
     /**
      * 注入身份、路由、恢复、审计和时钟依赖，状态与事件共享数据库事务。
      *
-     * @param jdbc 参与当前业务事务的 JDBC 数据库访问入口
+     * @param connections 连接状态事务事件仓储
      * @param agents 持久化探针身份、凭据摘要和连接状态的仓储
      * @param routes 核对 Redis 租约与当前连接栅栏的组件
      * @param recovery 提供已验证签名清单与当前代际的恢复权威
      * @param audit 写入固定标识符事件的事务审计服务
      * @param clock 统一提供当前时刻的可替换时钟
      */
-    public AgentPresenceServiceImpl(JdbcTemplate jdbc,AgentRepository agents,AgentRouteVerifier routes,TrustedRecovery recovery,AuditWriter audit,Clock clock) {
-        this.jdbc=jdbc; this.agents=agents; this.routes=routes; this.recovery=recovery; this.audit=audit; this.clock=clock;
+    public AgentPresenceServiceImpl(AgentConnectionRepository connections,AgentRepository agents,AgentRouteVerifier routes,TrustedRecovery recovery,AuditWriter audit,Clock clock) {
+        this.connections=connections; this.agents=agents; this.routes=routes; this.recovery=recovery; this.audit=audit; this.clock=clock;
     }
 
     /**
@@ -58,11 +56,7 @@ public class AgentPresenceServiceImpl implements AgentPresenceService {
         }
         // 在线时间取平台接收时刻，不信任探针主机时钟或报文自带时间。
         Instant receivedAt=clock.instant();
-        jdbc.update("""
-                UPDATE agents SET status='ONLINE',last_valid_heartbeat_at=?,disconnect_reason='NONE',hostname=?,agent_version=?,
-                    declared_capabilities=string_to_array(?,','),capabilities=string_to_array(?,','),updated_at=? WHERE id=? AND connection_epoch=?
-                """,Timestamp.from(receivedAt),request.hostname(),request.agentVersion(),String.join(",",request.capabilities()),
-                String.join(",",AgentCredentialServiceImpl.effective(request.capabilities())),Timestamp.from(receivedAt),request.agentId(),request.connectionEpoch());
+        agents.confirmHeartbeat(request,receivedAt,AgentCredentialServiceImpl.effective(request.capabilities()));
         if (identity.agent().status()!=AgentTypes.Status.ONLINE) event(connection,"ONLINE","HEARTBEAT_CONFIRMED",receivedAt);
         return new AgentTypes.Heartbeat(true,receivedAt,AgentTypes.Status.ONLINE);
     }
@@ -137,10 +131,7 @@ public class AgentPresenceServiceImpl implements AgentPresenceService {
     private void markOffline(AgentRepository.Secret identity,String reason,Instant now) {
         var agent=identity.agent();
         // 同时比对旧心跳时间，防止扫描读取后收到新心跳却仍被误标离线。
-        int changed=jdbc.update("""
-                UPDATE agents SET status='OFFLINE',disconnect_reason=?,updated_at=? WHERE id=? AND status='ONLINE'
-                    AND connection_epoch=? AND last_valid_heartbeat_at IS NOT DISTINCT FROM ?
-                """,reason,Timestamp.from(now),agent.id(),agent.connectionEpoch(),agent.lastValidHeartbeatAt()==null?null:Timestamp.from(agent.lastValidHeartbeatAt()));
+        int changed=agents.markOffline(agent,reason,now);
         if (changed==1) event(connection(identity),"OFFLINE",reason,now);
     }
 
@@ -175,8 +166,7 @@ public class AgentPresenceServiceImpl implements AgentPresenceService {
      * @param now 平台用于时限判断与持久化的当前时刻
      */
     private void event(AgentTypes.Connection connection,String status,String reason,Instant now) {
-        jdbc.update("INSERT INTO agent_presence_outbox(id,agent_id,connection_epoch,status,reason,occurred_at) VALUES (?,?,?,?,?,?)",
-                UUID.randomUUID(),connection.agentId(),connection.connectionEpoch(),status,reason,Timestamp.from(now));
+        connections.insertPresence(connection,status,reason,now);
         audit.event("agent-gateway","agent:"+status.toLowerCase(java.util.Locale.ROOT),connection.agentId().toString(),"SUCCESS");
     }
     /**
