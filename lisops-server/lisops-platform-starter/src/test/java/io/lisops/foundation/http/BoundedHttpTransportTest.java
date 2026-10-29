@@ -1,20 +1,13 @@
 package io.lisops.foundation.http;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
-
-import com.alibaba.nacos.api.naming.pojo.Instance;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import io.lisops.foundation.integration.DependencyProperties;
 import io.lisops.foundation.integration.TimeSeriesClient;
-import io.lisops.foundation.registry.GatewayFixtureRoute;
-import io.lisops.foundation.registry.ServiceRegistry;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.time.Duration;
-import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -22,8 +15,9 @@ import okhttp3.Request;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
 
-/** 使用真实本地 HTTP 流验证总期限、分块响应上限和网关安全错误映射。 */
+/** 使用真实本地 HTTP 流验证总期限和分块响应上限；网关边界回归归属网关模块。 */
 class BoundedHttpTransportTest {
     private HttpServer server;
     private ExecutorService responses;
@@ -108,33 +102,5 @@ class BoundedHttpTransportTest {
             assertEquals(200, exact.statusCode());
             assertEquals(65536, exact.body().length);
         }
-    }
-
-    /**
-     * 验证网关遇到超限后端正文仅返回稳定公开错误，不暴露大小或上游细节。
-     *
-     * @throws Exception 真实本地 HTTP 服务、响应流或路由夹具调用失败
-     */
-    @Test void gatewayRejectsOversizedBackendBodyWithStablePublicError() throws Exception {
-        server.createContext("/foundation/ai/diagnose", exchange -> {
-            exchange.sendResponseHeaders(200, 262145);
-            try (var body = exchange.getResponseBody()) {
-                body.write(new byte[262145]);
-            } finally { exchange.close(); }
-        });
-        ServiceRegistry registry = mock(ServiceRegistry.class);
-        Instance instance = new Instance();
-        instance.setIp("127.0.0.1");
-        instance.setPort(server.getAddress().getPort());
-        when(registry.instances("control-plane")).thenReturn(List.of(instance));
-        RequestContext.attach(new RequestContext("request", "1".repeat(32), "2".repeat(16),
-                "00-" + "1".repeat(32) + "-" + "2".repeat(16) + "-01"));
-        var gateway = new GatewayFixtureRoute(registry);
-        try {
-            ApiException failure = assertThrows(ApiException.class, () -> gateway.diagnose("{}".getBytes()));
-            assertEquals("ROUTE_UNAVAILABLE", failure.code());
-            assertEquals(503, failure.status().value());
-            assertFalse(failure.getMessage().contains("262145"));
-        } finally { gateway.close(); }
     }
 }

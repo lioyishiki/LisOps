@@ -1,7 +1,13 @@
-# lisops-api-gateway
+# 浏览器 API 网关
 
-API 入口角色，提供实例身份、统一 HTTP 契约、健康检查，并将 `/api/v1/auth`、用户角色、主机分组、资源授权、审计和注册凭证请求转发到控制服务。浏览器请求需通过精确 Origin 与 CSRF 检查；控制服务继续核对用户会话及动作和资源权限。
+网关沿用 Servlet 安全链，校验路径、TLS、精确 Origin 和 JSON 写入边界；业务接口由 Spring Cloud Gateway MVC 功能路由与官方 `ClientHttpRequestFactoryProxyExchange` 转发。控制面实例由 Spring Cloud LoadBalancer 选择，服务名按运行环境隔离。
 
-使用上级工程的 Maven Wrapper 构建，运行 `target/lisops-api-gateway-0.1.0-SNAPSHOT.jar`。启动前通过环境变量注入运行设置，配置项见 [后端说明](../README.md)。
+请求只传播 Cookie、Content-Type、Origin 和 X-CSRF-Token。服务间凭据、客户端地址及追踪头由网关注入；响应仅传播 Set-Cookie、Content-Type、Cache-Control、Content-Disposition 和 X-Content-Type-Options，保留上游状态及原始正文。原始路径和查询串直接用于目标 URI，避免查询参数解码后重建导致语义变化。
 
-浏览器安全与恢复信任配置与控制服务保持一致，分别由 `application-browser.properties`、`application-recovery.properties` 承载；不读取管理员初始化密码。网关通过 Nacos 发现控制服务，并使用 `LISOPS_BROWSER_SERVICE_TOKEN` 验证转发来源。生产转发使用 HTTPS；仅显式启用回环 HTTP 开发模式时使用 HTTP。
+普通业务请求最多 64 KiB，查询串最多 4096 字符。普通响应最多 1 MiB，精确匹配 `/api/v1/hosts/{UUID}/metrics/query` 的指标查询最多 16 MiB。全部响应在写入浏览器前完成有界预读，失败统一返回 `ROUTE_UNAVAILABLE`，不输出部分成功正文或底层异常。
+
+普通调用总期限为 5 秒，证据及 `diagnostic-query` 为 13 秒，均包含响应头之后的正文读取。一个薄 `ClientHttpRequestFactory` 适配现有 OkHttp 总调用期限和字节预算；请求复制、响应写出和代理生命周期由官方 Gateway MVC 实现。禁用自动重试和重定向，连接期限为 1 秒。
+
+生产浏览器入口及到控制面的连接使用 TLS。显式本地 HTTP 模式仅允许回环监听和回环发现目标。配置方式及外部凭据要求见[后端说明](../README.md)。
+
+`foundation-test` profile 额外提供合成诊断转发 `/foundation/ai/diagnose`，总期限 3 秒，响应最多 256 KiB；其他 profile 不注册此路由。
