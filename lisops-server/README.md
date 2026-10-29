@@ -31,9 +31,9 @@ io.lisops.controlplane.hosts
 
 ## 实际框架
 
-运行框架为 Spring Boot 3.5.16 / Spring MVC / Validation，身份使用 Sa-Token 1.46.0，数据库变更使用 Flyway。MyBatis-Plus 3.5.17 已有基础示例，现有业务主要使用 JdbcTemplate。Cloud / Alibaba 的 BOM 已管理版本，尚未用 Spring Cloud Gateway 或 OpenFeign 替换当前网关及调用实现。
+运行框架为 Spring Boot 3.5.16 / Spring MVC / Validation，身份使用 Sa-Token 1.46.0，数据库变更使用 Flyway。MyBatis-Plus 3.5.17 已有基础示例，现有业务主要使用 JdbcTemplate。Spring Cloud 2025.0.0 / Alibaba 2025.0.0.0 管理兼容版本；探针内部 HTTP 已使用 OpenFeign 4.3.0 与 LoadBalancer，浏览器网关迁移另行进行。
 
-Java 服务的 HTTP 调用使用 OkHttp 和现有服务发现封装，AI 调用使用 grpc-java 1.84.0 / Protobuf 4.35.1；Nacos 通过官方 SDK 注册发现。缓存及租约使用 Spring Data Redis / Lettuce，消息链路目前使用 RabbitMQ Java Client，证据对象使用 MinIO SDK。Actuator / Micrometer 提供进程观测；完整分布式追踪及消息框架迁移尚未完成。
+探针身份、连接、指标、探测和证据 HTTP 调用使用 OpenFeign + 官方 LoadBalancer + Feign OkHttp；连接归属转发使用发现后核验的精确实例 URI。Nacos Starter 负责自动注册、发现与注销，项目仅保留环境/角色白名单及就绪适配。AI 调用使用 grpc-java 1.84.0 / Protobuf 4.35.1。所有内部 Feign 禁止自动重试与重定向，保留业务独立总期限、响应字节上限、服务身份与追踪传播。缓存及租约使用 Spring Data Redis / Lettuce，消息链路目前使用 RabbitMQ Java Client，证据对象使用 MinIO SDK。Actuator / Micrometer 提供进程观测；完整分布式追踪及消息框架迁移尚未完成。
 
 ## 构建与运行
 

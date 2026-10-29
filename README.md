@@ -53,10 +53,10 @@ Go 探针主动建立 WSS 连接，上报主机数据并接收任务；Java 服�
 
 | 领域 | 当前实现 | 使用边界与后续工作 |
 | --- | --- | --- |
-| Java 工程 | JDK 21、Maven Wrapper 3.9.11、Spring Boot 3.5.16、Spring MVC、Bean Validation | 四个运行角色；Cloud 2025.0.0 / Alibaba 2025.0.0.0 目前提供 BOM 管理，尚未使用 Gateway / OpenFeign |
+| Java 工程 | JDK 21、Maven Wrapper 3.9.11、Spring Boot 3.5.16、Spring MVC、Bean Validation | 四个运行角色；Cloud 2025.0.0 / Alibaba 2025.0.0.0；内部调用已接 OpenFeign，浏览器 Gateway 迁移进行中 |
 | 认证授权 | Sa-Token 1.46.0、会话 Cookie、CSRF、服务端动作及主机授权 | 业务授权由 control-plane 裁决 |
 | 数据访问 | PostgreSQL、JdbcTemplate、Flyway；MyBatis-Plus 3.5.17 基础示例 | 现有业务 SQL 主要由 JdbcTemplate 执行，业务层尚未全面迁移 MyBatis-Plus |
-| 服务通信 | HTTP / OkHttp、Nacos 官方 Java SDK、gRPC Java 1.84.0 / Protobuf 4.35.1、WSS | Java HTTP 调用使用现有发现与传输封装；Java → Python 使用 gRPC，探针主动连接 WSS |
+| 服务通信 | OpenFeign / LoadBalancer / OkHttp、Nacos Discovery Starter、gRPC Java 1.84.0 / Protobuf 4.35.1、WSS | 探针内部 HTTP 使用官方声明式客户端与发现；精确连接归属由业务核验；Java → Python 使用 gRPC，探针主动连接 WSS |
 | 主机探针 | Go 1.27.3、coder/websocket 1.8.14、x/sys 0.38.0 | Linux `/proc` / 系统调用、Windows Win32 只读采集；尚未接入 gopsutil |
 | Python AI | Python 3.12、grpcio 1.84.0、Protobuf 7.36.2、LangGraph 1.2.16 | 当前为 `grpc.aio` 与两节点合成图；尚无真实模型诊断。锁文件中的 FastAPI / Uvicorn 未用于运行入口 |
 | 管理界面 | Vue 3.5.44、TypeScript 5.9.3、Vite 8.3.5、Fetch、有类型业务 API | 当前使用页面状态切换与 SVG 图表；Vue Router、Pinia、组件库和 ECharts 尚未接入 |
