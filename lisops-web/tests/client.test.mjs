@@ -14,7 +14,7 @@ before(async () => {
         configFile: false,
         root: fileURLToPath(new URL('..', import.meta.url)),
         logLevel: 'error',
-        server: { middlewareMode: true },
+        server: { middlewareMode: true, hmr: false, ws: false },
         appType: 'custom'
     });
     client = await compiler.ssrLoadModule('/src/api/client.ts');
@@ -99,16 +99,20 @@ test('401 expires local identity; 403 and 409 preserve the current identity', as
 /** 确认凭证元数据不能夹带可重复读取的秘密字段。 */
 test('credential metadata rejects an unexpected reusable secret field', async () => {
     const metadata = {
-        id: 'synthetic-id',
-        hostId: 'synthetic-host',
+        id: '11111111-1111-4111-8111-111111111111',
+        hostId: '22222222-2222-4222-8222-222222222222',
         status: 'ISSUED',
-        issuedBy: 'synthetic-user',
+        issuedBy: '33333333-3333-4333-8333-333333333333',
         issuedAt: '2026-01-01T00:00:00Z',
         expiresAt: '2026-01-01T00:10:00Z',
         consumedAt: null,
         revokedAt: null,
         secret: '<SYNTHETIC_NOT_A_REAL_CREDENTIAL>'
     };
+    const { secret, ...validMetadata } = metadata;
+    globalThis.fetch = async () => response(validMetadata);
+    assert.deepEqual(await client.request('/hosts/synthetic/registration-credentials/synthetic', 'CredentialMetadata'), validMetadata);
+    assert.ok(secret);
     globalThis.fetch = async () => response(metadata);
     await assert.rejects(
         client.request('/hosts/synthetic/registration-credentials/synthetic', 'CredentialMetadata'),

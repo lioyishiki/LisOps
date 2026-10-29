@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { compileScript, parse } from '@vue/compiler-sfc';
 import ts from 'typescript';
 import * as vue from 'vue';
+import * as vueRouter from 'vue-router';
 import { createServer } from 'vite';
 
 let compiler;
@@ -13,6 +14,7 @@ let client;
 let identity;
 let application;
 let mounted;
+let applicationRoutes;
 const originals = Object.fromEntries(['fetch', 'document', 'window', 'navigator', 'setInterval', 'clearInterval'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 
 /** 编译真实组件；应用外壳与反馈保留模板，表单和列表只挂载其真实脚本。 */
@@ -33,13 +35,13 @@ async function component(path, imports, inlineTemplate = false) {
 
 /** 加载真实会话、请求与刷新模块，避免在测试里复制错误清理逻辑。 */
 before(async () => {
-  compiler = await createServer({ configFile: false, root: fileURLToPath(new URL('..', import.meta.url)), logLevel: 'error', server: { middlewareMode: true, hmr: false }, appType: 'custom' });
+  compiler = await createServer({ configFile: false, root: fileURLToPath(new URL('..', import.meta.url)), logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
   client = await compiler.ssrLoadModule('/src/api/client.ts');
   identity = (await compiler.ssrLoadModule('/src/composables/session.ts')).useSession();
   const operation = await compiler.ssrLoadModule('/src/composables/operation.ts');
   const session = { useSession: () => identity };
   const feedback = await component('../src/components/OperationFeedback.vue', { vue, '../api/client': client }, true);
-  const shared = { vue, '../api/client': client, '../composables/operation': operation, '../composables/session': session, '../components/OperationFeedback.vue': { default: feedback } };
+  const shared = { vue, '../api/client': client, '../composables/operation': operation, '../composables/session': session, '../components/OperationFeedback.vue': { default: feedback }, '../components/ValidatedForm.vue': {} };
   const login = await component('../src/views/LoginView.vue', shared);
   const agents = await component('../src/views/AgentsView.vue', {
     ...shared,
@@ -50,13 +52,26 @@ before(async () => {
     '../composables/live-refresh': await compiler.ssrLoadModule('/src/composables/live-refresh.ts')
   });
   const unusedView = { default: { render: () => null } };
-  application = await component('../src/App.vue', {
-    vue, './composables/operation': operation, './composables/session': session,
-    './components/OperationFeedback.vue': { default: feedback },
-    './views/LoginView.vue': { default: login }, './views/AgentsView.vue': { default: agents },
+  const routesSource = await readFile(fileURLToPath(new URL('../src/router.ts', import.meta.url)), 'utf8');
+  const routesCode = ts.transpileModule(routesSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const routesModule = { exports: {} };
+  const routeImports = {
+    vue, 'vue-router': vueRouter, './composables/session': session,
+    './views/AgentsView.vue': { default: agents }, './views/HostsView.vue': unusedView,
     './views/AuditView.vue': unusedView, './views/GroupsView.vue': unusedView,
-    './views/HostsView.vue': unusedView, './views/IdentityView.vue': unusedView,
-    './views/MetricsView.vue': unusedView, './views/AlertsView.vue': unusedView, './views/EvidenceView.vue': unusedView
+    './views/IdentityView.vue': unusedView, './views/MetricsView.vue': unusedView,
+    './views/AlertsView.vue': unusedView, './views/EvidenceView.vue': unusedView
+  };
+  new Function('require', 'module', 'exports', routesCode)((specifier) => {
+    assert.ok(specifier in routeImports, `Unexpected router import: ${specifier}`);
+    return routeImports[specifier];
+  }, routesModule, routesModule.exports);
+  applicationRoutes = routesModule.exports;
+  application = await component('../src/App.vue', {
+    vue, 'vue-router': vueRouter, './router': applicationRoutes,
+    './composables/operation': operation, './composables/session': session,
+    './components/OperationFeedback.vue': { default: feedback },
+    './views/LoginView.vue': { default: login }
   }, true);
 });
 
@@ -92,7 +107,7 @@ function response(payload, status = 200, requestId = 'synthetic-request') {
 }
 
 /** 在无浏览器宿主上运行真实 Vue 生命周期和应用模板。 */
-function mountApplication() {
+async function mountApplication() {
   /** 维护宿主父子关系，使应用切换分支时可以正确卸载 Fragment。 */
   function remove(node) {
     if (node.parent) node.parent.children.splice(node.parent.children.indexOf(node), 1);
@@ -110,6 +125,11 @@ function mountApplication() {
     nextSibling: (node) => node.parent?.children[node.parent.children.indexOf(node) + 1] ?? null
   });
   const app = renderer.createApp(application);
+  const router = applicationRoutes.createApplicationRouter(vueRouter.createMemoryHistory());
+  await router.push('/');
+  app.use(router);
+  // 宿主没有 DOM；按钮替身仅呈现真实外壳插槽与点击事件，路由及业务脚本保持正式实现。
+  app.component('ElButton', { setup: (_, { attrs, slots }) => () => vue.h('button', attrs, slots.default?.().map((node) => node.children).join('')) });
   app.mount({ children: [] });
   return app;
 }
@@ -144,7 +164,7 @@ async function loginAndRefreshAgents() {
   login.submitLogin();
   await settle();
   assert.equal(identity.session.value?.username, 'synthetic-user');
-  const navigation = [...renderedNodes()].find((node) => node.type === 'button' && node.children === '探针连接');
+  const navigation = [...renderedNodes()].find((node) => node.type === 'button' && typeof node.children === 'string' && node.children.trim() === '探针连接');
   navigation.props.onClick();
   await settle();
   const agents = [...renderedNodes()].find((node) => node.component?.type.__name === 'AgentsView').component.setupState;
@@ -163,7 +183,7 @@ function sessionTransport() {
   globalThis.fetch = async (path) => {
     if (path === '/api/v1/auth/session') return response(null, 503, ++sessionRequests === 1 ? 'synthetic-initial-503' : 'synthetic-new-503');
     if (path === '/api/v1/auth/login-nonce') return response({ nonce: 'synthetic-nonce' });
-    if (path === '/api/v1/auth/login') return response({ csrfToken: 'synthetic-csrf', permissions: ['host:read'], recoveryGeneration: 'synthetic-generation', userId: 'synthetic-user', username: 'synthetic-user' });
+    if (path === '/api/v1/auth/login') return response({ csrfToken: 'synthetic-csrf', permissions: ['host:read'], recoveryGeneration: 'synthetic-generation', userId: '11111111-1111-4111-8111-111111111111', username: 'synthetic-user' });
     assert.ok(path.startsWith('/api/v1/agents?'), path);
     agentRequests++;
     return response({ items: [], total: 0, page: 1, size: 20 });
@@ -174,7 +194,7 @@ function sessionTransport() {
 /** 确认恢复会话的旧 503 横幅在成功登录和正常列表刷新后消失。 */
 test('successful login and agent refresh remove the initial session recovery error', async () => {
   const requests = sessionTransport();
-  mounted = mountApplication();
+  mounted = await mountApplication();
   await settle();
   assert.equal(alerts().length, 1);
   assert.equal(alerts()[0].children[1].children, '请求编号：synthetic-initial-503');
@@ -186,7 +206,7 @@ test('successful login and agent refresh remove the initial session recovery err
 /** 确认已登录后的新身份刷新错误仍展示，且不被独立列表成功刷新掩盖。 */
 test('a new identity refresh failure remains visible after a successful agent refresh', async () => {
   sessionTransport();
-  mounted = mountApplication();
+  mounted = await mountApplication();
   await settle();
   const agents = await loginAndRefreshAgents();
   const refresh = [...renderedNodes()].find((node) => node.type === 'button' && typeof node.children === 'string' && node.children.trim() === '刷新身份');
@@ -199,4 +219,24 @@ test('a new identity refresh failure remains visible after a successful agent re
   assert.equal(agents.failure, null);
   assert.equal(alerts().length, 1);
   assert.equal(alerts()[0].children[1].children, '请求编号：synthetic-new-503');
+});
+
+/** 真实内存路由保留直达 URL、返回历史，并拒绝权限收回后的业务页面。 */
+test('router preserves direct links and history while enforcing current permissions', async () => {
+  identity.restoring.value = false;
+  identity.session.value = { permissions: ['host:read', 'metric:read'] };
+  const router = applicationRoutes.createApplicationRouter(vueRouter.createMemoryHistory());
+  await router.push('/metrics');
+  assert.equal(router.currentRoute.value.name, 'metrics');
+  await router.push('/agents');
+  const returned = new Promise((resolve) => router.afterEach(() => resolve()));
+  router.back();
+  await returned;
+  assert.equal(router.currentRoute.value.name, 'metrics');
+  identity.session.value = { permissions: ['host:read'] };
+  await router.push('/metrics?recheck=1');
+  assert.equal(router.currentRoute.value.name, 'hosts');
+  identity.session.value = { permissions: [] };
+  await router.push('/audit');
+  assert.equal(router.currentRoute.value.name, 'empty');
 });

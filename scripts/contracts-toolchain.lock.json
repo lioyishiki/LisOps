@@ -2,7 +2,11 @@
   "schemaVersion": 1,
   "python": "3.12.10",
   "go": "1.27.3",
-  "openapiGenerator": "scripts/generate-openapi.py@1.0.0",
+  "openapiGenerator": "scripts/generate-openapi.py@2.0.0",
   "agentGenerator": "scripts/contracts-agent.py@1.0.0",
-  "externalGeneratorDependencies": []
+  "externalGeneratorDependencies": [
+    "openapi-typescript@7.13.0 (lisops-web/package-lock.json)",
+    "ajv@8.20.0",
+    "ajv-formats@3.0.1"
+  ]
 }

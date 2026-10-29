@@ -24,7 +24,7 @@ before(async () => {
         configFile: false,
         root: fileURLToPath(new URL('..', import.meta.url)),
         logLevel: 'error',
-        server: { middlewareMode: true },
+        server: { middlewareMode: true, hmr: false, ws: false },
         appType: 'custom'
     });
     operation = await compiler.ssrLoadModule('/src/composables/operation.ts');

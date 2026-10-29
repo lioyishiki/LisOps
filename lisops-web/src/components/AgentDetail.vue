@@ -1,8 +1,15 @@
 <script setup lang="ts">
 // 探针详情入口：展示平台确认的状态，提供改名、只读探测、身份轮换与吊销操作。
+import ValidatedForm from './ValidatedForm.vue';
 import { onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import { agentStatusLabels, disconnectLabel, receiveTime } from '../api/agent-display';
-import { getAgent, probeAgent, renameAgent, revokeAgentIdentity, rotateAgentIdentity } from '../api/agents';
+import {
+  getAgent,
+  probeAgent,
+  renameAgent,
+  revokeAgentIdentity,
+  rotateAgentIdentity
+} from '../api/agents';
 import { useLiveRefresh } from '../composables/live-refresh';
 import { useOperation } from '../composables/operation';
 import { createResponseGeneration } from '../composables/response-generation';
@@ -85,7 +92,8 @@ function rotateIdentity(): void {
     const identity = await rotateAgentIdentity(props.agentId);
     agentReads.invalidate();
     // 异步签发完成时重验展示代次，隐藏或卸载后不得重新出现秘密原文。
-    if (mounted && !document.hidden && issuanceGeneration === secretGeneration) issued.value = identity;
+    if (mounted && !document.hidden && issuanceGeneration === secretGeneration)
+      issued.value = identity;
     await loadAgent();
     success.value = '身份已轮换，旧身份已失效。请将新身份安全地更新到探针。';
   });
@@ -119,43 +127,111 @@ function requestProbe(): void {
 
 <template>
   <DialogPanel :title="agent?.name ?? '探针详情'" :busy="pending" @close="emit('close')">
-    <p v-if="updates.stale.value" class="stale-notice" role="status">数据已陈旧，连接状态待确认。</p>
+    <p v-if="updates.stale.value" class="stale-notice" role="status">
+      数据已陈旧，连接状态待确认。
+    </p>
     <OperationFeedback :failure="updates.failure.value" />
     <template v-if="agent">
       <dl class="detail-grid">
-        <dt>探针编号</dt><dd class="mono break-anywhere">{{ agent.id }}</dd>
-        <dt>授权主机</dt><dd class="mono break-anywhere">{{ agent.hostId }}</dd>
-        <dt>平台</dt><dd>{{ agent.platform }}</dd>
-        <dt>状态</dt><dd>{{ updates.stale.value ? '待确认' : agentStatusLabels[agent.status] }}</dd>
-        <dt>最后有效心跳</dt><dd>{{ receiveTime(agent.lastValidHeartbeatAt) }}</dd>
-        <dt>断线原因</dt><dd>{{ disconnectLabel(agent.disconnectReason) }}</dd>
-        <dt>已启用能力</dt><dd>{{ agent.capabilities.join(' · ') || '无' }}</dd>
+        <dt>探针编号</dt>
+        <dd class="mono break-anywhere">{{ agent.id }}</dd>
+        <dt>授权主机</dt>
+        <dd class="mono break-anywhere">{{ agent.hostId }}</dd>
+        <dt>平台</dt>
+        <dd>{{ agent.platform }}</dd>
+        <dt>状态</dt>
+        <dd>{{ updates.stale.value ? '待确认' : agentStatusLabels[agent.status] }}</dd>
+        <dt>最后有效心跳</dt>
+        <dd>{{ receiveTime(agent.lastValidHeartbeatAt) }}</dd>
+        <dt>断线原因</dt>
+        <dd>{{ disconnectLabel(agent.disconnectReason) }}</dd>
+        <dt>已启用能力</dt>
+        <dd>{{ agent.capabilities.join(' · ') || '无' }}</dd>
       </dl>
       <p class="fine-print">指标和按需进程采集以探针当前有效能力为准；日志需要明确登记本地来源。</p>
-      <form v-if="can('host:write')" class="filter-row" @submit.prevent="rename">
-        <label>探针名称<input v-model="name" required maxlength="128" /></label>
-        <button type="submit" :disabled="pending">保存名称</button>
-      </form>
+      <ValidatedForm
+        :model="{ name }"
+        v-if="can('host:write')"
+        class="filter-row"
+        @submit.prevent="rename"
+      >
+        <el-form-item
+          label="探针名称"
+          prop="name"
+          :rules="[
+            { required: true, message: '请填写探针名称', trigger: 'change' },
+            { max: 128, message: '探针名称最多128个字符', trigger: 'blur' }
+          ]"
+          ><el-input v-model="name" required maxlength="128"
+        /></el-form-item>
+        <el-button native-type="submit" :disabled="pending">保存名称</el-button>
+      </ValidatedForm>
       <div class="button-row">
-        <button type="button" :disabled="pending || agent.status !== 'ONLINE' || updates.stale.value" @click="requestProbe">连通探测</button>
-        <button v-if="can('credential:issue')" type="button" :disabled="pending || !!issued || agent.status === 'REVOKED'" @click="confirmation = 'rotate'">轮换身份</button>
-        <button v-if="can('credential:revoke')" type="button" class="danger-link" :disabled="pending || agent.status === 'REVOKED'" @click="confirmation = 'revoke'">吊销身份</button>
+        <el-button
+          native-type="button"
+          :disabled="pending || agent.status !== 'ONLINE' || updates.stale.value"
+          @click="requestProbe"
+          >连通探测</el-button
+        >
+        <el-button
+          v-if="can('credential:issue')"
+          native-type="button"
+          :disabled="pending || !!issued || agent.status === 'REVOKED'"
+          @click="confirmation = 'rotate'"
+          >轮换身份</el-button
+        >
+        <el-button
+          link
+          type="danger"
+          v-if="can('credential:revoke')"
+          native-type="button"
+          class="danger-link"
+          :disabled="pending || agent.status === 'REVOKED'"
+          @click="confirmation = 'revoke'"
+          >吊销身份</el-button
+        >
       </div>
       <div v-if="confirmation" class="secret-panel" role="group" aria-label="确认身份操作">
-        <p>{{ confirmation === 'rotate' ? '轮换后旧身份会失效，探针需要更新新身份才能重新连接。' : '吊销后探针将断开，当前身份无法再次连接。' }}</p>
-        <div class="button-row"><button type="button" :disabled="pending" @click="confirmation === 'rotate' ? rotateIdentity() : revokeIdentity()">确认{{ confirmation === 'rotate' ? '轮换' : '吊销' }}</button><button type="button" @click="confirmation = null">取消</button></div>
+        <p>
+          {{
+            confirmation === 'rotate'
+              ? '轮换后旧身份会失效，探针需要更新新身份才能重新连接。'
+              : '吊销后探针将断开，当前身份无法再次连接。'
+          }}
+        </p>
+        <div class="button-row">
+          <el-button
+            native-type="button"
+            :disabled="pending"
+            @click="confirmation === 'rotate' ? rotateIdentity() : revokeIdentity()"
+            >确认{{ confirmation === 'rotate' ? '轮换' : '吊销' }}</el-button
+          ><el-button native-type="button" @click="confirmation = null">取消</el-button>
+        </div>
       </div>
       <OperationFeedback :failure="failure" :success="success" />
       <div v-if="issued" class="secret-panel" role="region" aria-label="一次性探针身份">
         <strong>请立即安全保存，仅展示一次</strong>
         <p>关闭、隐藏页面后无法再次查询。请勿发送到聊天或日志。</p>
-        <label>探针身份<textarea :value="issued.credential" readonly rows="3" autocomplete="off" spellcheck="false" /></label>
-        <label>恢复代际<input :value="issued.recoveryGeneration" readonly /></label>
-        <button type="button" @click="forgetSecret">我已保存，隐藏原文</button>
+        <label class="field-label"
+          >探针身份<el-input
+            type="textarea"
+            :model-value="issued.credential"
+            readonly
+            :rows="3"
+            autocomplete="off"
+            spellcheck="false"
+        /></label>
+        <label class="field-label"
+          >恢复代际<el-input :model-value="issued.recoveryGeneration" readonly
+        /></label>
+        <el-button native-type="button" @click="forgetSecret">我已保存，隐藏原文</el-button>
       </div>
       <div v-if="probe" class="secret-panel" role="status">
-        <strong>连通探测成功</strong><p>{{ probe.hostname }} · {{ probe.platform }} · {{ probe.agentVersion }}</p>
-        <p class="fine-print">平台接收：{{ receiveTime(probe.receivedAt) }} · 关联编号 {{ probe.correlationId }}</p>
+        <strong>连通探测成功</strong>
+        <p>{{ probe.hostname }} · {{ probe.platform }} · {{ probe.agentVersion }}</p>
+        <p class="fine-print">
+          平台接收：{{ receiveTime(probe.receivedAt) }} · 关联编号 {{ probe.correlationId }}
+        </p>
       </div>
     </template>
   </DialogPanel>

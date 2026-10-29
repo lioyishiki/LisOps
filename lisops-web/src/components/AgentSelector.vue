@@ -33,14 +33,29 @@ onMounted(() => execute(() => load()));
 
 <template>
   <div class="card resource-selector">
-    <label>主机 / 探针
-      <select v-model="selected" :disabled="pending || disabled" @change="choose">
-        <option value="" disabled>请选择授权范围内的探针</option>
-        <option v-for="agent in agents.items" :key="agent.id" :value="agent.id">{{ agent.name }} · {{ agent.platform }} · {{ agent.status }}</option>
-      </select>
+    <label class="field-label"
+      >主机 / 探针
+      <el-select v-model="selected" :disabled="pending || disabled" @change="choose">
+        <el-option value="" disabled :label="'请选择授权范围内的探针'" />
+        <el-option
+          v-for="agent in agents.items"
+          :key="agent.id"
+          :value="agent.id"
+          :label="`${agent.name} · ${agent.platform} · ${agent.status}`"
+        />
+      </el-select>
     </label>
     <OperationFeedback :failure="failure" />
-    <p v-if="!pending && !failure && !agents.total" class="muted">暂无可见探针。请先登记主机并注册探针。</p>
-    <PageControls v-if="agents.total > agents.size" :page="agents.page" :size="agents.size" :total="agents.total" :pending="pending || !!disabled" @page="(page) => execute(() => load(page))" />
+    <p v-if="!pending && !failure && !agents.total" class="muted">
+      暂无可见探针。请先登记主机并注册探针。
+    </p>
+    <PageControls
+      v-if="agents.total > agents.size"
+      :page="agents.page"
+      :size="agents.size"
+      :total="agents.total"
+      :pending="pending || !!disabled"
+      @page="(page) => execute(() => load(page))"
+    />
   </div>
 </template>

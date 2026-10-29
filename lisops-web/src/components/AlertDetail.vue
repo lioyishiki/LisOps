@@ -7,7 +7,11 @@ import { metricName } from '../api/metric-display';
 import { useLiveRefresh } from '../composables/live-refresh';
 import { useOperation } from '../composables/operation';
 import { useSession } from '../composables/session';
-import type { AlertRecord, AlertEvidence, MetricQueryResult } from '../generated/identity-hosts-api';
+import type {
+  AlertRecord,
+  AlertEvidence,
+  MetricQueryResult
+} from '../generated/identity-hosts-api';
 import DialogPanel from './DialogPanel.vue';
 import OperationFeedback from './OperationFeedback.vue';
 import MetricChart from './MetricChart.vue';
@@ -29,12 +33,16 @@ async function load(): Promise<void> {
     getAlert(props.alertId),
     getAlertEvidence(props.alertId)
   ]);
-  alert.value = current; evidence.value = reference;
+  alert.value = current;
+  evidence.value = reference;
 }
 
 /** 人工确认与自动恢复独立，重复点击由服务端幂等处理。 */
 function acknowledge(): void {
-  void action.execute(async () => { alert.value = await acknowledgeAlert(props.alertId); updates.refresh(); });
+  void action.execute(async () => {
+    alert.value = await acknowledgeAlert(props.alertId);
+    updates.refresh();
+  });
 }
 
 /** 仅重新安排已耗尽的投递项，保留事件身份，避免生成新的逻辑通知。 */
@@ -59,20 +67,70 @@ function queryValues(): void {
 
 <template>
   <DialogPanel title="告警详情" :busy="action.pending.value" @close="emit('close')">
-    <OperationFeedback :failure="updates.failure.value" /><OperationFeedback :failure="action.failure.value" />
+    <OperationFeedback :failure="updates.failure.value" /><OperationFeedback
+      :failure="action.failure.value"
+    />
     <p v-if="updates.stale.value" class="stale-notice">详情数据陈旧，请刷新确认当前状态。</p>
     <template v-if="alert && evidence">
-      <p><strong>{{ alert.kind === 'THRESHOLD' ? '阈值告警' : '无数据告警' }}</strong> · {{ alert.status }} · {{ alert.severity }}</p>
-      <dl class="detail-grid"><dt>规则</dt><dd>{{ evidence.ruleAtTrigger.configuration.name }} · v{{ alert.ruleVersion }}</dd><dt>指标</dt><dd>{{ metricName(evidence.ruleAtTrigger.configuration.metric) }}</dd><dt>来源</dt><dd>{{ evidence.source }}</dd><dt>开始</dt><dd>{{ new Date(alert.startedAt).toLocaleString() }}</dd><dt>恢复</dt><dd>{{ alert.resolvedAt ? new Date(alert.resolvedAt).toLocaleString() : '尚未恢复' }}</dd><dt>确认</dt><dd>{{ alert.acknowledgedAt ? new Date(alert.acknowledgedAt).toLocaleString() : '尚未确认' }}</dd><dt>原因</dt><dd>{{ alert.reason }}</dd></dl>
-      <button v-if="can('alert:acknowledge') && !alert.acknowledgedAt" :disabled="action.pending.value" @click="acknowledge">确认已知悉</button>
-      <button v-if="can('alert:write')" :disabled="action.pending.value" @click="retryDelivery">恢复投递</button>
+      <p>
+        <strong>{{ alert.kind === 'THRESHOLD' ? '阈值告警' : '无数据告警' }}</strong> ·
+        {{ alert.status }} · {{ alert.severity }}
+      </p>
+      <dl class="detail-grid">
+        <dt>规则</dt>
+        <dd>{{ evidence.ruleAtTrigger.configuration.name }} · v{{ alert.ruleVersion }}</dd>
+        <dt>指标</dt>
+        <dd>{{ metricName(evidence.ruleAtTrigger.configuration.metric) }}</dd>
+        <dt>来源</dt>
+        <dd>{{ evidence.source }}</dd>
+        <dt>开始</dt>
+        <dd>{{ new Date(alert.startedAt).toLocaleString() }}</dd>
+        <dt>恢复</dt>
+        <dd>{{ alert.resolvedAt ? new Date(alert.resolvedAt).toLocaleString() : '尚未恢复' }}</dd>
+        <dt>确认</dt>
+        <dd>
+          {{ alert.acknowledgedAt ? new Date(alert.acknowledgedAt).toLocaleString() : '尚未确认' }}
+        </dd>
+        <dt>原因</dt>
+        <dd>{{ alert.reason }}</dd>
+      </dl>
+      <el-button
+        v-if="can('alert:acknowledge') && !alert.acknowledgedAt"
+        :disabled="action.pending.value"
+        @click="acknowledge"
+        >确认已知悉</el-button
+      >
+      <el-button v-if="can('alert:write')" :disabled="action.pending.value" @click="retryDelivery"
+        >恢复投递</el-button
+      >
       <p v-if="deliveryMessage" role="status">{{ deliveryMessage }}</p>
-      <h3>生命周期时间线</h3><ol><li v-for="event in evidence.events" :key="event.eventId">{{ new Date(event.occurredAt).toLocaleString() }} · {{ event.eventType }}</li></ol>
+      <h3>生命周期时间线</h3>
+      <ol>
+        <li v-for="event in evidence.events" :key="event.eventId">
+          {{ new Date(event.occurredAt).toLocaleString() }} · {{ event.eventType }}
+        </li>
+      </ol>
       <p class="fine-print">人工确认表示已知悉；无数据、离线或查询不可用不会自动恢复阈值异常。</p>
-      <p v-if="!evidence.rawAvailable" class="stale-notice">原始指标引用已超出七天保留窗口，无法复查原始数值。</p>
-      <button v-else-if="can('metric:read')" :disabled="values.pending.value" @click="queryValues">从 VM 复查指标证据</button>
+      <p v-if="!evidence.rawAvailable" class="stale-notice">
+        原始指标引用已超出七天保留窗口，无法复查原始数值。
+      </p>
+      <el-button
+        v-else-if="can('metric:read')"
+        :disabled="values.pending.value"
+        @click="queryValues"
+        >从 VM 复查指标证据</el-button
+      >
       <OperationFeedback :failure="values.failure.value" />
-      <template v-if="observations && evidence.metricQuery"><MetricChart v-for="series in observations.series" :key="series.series.metric" :series="series" :from="Date.parse(evidence.metricQuery.from)" :to="Date.parse(evidence.metricQuery.to)" :step-seconds="evidence.metricQuery.stepSeconds" :stale="updates.stale.value" /></template>
+      <template v-if="observations && evidence.metricQuery"
+        ><MetricChart
+          v-for="series in observations.series"
+          :key="series.series.metric"
+          :series="series"
+          :from="Date.parse(evidence.metricQuery.from)"
+          :to="Date.parse(evidence.metricQuery.to)"
+          :step-seconds="evidence.metricQuery.stepSeconds"
+          :stale="updates.stale.value"
+      /></template>
     </template>
   </DialogPanel>
 </template>

@@ -3,7 +3,8 @@
 
 import argparse
 import json
-import re
+import shutil
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -121,101 +122,107 @@ def check_error_model(document: dict, operation: dict) -> None:
 
 
 def check_schema(document: dict, schema: dict) -> None:
-    """递归检查受支持的类型和严格对象字段约束。
+    """通过标准工具检查 Schema，并保留项目严格对象策略。
 
     Args:
         document: 待校验的基础 OpenAPI 文档，包含本地组件定义与路径操作。
         schema: 需要递归检查的响应 Schema 定义。
 
     Raises:
-        ContractError: 类型不受支持、对象未拒绝未知字段，或必填字段没有对应定义。
+        ContractError: 对象未拒绝未知字段，或必填字段没有对应定义。
+        RuntimeError: 标准工具报告 Schema 无效或无法运行。
+    """
+    check_strict_objects(document, schema, set())
+    run_standard_tool(["--validate"], {"document": document, "schema": schema, "checkSchema": True})
+
+
+def check_strict_objects(document: dict, schema: dict, visited: set[int]) -> None:
+    """保留项目响应对象的未知字段策略，通用 Schema 合法性仍由 Ajv 检查。
+
+    Args:
+        document: 提供本地组件引用的合同。
+        schema: 当前待检查定义。
+        visited: 已检查节点，避免递归引用形成循环。
+
+    Raises:
+        ContractError: 任意嵌套响应对象未拒绝未知字段。
     """
     schema = resolve(document, schema)
-    schema_type = schema.get("type")
-    if schema_type not in {"object", "string", "integer", "number", "boolean", "null", "array"}:
-        raise ContractError("Schema type is outside the supported OpenAPI subset")
-    if schema_type == "object":
+    if id(schema) in visited:
+        return
+    visited.add(id(schema))
+    if schema.get("type") == "object":
         if schema.get("additionalProperties") is not False:
             raise ContractError("Response objects must reject unexpected fields")
-        if not set(schema.get("required", [])) <= set(schema.get("properties", {})):
-            raise ContractError("Required property has no schema")
-        for property_schema in schema["properties"].values():
-            check_schema(document, property_schema)
-    if schema_type == "array":
-        check_schema(document, schema["items"])
+        if not set(schema.get("required", [])).issubset(schema.get("properties", {})):
+            raise ContractError("Required fields must have schema definitions")
+    nested = list(schema.get("properties", {}).values())
+    if isinstance(schema.get("items"), dict):
+        nested.append(schema["items"])
+    for keyword in ("oneOf", "anyOf", "allOf", "prefixItems"):
+        nested.extend(schema.get(keyword, []))
+    for child in nested:
+        if isinstance(child, dict):
+            check_strict_objects(document, child, visited)
+
+
+def standard_openapi_types(spec: Path) -> str:
+    """使用锁定的 openapi-typescript 生成类型，不再自行解释 Schema 类型。
+
+    Args:
+        spec: 已通过项目合同检查的 OpenAPI 文件。
+
+    Returns:
+        标准工具生成的完整 TypeScript 声明。
+
+    Raises:
+        RuntimeError: Node 不可用或标准生成器执行失败。
+    """
+    return run_standard_tool([str(spec)])
+
+
+def run_standard_tool(arguments: list[str], command: dict | None = None) -> str:
+    """调用前端锁定的标准工具，保持 Python 命令入口和错误退出语义。
+
+    Args:
+        arguments: 工具参数，不经 shell 拼接。
+        command: 可选的标准校验输入，通过 stdin 传递。
+
+    Returns:
+        工具的标准输出。
+
+    Raises:
+        RuntimeError: Node 不可用或工具执行失败。
+    """
+    node = shutil.which("node")
+    if node is None:
+        raise RuntimeError("Node is required; install the locked lisops-web dependencies")
+    completed = subprocess.run(
+        [node, str(ROOT / "lisops-web/scripts/openapi-types.mjs"), *arguments],
+        input=json.dumps(command) if command is not None else None,
+        capture_output=True, text=True, encoding="utf-8", timeout=120,
+    )
+    if completed.returncode:
+        raise RuntimeError("Standard OpenAPI tool failed: " + completed.stderr)
+    return completed.stdout
 
 
 def validate_instance(document: dict, schema: dict, payload, location: str = "response") -> None:
-    """校验响应值的类型、常量和枚举，再检查字段级约束。
+    """通过 Ajv 验证响应，通用约束与浏览器共用成熟实现。
 
     Args:
-        document: 待校验的基础 OpenAPI 文档，包含本地组件定义与路径操作。
-        schema: 约束当前位置响应值的 Schema。
-        payload: 当前位置待校验的 JSON 值；对象检查入口要求字典。
-        location: 当前字段在响应中的路径，用于定位校验失败。
+        document: 提供本地引用的 OpenAPI 合同。
+        schema: 当前响应的 JSON Schema。
+        payload: 待验证响应。
+        location: 项目错误中的安全位置标识。
 
     Raises:
-        ContractError: 值的类型、常量、枚举或字段约束不符合 Schema。
+        ContractError: 响应不符合标准 Schema。
+        RuntimeError: 标准校验工具不可用。
     """
-    schema = resolve(document, schema)
-    schema_type = schema["type"]
-    expected_types = {"object": dict, "string": str, "integer": int, "number": (int, float), "boolean": bool, "null": type(None), "array": list}
-    if not isinstance(payload, expected_types[schema_type]):
-        raise ContractError(f"{location}: expected {schema_type}")
-    # Python 将 bool 视为 int 的子类，合同校验仍须显式拒绝用布尔值充当数字。
-    if schema_type in {"integer", "number"} and isinstance(payload, bool):
-        raise ContractError(f"{location}: boolean is not a number")
-    if "const" in schema and payload != schema["const"]:
-        raise ContractError(f"{location}: constant differs")
-    if "enum" in schema and payload not in schema["enum"]:
-        raise ContractError(f"{location}: unsupported enum member")
-    validate_constraints(document, schema, payload, location)
-
-
-def validate_constraints(document: dict, schema: dict, payload, location: str) -> None:
-    """按类型检查对象、字符串长度格式和数组元素。
-
-    Args:
-        document: 待校验的基础 OpenAPI 文档，包含本地组件定义与路径操作。
-        schema: 约束当前位置响应值的 Schema。
-        payload: 当前位置待校验的 JSON 值；对象检查入口要求字典。
-        location: 当前字段在响应中的路径，用于定位校验失败。
-
-    Raises:
-        ContractError: 字符串长度、格式、对象字段或数组元素违反对应约束。
-    """
-    schema_type = schema["type"]
-    if schema_type == "object":
-        validate_object(document, schema, payload, location)
-    elif schema_type == "string":
-        if not schema.get("minLength", 0) <= len(payload) <= schema.get("maxLength", float("inf")):
-            raise ContractError(f"{location}: invalid string length")
-        if "pattern" in schema and not re.search(schema["pattern"], payload):
-            raise ContractError(f"{location}: invalid string format")
-    elif schema_type == "array":
-        for index, element in enumerate(payload):
-            validate_instance(document, schema["items"], element, f"{location}[{index}]")
-
-
-def validate_object(document: dict, schema: dict, payload: dict, location: str) -> None:
-    """检查对象必填项与未知字段，再逐个校验属性值。
-
-    Args:
-        document: 待校验的基础 OpenAPI 文档，包含本地组件定义与路径操作。
-        schema: 约束当前位置响应值的 Schema。
-        payload: 当前位置待校验的 JSON 值；对象检查入口要求字典。
-        location: 当前字段在响应中的路径，用于定位校验失败。
-
-    Raises:
-        ContractError: 缺少必填字段、包含未知字段或子属性值不符合约束。
-    """
-    if not set(schema.get("required", [])) <= set(payload):
-        raise ContractError(f"{location}: missing required fields")
-    properties = schema["properties"]
-    if schema.get("additionalProperties") is False and set(payload) - set(properties):
-        raise ContractError(f"{location}: unexpected fields")
-    for property_name, property_payload in payload.items():
-        validate_instance(document, properties[property_name], property_payload, f"{location}.{property_name}")
+    checked = json.loads(run_standard_tool(["--validate"], {"document": document, "schema": schema, "payload": payload}))
+    if not checked["valid"]:
+        raise ContractError(f"{location}: response violates schema")
 
 
 def validate_response(document: dict, path: str, status: int, payload: dict) -> None:

@@ -14,15 +14,30 @@
     "typecheck": "vue-tsc --noEmit",
     "test": "node --test tests/*.test.mjs",
     "build": "npm run typecheck && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "lint": "eslint src --max-warnings 0",
+    "generate:check": "python ../scripts/generate-openapi.py --check && python ../scripts/generate-identity-hosts-openapi.py --check"
   },
   "dependencies": {
-    "vue": "3.5.44"
+    "@vueuse/core": "14.4.0",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "echarts": "6.1.0",
+    "element-plus": "2.14.7",
+    "vue": "3.5.44",
+    "vue-echarts": "8.3.2",
+    "vue-router": "4.6.4"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
     "@vitejs/plugin-vue": "6.0.10",
+    "eslint": "10.13.0",
+    "eslint-plugin-vue": "10.12.0",
+    "openapi-typescript": "7.13.0",
     "typescript": "5.9.3",
+    "typescript-eslint": "8.72.1",
     "vite": "8.3.5",
+    "vue-eslint-parser": "10.4.1",
     "vue-tsc": "3.3.13"
   }
 }

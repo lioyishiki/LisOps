@@ -20,7 +20,7 @@ let operation;
 
 /** 加载真实查询编码和领域模块，仅替换传输以观察协议映射。 */
 before(async () => {
-  compiler = await createServer({ configFile: false, root: fileURLToPath(new URL('..', import.meta.url)), logLevel: 'error', server: { middlewareMode: true, hmr: false }, appType: 'custom' });
+  compiler = await createServer({ configFile: false, root: fileURLToPath(new URL('..', import.meta.url)), logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
   client = await compiler.ssrLoadModule('/src/api/client.ts');
   const domains = ['hosts', 'groups', 'agents', 'credentials', 'grants', 'identity', 'metrics', 'alerts', 'evidence'];
   factories = Object.fromEntries(await Promise.all(domains.map(async (domain) => [domain, await apiModuleFactory(new URL(`../src/api/${domain}.ts`, import.meta.url), client)])));

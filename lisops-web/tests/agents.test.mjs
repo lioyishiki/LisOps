@@ -24,7 +24,7 @@ const originals = Object.fromEntries(['document', 'window', 'navigator', 'setInt
 
 /** 加载真实请求、刷新和详情组件实现供回归用例调用。 */
 before(async () => {
-  compiler = await createServer({ configFile: false, root: fileURLToPath(new URL('..', import.meta.url)), logLevel: 'error', server: { middlewareMode: true, hmr: false }, appType: 'custom' });
+  compiler = await createServer({ configFile: false, root: fileURLToPath(new URL('..', import.meta.url)), logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
   client = await compiler.ssrLoadModule('/src/api/client.ts');
   display = await compiler.ssrLoadModule('/src/api/agent-display.ts');
   live = await compiler.ssrLoadModule('/src/composables/live-refresh.ts');

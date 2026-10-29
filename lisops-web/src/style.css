@@ -7,16 +7,14 @@
     font-size: 14px;
     line-height: 1.6;
     --accent: #25674d;
+    --el-color-primary: #25674d;
+    --el-color-primary-light-9: #edf3ef;
     --line: #e2e8e4;
     --muted: #728079;
 }
 .metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 18px; }
 .metric-chart { min-width: 0; }
-.metric-chart svg { width: 100%; height: auto; }
-.metric-chart svg text { fill: var(--muted); font-size: 12px; }
-.chart-axis { stroke: var(--line); stroke-width: 1; }
-.chart-line { fill: none; stroke: var(--accent); stroke-width: 2; }
-.chart-point { fill: var(--accent); }
+.metric-canvas { width: 100%; height: 280px; }
 .resource-selector { max-width: 800px; }
 .series-select { flex: 1; min-width: min(100%, 280px); }
 .evidence-json { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 620px; overflow: auto; padding: 14px; background: #f3f5f4; border-radius: 6px; font-family: Consolas, monospace; font-size: 12px; }
@@ -27,90 +25,8 @@ body {
     margin: 0;
     min-width: 320px;
 }
-button,
-input,
-select,
-textarea {
-    font: inherit;
-}
-button {
-    border: 1px solid #d8e1db;
-    background: white;
-    color: #344c40;
-    border-radius: 7px;
-    padding: 7px 13px;
-    cursor: pointer;
-    transition: background 0.15s;
-}
-button:hover:not(:disabled) {
-    background: #edf3ef;
-}
-button:disabled {
-    cursor: not-allowed;
-    opacity: 0.5;
-}
-button.primary {
-    background: var(--accent);
-    color: white;
-    border-color: var(--accent);
-}
-button.primary:hover:not(:disabled) {
-    background: #1d513d;
-}
-button.danger-button {
-    background: #a23935;
-    color: white;
-    border-color: #a23935;
-}
-button.danger-link {
-    color: #a23935;
-}
-button.text-link {
-    border: 0;
-    background: transparent;
-    padding: 0;
-    font-weight: 600;
-    color: var(--accent);
-    text-align: left;
-}
-button:focus-visible,
-a:focus-visible,
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible {
-    outline: 3px solid #85b59a;
-    outline-offset: 2px;
-}
-input,
-select,
-textarea {
-    width: 100%;
-    min-width: 0;
-    padding: 9px 11px;
-    border: 1px solid #d5dfd8;
-    border-radius: 6px;
-    color: #243d30;
-    background: white;
-}
-input:disabled {
-    background: #f1f3f2;
-}
-input[type='checkbox'] {
-    width: 16px;
-    height: 16px;
-    accent-color: var(--accent);
-    flex-shrink: 0;
-}
-textarea {
-    resize: vertical;
-}
-label {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    font-size: 13px;
-    font-weight: 500;
-}
+a:focus-visible { outline: 3px solid #85b59a; outline-offset: 2px; }
+.field-label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; }
 fieldset {
     border: 1px solid var(--line);
     border-radius: 7px;
@@ -198,7 +114,7 @@ a {
     flex-direction: column;
     gap: 8px;
 }
-.sidebar nav button {
+.sidebar nav .el-button {
     text-align: left;
     padding: 12px 15px;
     color: #acc4b7;
@@ -300,14 +216,9 @@ a {
     gap: 12px;
     margin-bottom: 20px;
 }
-.filter-row label {
+.filter-row .el-form-item {
     flex: 1;
     min-width: 110px;
-}
-.filter-row button {
-    margin-bottom: 1px;
-    padding-top: 9px;
-    padding-bottom: 9px;
 }
 .button-row,
 .row-actions {
@@ -319,47 +230,9 @@ a {
 .row-actions {
     min-width: 130px;
 }
-.row-actions button {
-    font-size: 12px;
-    padding: 4px 8px;
-}
 .table-scroll {
     width: 100%;
     overflow-x: auto;
-}
-table {
-    width: 100%;
-    border-collapse: collapse;
-    text-align: left;
-    font-size: 13px;
-}
-th {
-    font-size: 12px;
-    font-weight: 500;
-    color: #6b7e72;
-    background: #f6f8f6;
-    white-space: nowrap;
-}
-td,
-th {
-    padding: 14px 12px;
-    border-bottom: 1px solid #ecf0ed;
-    vertical-align: middle;
-}
-td small {
-    margin-top: 4px;
-}
-td:first-child,
-th:first-child {
-    padding-left: 15px;
-}
-td .mono {
-    overflow-wrap: anywhere;
-}
-.empty-cell {
-    text-align: center;
-    padding: 45px 20px;
-    color: var(--muted);
 }
 .status-pill {
     display: inline-block;
@@ -390,7 +263,7 @@ td .mono {
     align-items: center;
     font-size: 12px;
 }
-.bulk-actions select {
+.bulk-actions .el-select {
     max-width: 210px;
 }
 .notice {
@@ -413,19 +286,11 @@ td .mono {
     margin-top: 6px;
     overflow-wrap: anywhere;
 }
-.dialog-panel {
-    border: 1px solid #d8e2da;
-    border-radius: 12px;
-    padding: 26px;
-    width: min(700px, calc(100% - 32px));
-    max-height: 90vh;
-    color: inherit;
-    box-shadow: 0 22px 70px #11271b38;
-}
-.dialog-panel::backdrop {
-    background: #10271c85;
-    backdrop-filter: blur(2px);
-}
+.dialog-panel { width: min(700px, calc(100% - 32px)); border-radius: 12px; }
+.el-form-item { margin-bottom: 0; min-width: 0; }
+.el-form-item__content { align-items: flex-start; gap: 6px; }
+.el-select { min-width: 110px; }
+.button-row > .el-button + .el-button, .row-actions > .el-button + .el-button, .form-actions > .el-button + .el-button { margin-left: 0; }
 .form-stack {
     display: flex;
     flex-direction: column;
@@ -444,13 +309,6 @@ td .mono {
     justify-content: flex-end;
     gap: 10px;
     margin-top: 5px;
-}
-.checkbox-label {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    font-weight: 400;
-    gap: 8px;
 }
 .checkbox-grid {
     display: grid;
@@ -490,10 +348,10 @@ td .mono {
     display: flex;
     gap: 8px;
 }
-.tabs button {
+.tabs .el-button {
     border-color: transparent;
 }
-.tabs button.active {
+.tabs .el-button.active {
     background: #e8f2ec;
     color: var(--accent);
 }
@@ -613,7 +471,7 @@ td .mono {
         margin-top: 14px;
         gap: 6px;
     }
-    .sidebar nav button {
+    .sidebar nav .el-button {
         padding: 7px 11px;
         font-size: 12px;
     }
@@ -653,15 +511,12 @@ td .mono {
     .filter-row {
         gap: 10px;
     }
-    .filter-row label {
+    .filter-row .el-form-item {
         min-width: 120px;
     }
     .form-grid,
     .checkbox-grid {
         grid-template-columns: 1fr;
-    }
-    .dialog-panel {
-        padding: 20px;
     }
     .login-layout {
         grid-template-columns: 1fr;
@@ -685,3 +540,5 @@ td .mono {
         align-items: flex-start;
     }
 }
+
+.sidebar nav .el-button + .el-button { margin-left: 0; }

@@ -1,7 +1,15 @@
 <script setup lang="ts">
 // 身份管理入口：维护用户、角色和密码，变更后重新读取当前会话权限。
+import ValidatedForm from '../components/ValidatedForm.vue';
 import { onMounted, ref, shallowRef } from 'vue';
-import { deleteRole, deleteUser, listPermissions, listRoles, listUsers, resetUserPassword } from '../api/identity';
+import {
+  deleteRole,
+  deleteUser,
+  listPermissions,
+  listRoles,
+  listUsers,
+  resetUserPassword
+} from '../api/identity';
 import DialogPanel from '../components/DialogPanel.vue';
 import OperationFeedback from '../components/OperationFeedback.vue';
 import RoleEditor from '../components/RoleEditor.vue';
@@ -108,112 +116,138 @@ function roleNames(user: User): string {
         <h1>用户与角色</h1>
         <p class="muted">角色授予功能动作，主机授权限定资源范围，两者共同生效。</p>
       </div>
-      <button
+      <el-button
+        type="primary"
         class="primary"
-        type="button"
+        native-type="button"
         @click="tab === 'users' ? (userEditor = { user: null }) : (roleEditor = { role: null })"
       >
         ＋ {{ tab === 'users' ? '新建用户' : '新建角色' }}
-      </button>
+      </el-button>
     </header>
     <div class="card">
       <div class="panel-heading">
         <div class="tabs" aria-label="身份管理类别">
-          <button type="button" :class="{ active: tab === 'users' }" @click="tab = 'users'">
-            用户</button
-          ><button type="button" :class="{ active: tab === 'roles' }" @click="tab = 'roles'">
+          <el-button
+            native-type="button"
+            :class="{ active: tab === 'users' }"
+            @click="tab = 'users'"
+          >
+            用户</el-button
+          ><el-button
+            native-type="button"
+            :class="{ active: tab === 'roles' }"
+            @click="tab = 'roles'"
+          >
             角色与权限
-          </button>
+          </el-button>
         </div>
-        <button type="button" :disabled="pending" @click="execute(loadIdentity)">刷新</button>
+        <el-button native-type="button" :disabled="pending" @click="execute(loadIdentity)"
+          >刷新</el-button
+        >
       </div>
       <OperationFeedback :failure="failure" :success="success" />
       <div class="table-scroll">
-        <table v-if="tab === 'users'">
-          <thead>
-            <tr>
-              <th>用户名</th>
-              <th>状态</th>
-              <th>角色</th>
-              <th>创建时间</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="user in users" :key="user.id">
-              <td>
-                <strong>{{ user.username }}</strong
-                ><small class="muted mono">{{ user.id }}</small>
-              </td>
-              <td>
-                <span class="status-pill" :class="{ disabled: !user.enabled }">{{
-                  user.enabled ? '启用' : '禁用'
-                }}</span>
-              </td>
-              <td>{{ roleNames(user) }}</td>
-              <td>{{ new Date(user.createdAt).toLocaleString() }}</td>
-              <td>
-                <div class="row-actions">
-                  <button type="button" @click="userEditor = { user }">编辑</button
-                  ><button type="button" @click="openPasswordReset(user)">重置密码</button
-                  ><button
-                    class="danger-link"
-                    type="button"
-                    @click="deleteTarget = { kind: 'users', id: user.id, name: user.username }"
-                  >
-                    删除
-                  </button>
-                </div>
-              </td>
-            </tr>
-            <tr v-if="!pending && !failure && !users.length">
-              <td colspan="5" class="empty-cell">暂无用户</td>
-            </tr>
-          </tbody>
-        </table>
-        <table v-else>
-          <thead>
-            <tr>
-              <th>角色</th>
-              <th>编码</th>
-              <th>功能动作</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="role in roles" :key="role.id">
-              <td>
-                <strong>{{ role.name }}</strong
-                ><small v-if="role.builtin" class="muted">内置角色</small>
-              </td>
-              <td class="mono">{{ role.code }}</td>
-              <td>
-                <div class="tag-list">
-                  <span v-for="action in role.actions" :key="action" class="action-tag">{{
-                    action
-                  }}</span
-                  ><span v-if="!role.actions.length" class="muted">未分配动作</span>
-                </div>
-              </td>
-              <td>
-                <div class="row-actions">
-                  <button type="button" @click="roleEditor = { role }">编辑</button
-                  ><button
-                    v-if="!role.builtin"
-                    class="danger-link"
-                    type="button"
-                    @click="deleteTarget = { kind: 'roles', id: role.id, name: role.name }"
-                  >
-                    删除
-                  </button>
-                </div>
-              </td>
-            </tr>
-            <tr v-if="!pending && !failure && !roles.length">
-              <td colspan="4" class="empty-cell">暂无角色</td>
-            </tr>
-          </tbody>
-        </table>
+        <el-table v-if="tab === 'users'" :data="users">
+          <!-- @vue-generic {User} -->
+          <el-table-column label="用户名"
+            ><template #default="{ row: user }">
+              <strong>{{ user.username }}</strong
+              ><small class="muted mono">{{ user.id }}</small>
+            </template></el-table-column
+          >
+          <!-- @vue-generic {User} -->
+          <el-table-column label="状态"
+            ><template #default="{ row: user }">
+              <span class="status-pill" :class="{ disabled: !user.enabled }">{{
+                user.enabled ? '启用' : '禁用'
+              }}</span>
+            </template></el-table-column
+          >
+          <!-- @vue-generic {User} -->
+          <el-table-column label="角色"
+            ><template #default="{ row: user }">{{ roleNames(user) }}</template></el-table-column
+          >
+          <!-- @vue-generic {User} -->
+          <el-table-column label="创建时间"
+            ><template #default="{ row: user }">{{
+              new Date(user.createdAt).toLocaleString()
+            }}</template></el-table-column
+          >
+          <!-- @vue-generic {User} -->
+          <el-table-column label="操作"
+            ><template #default="{ row: user }">
+              <div class="row-actions">
+                <el-button native-type="button" @click="userEditor = { user }">编辑</el-button
+                ><el-button native-type="button" @click="openPasswordReset(user)"
+                  >重置密码</el-button
+                ><el-button
+                  link
+                  type="danger"
+                  class="danger-link"
+                  native-type="button"
+                  @click="deleteTarget = { kind: 'users', id: user.id, name: user.username }"
+                >
+                  删除
+                </el-button>
+              </div>
+            </template></el-table-column
+          >
+          <template #empty
+            ><span v-if="!pending &amp;&amp; !failure &amp;&amp; !users.length"
+              >暂无用户</span
+            ></template
+          >
+        </el-table>
+        <el-table v-else :data="roles">
+          <!-- @vue-generic {Role} -->
+          <el-table-column label="角色"
+            ><template #default="{ row: role }">
+              <strong>{{ role.name }}</strong
+              ><small v-if="role.builtin" class="muted">内置角色</small>
+            </template></el-table-column
+          >
+          <!-- @vue-generic {Role} -->
+          <el-table-column label="编码"
+            ><template #default="{ row: role }"
+              ><span class="mono">{{ role.code }}</span></template
+            ></el-table-column
+          >
+          <!-- @vue-generic {Role} -->
+          <el-table-column label="功能动作"
+            ><template #default="{ row: role }">
+              <div class="tag-list">
+                <span v-for="action in role.actions" :key="action" class="action-tag">{{
+                  action
+                }}</span
+                ><span v-if="!role.actions.length" class="muted">未分配动作</span>
+              </div>
+            </template></el-table-column
+          >
+          <!-- @vue-generic {Role} -->
+          <el-table-column label="操作"
+            ><template #default="{ row: role }">
+              <div class="row-actions">
+                <el-button native-type="button" @click="roleEditor = { role }">编辑</el-button
+                ><el-button
+                  link
+                  type="danger"
+                  v-if="!role.builtin"
+                  class="danger-link"
+                  native-type="button"
+                  @click="deleteTarget = { kind: 'roles', id: role.id, name: role.name }"
+                >
+                  删除
+                </el-button>
+              </div>
+            </template></el-table-column
+          >
+          <template #empty
+            ><span v-if="!pending &amp;&amp; !failure &amp;&amp; !roles.length"
+              >暂无角色</span
+            ></template
+          >
+        </el-table>
       </div>
     </div>
     <UserEditor
@@ -242,10 +276,17 @@ function roleNames(user: User): string {
       </p>
       <OperationFeedback :failure="failure" />
       <div class="form-actions">
-        <button type="button" :disabled="pending" @click="deleteTarget = null">取消</button
-        ><button class="danger-button" type="button" :disabled="pending" @click="deleteIdentity">
+        <el-button native-type="button" :disabled="pending" @click="deleteTarget = null"
+          >取消</el-button
+        ><el-button
+          type="danger"
+          class="danger-button"
+          native-type="button"
+          :disabled="pending"
+          @click="deleteIdentity"
+        >
           确认删除
-        </button>
+        </el-button>
       </div></DialogPanel
     >
     <DialogPanel
@@ -253,23 +294,33 @@ function roleNames(user: User): string {
       :title="`重置 ${resetTarget.username} 的密码`"
       :busy="pending"
       @close="closePasswordReset"
-      ><form class="form-stack" @submit.prevent="resetPassword">
-        <label
-          >新密码<input
+      ><ValidatedForm :model="{ newPassword }" class="form-stack" @submit.prevent="resetPassword">
+        <el-form-item
+          label="新密码"
+          prop="newPassword"
+          :rules="[
+            { required: true, message: '请填写新密码', trigger: 'change' },
+            { min: 12, message: '新密码至少12个字符', trigger: 'blur' },
+            { max: 256, message: '新密码最多256个字符', trigger: 'blur' }
+          ]"
+          ><el-input
             v-model="newPassword"
             type="password"
             required
             minlength="12"
             maxlength="256"
             autocomplete="new-password"
-        /></label>
+        /></el-form-item>
         <p class="muted">12–128 个 Unicode 字符，UTF-8 最多 512 字节。重置后已有会话立即失效。</p>
         <OperationFeedback :failure="failure" />
         <div class="form-actions">
-          <button type="button" :disabled="pending" @click="closePasswordReset">取消</button
-          ><button class="primary" type="submit" :disabled="pending">确认重置</button>
+          <el-button native-type="button" :disabled="pending" @click="closePasswordReset"
+            >取消</el-button
+          ><el-button type="primary" class="primary" native-type="submit" :disabled="pending"
+            >确认重置</el-button
+          >
         </div>
-      </form></DialogPanel
+      </ValidatedForm></DialogPanel
     >
   </section>
 </template>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 // 审计查询入口：按关联信息筛选事件、分页查看并导出当前页。
+import ValidatedForm from '../components/ValidatedForm.vue';
 import { onMounted, reactive, ref, shallowRef } from 'vue';
 import { listAuditEvents } from '../api/audit';
 import { downloadAuditPage } from '../api/audit-export';
@@ -53,73 +54,112 @@ function exportPage(): void {
       </div>
     </header>
     <div class="card">
-      <form class="filter-row" @submit.prevent="applyFilters">
-        <label
-          >动作<input
+      <ValidatedForm :model="filters" class="filter-row" @submit.prevent="applyFilters">
+        <el-form-item
+          label="动作"
+          prop="action"
+          :rules="[
+            { max: 64, message: '动作最多64个字符', trigger: 'blur' },
+            {
+              pattern: '^(?:[a-zA-Z0-9:_.-]{1,64})$',
+              message: '动作格式不符合要求',
+              trigger: 'blur'
+            }
+          ]"
+          ><el-input
             v-model="filters.action"
             placeholder="动作名称"
             maxlength="64"
-            pattern="[a-zA-Z0-9:_.-]{1,64}" /></label
-        ><label
-          >结果<select v-model="filters.outcome">
-            <option value="">全部结果</option>
-            <option value="SUCCESS">成功</option>
-            <option value="DENIED">拒绝</option>
-            <option value="FAILURE">失败</option>
-          </select></label
-        ><label
-          >链路编号<input
+            pattern="[a-zA-Z0-9:_.-]{1,64}" /></el-form-item
+        ><el-form-item label="结果" prop="outcome"
+          ><el-select v-model="filters.outcome">
+            <el-option value="" :label="'全部结果'" />
+            <el-option value="SUCCESS" :label="'成功'" />
+            <el-option value="DENIED" :label="'拒绝'" />
+            <el-option value="FAILURE" :label="'失败'" /> </el-select></el-form-item
+        ><el-form-item
+          label="链路编号"
+          prop="traceId"
+          :rules="[
+            { max: 32, message: '链路编号最多32个字符', trigger: 'blur' },
+            { pattern: '^(?:[0-9a-f]{32})$', message: '链路编号格式不符合要求', trigger: 'blur' }
+          ]"
+          ><el-input
             v-model="filters.traceId"
             placeholder="traceId"
             maxlength="32"
-            pattern="[0-9a-f]{32}" /></label
-        ><label
-          >操作者编号<input
+            pattern="[0-9a-f]{32}" /></el-form-item
+        ><el-form-item
+          label="操作者编号"
+          prop="actorId"
+          :rules="[
+            {
+              pattern: '^(?:[0-9a-fA-F-]{36})$',
+              message: '操作者编号格式不符合要求',
+              trigger: 'blur'
+            }
+          ]"
+          ><el-input
             v-model="filters.actorId"
             placeholder="UUID"
-            pattern="[0-9a-fA-F-]{36}" /></label
-        ><button type="submit" :disabled="pending">查询</button
-        ><button type="button" :disabled="pending" @click="execute(loadEvents)">刷新</button>
-        <button v-if="can('audit:read')" type="button" :disabled="pending" @click="exportPage">
+            pattern="[0-9a-fA-F-]{36}" /></el-form-item
+        ><el-button native-type="submit" :disabled="pending">查询</el-button
+        ><el-button native-type="button" :disabled="pending" @click="execute(loadEvents)"
+          >刷新</el-button
+        >
+        <el-button
+          v-if="can('audit:read')"
+          native-type="button"
+          :disabled="pending"
+          @click="exportPage"
+        >
           导出当前页
-        </button>
-      </form>
+        </el-button>
+      </ValidatedForm>
       <p class="fine-print">导出使用当前筛选条件和页码，每页最多 20 条；文件包含总数及分页信息。</p>
       <OperationFeedback :failure="failure" :success="success" />
       <div class="table-scroll" :aria-busy="pending">
-        <table>
-          <thead>
-            <tr>
-              <th>时间</th>
-              <th>动作 / 目标</th>
-              <th>主体</th>
-              <th>结果</th>
-              <th>请求关联</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="event in events.items" :key="event.id">
-              <td>{{ new Date(event.occurredAt).toLocaleString() }}</td>
-              <td>
-                <strong>{{ event.action }}</strong
-                ><small class="muted break-anywhere">{{ event.target }}</small>
-              </td>
-              <td class="mono break-anywhere">{{ event.actorId }}</td>
-              <td>
-                <span class="status-pill" :class="{ disabled: event.outcome !== 'SUCCESS' }">{{
-                  outcomes[event.outcome]
-                }}</span>
-              </td>
-              <td>
-                <small class="mono">trace: {{ event.traceId }}</small
-                ><small class="mono">request: {{ event.requestId }}</small>
-              </td>
-            </tr>
-            <tr v-if="!pending && !failure && !events.items.length">
-              <td colspan="5" class="empty-cell">暂无符合条件的审计记录</td>
-            </tr>
-          </tbody>
-        </table>
+        <el-table :data="events.items">
+          <!-- @vue-generic {AuditPage['items'][number]} -->
+          <el-table-column label="时间"
+            ><template #default="{ row: event }">{{
+              new Date(event.occurredAt).toLocaleString()
+            }}</template></el-table-column
+          >
+          <!-- @vue-generic {AuditPage['items'][number]} -->
+          <el-table-column label="动作 / 目标"
+            ><template #default="{ row: event }">
+              <strong>{{ event.action }}</strong
+              ><small class="muted break-anywhere">{{ event.target }}</small>
+            </template></el-table-column
+          >
+          <!-- @vue-generic {AuditPage['items'][number]} -->
+          <el-table-column label="主体"
+            ><template #default="{ row: event }"
+              ><span class="mono break-anywhere">{{ event.actorId }}</span></template
+            ></el-table-column
+          >
+          <!-- @vue-generic {AuditPage['items'][number]} -->
+          <el-table-column label="结果"
+            ><template #default="{ row: event }">
+              <span class="status-pill" :class="{ disabled: event.outcome !== 'SUCCESS' }">{{
+                outcomes[event.outcome]
+              }}</span>
+            </template></el-table-column
+          >
+          <!-- @vue-generic {AuditPage['items'][number]} -->
+          <el-table-column label="请求关联"
+            ><template #default="{ row: event }">
+              <small class="mono">trace: {{ event.traceId }}</small
+              ><small class="mono">request: {{ event.requestId }}</small>
+            </template></el-table-column
+          >
+          <template #empty
+            ><span v-if="!pending &amp;&amp; !failure &amp;&amp; !events.items.length"
+              >暂无符合条件的审计记录</span
+            ></template
+          >
+        </el-table>
       </div>
       <PageControls
         :page="page"

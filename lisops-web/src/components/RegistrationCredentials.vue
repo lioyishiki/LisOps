@@ -97,73 +97,83 @@ const statusLabels: Record<string, string> = {
     <div v-if="issued" class="secret-panel" role="region" aria-label="一次性注册凭证">
       <strong>请立即保存，仅在本次展示</strong>
       <p>关闭窗口、切换标签页或隐藏后无法再次查询原文。请勿截图或发送到聊天、日志。</p>
-      <label
-        >注册凭证<textarea
-          :value="issued.secret"
+      <label class="field-label"
+        >注册凭证<el-input
+          type="textarea"
+          :model-value="issued.secret"
           readonly
-          rows="3"
+          :rows="3"
           autocomplete="off"
           spellcheck="false"
         />
       </label>
       <p class="fine-print">到期时间：{{ new Date(issued.metadata.expiresAt).toLocaleString() }}</p>
-      <button type="button" @click="forgetSecret">我已保存，隐藏原文</button>
+      <el-button native-type="button" @click="forgetSecret">我已保存，隐藏原文</el-button>
     </div>
     <div class="button-row">
-      <button
+      <el-button
+        type="primary"
         v-if="can('credential:issue')"
         class="primary"
-        type="button"
+        native-type="button"
         :disabled="pending || !!issued"
         @click="issueCredential"
       >
         签发注册凭证
-      </button>
-      <button
+      </el-button>
+      <el-button
         v-if="can('credential:read')"
-        type="button"
+        native-type="button"
         :disabled="pending"
         @click="execute(loadCredentials)"
       >
         刷新元数据
-      </button>
+      </el-button>
     </div>
     <OperationFeedback :failure="failure" :success="success" />
     <template v-if="can('credential:read')">
       <div class="table-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>凭证编号</th>
-              <th>状态</th>
-              <th>到期时间</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="credential in credentials.items" :key="credential.id">
-              <td class="mono break-anywhere">{{ credential.id }}</td>
-              <td>
-                <span class="status-pill">{{ statusLabels[credential.status] }}</span>
-              </td>
-              <td>{{ new Date(credential.expiresAt).toLocaleString() }}</td>
-              <td>
-                <button
-                  v-if="can('credential:revoke') && credential.status === 'ISSUED'"
-                  class="danger-link"
-                  type="button"
-                  :disabled="pending"
-                  @click="revokeCredential(credential)"
-                >
-                  撤销
-                </button>
-              </td>
-            </tr>
-            <tr v-if="!pending && !failure && !credentials.items.length">
-              <td colspan="4" class="empty-cell">暂无注册凭证</td>
-            </tr>
-          </tbody>
-        </table>
+        <el-table :data="credentials.items">
+          <!-- @vue-generic {CredentialMetadata} -->
+          <el-table-column label="凭证编号"
+            ><template #default="{ row: credential }"
+              ><span class="mono break-anywhere">{{ credential.id }}</span></template
+            ></el-table-column
+          >
+          <!-- @vue-generic {CredentialMetadata} -->
+          <el-table-column label="状态"
+            ><template #default="{ row: credential }">
+              <span class="status-pill">{{ statusLabels[credential.status] }}</span>
+            </template></el-table-column
+          >
+          <!-- @vue-generic {CredentialMetadata} -->
+          <el-table-column label="到期时间"
+            ><template #default="{ row: credential }">{{
+              new Date(credential.expiresAt).toLocaleString()
+            }}</template></el-table-column
+          >
+          <!-- @vue-generic {CredentialMetadata} -->
+          <el-table-column label="操作"
+            ><template #default="{ row: credential }">
+              <el-button
+                link
+                type="danger"
+                v-if="can('credential:revoke') && credential.status === 'ISSUED'"
+                class="danger-link"
+                native-type="button"
+                :disabled="pending"
+                @click="revokeCredential(credential)"
+              >
+                撤销
+              </el-button>
+            </template></el-table-column
+          >
+          <template #empty
+            ><span v-if="!pending &amp;&amp; !failure &amp;&amp; !credentials.items.length"
+              >暂无注册凭证</span
+            ></template
+          >
+        </el-table>
       </div>
       <PageControls
         :page="page"
