@@ -3,9 +3,9 @@ package io.lisops.controlplane.hosts.entity;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.hosts.dto.HostTypes;
 import java.time.Instant;
-import java.util.UUID;
 
 /**
  * 映射 hosts 表；新建时保留空版本和时间，由数据库生成默认值。
@@ -23,6 +23,6 @@ import java.util.UUID;
  * @param updatedAt 数据库生成的最近更新时间
  */
 @TableName("hosts")
-public record HostEntity(@TableId(type = IdType.INPUT) UUID id, String identifier, String name,
+public record HostEntity(@TableId(type = IdType.INPUT) EntityId id, String identifier, String name,
         String address, String description, HostTypes.Platform platform, HostTypes.RegistrationStatus registrationStatus,
-        UUID groupId, Long version, Instant createdAt, Instant updatedAt) {}
+        EntityId groupId, Long version, Instant createdAt, Instant updatedAt) {}

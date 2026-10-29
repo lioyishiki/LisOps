@@ -1,5 +1,6 @@
 package io.lisops.controlplane.metrics.validation;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.metrics.repository.MetricReceiptRepository;
 import io.lisops.controlplane.metrics.validation.MetricQualityPolicy;
 import io.lisops.foundation.metrics.MetricCatalog;
@@ -7,15 +8,14 @@ import io.lisops.foundation.metrics.MetricTypes;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** 验证精确点身份、版本目录和数值规范边界，不运行业务服务。 */
 class MetricPointIdentityTest {
-    private final UUID host=UUID.fromString("00000000-0000-0000-0000-000000000011");
-    private final UUID agent=UUID.fromString("00000000-0000-0000-0000-000000000022");
+    private final EntityId host=new EntityId(11L);
+    private final EntityId agent=new EntityId(22L);
 
     /** 标签顺序与关联字段不改变点身份，同点异值改变内容摘要。 */
     @Test void canonicalIdentitySeparatesPointAndContent() {

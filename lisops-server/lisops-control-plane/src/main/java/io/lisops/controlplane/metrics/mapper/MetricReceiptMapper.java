@@ -1,13 +1,14 @@
 package io.lisops.controlplane.metrics.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
-import io.lisops.controlplane.metrics.entity.MetricPointEntity;
-import io.lisops.controlplane.metrics.dto.MetricPersistenceRows.ReceiptRow;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.metrics.dto.MetricPersistenceCommands.Availability;
 import io.lisops.controlplane.metrics.dto.MetricPersistenceCommands.TerminalAudit;
 import io.lisops.controlplane.metrics.dto.MetricPersistenceCommands.Version;
-import java.time.LocalDate;
+import io.lisops.controlplane.metrics.dto.MetricPersistenceRows.ReceiptRow;
+import io.lisops.controlplane.metrics.entity.MetricPointEntity;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 import org.apache.ibatis.annotations.Mapper;
@@ -40,7 +41,7 @@ public interface MetricReceiptMapper extends BaseMapper<MetricPointEntity>, Metr
      * @param sampleId 采样关联
      * @return 匹配的当前结果；未命中时为空列表
      */
-    List<String> associationKeys(@Param("agentId") UUID agentId, @Param("sampleId") UUID sampleId);
+    List<String> associationKeys(@Param("agentId") EntityId agentId, @Param("sampleId") UUID sampleId);
 
     /**
      * 统计单点采样关联数量以执行有界预算。
@@ -56,7 +57,7 @@ public interface MetricReceiptMapper extends BaseMapper<MetricPointEntity>, Metr
      * @param pointKey 精确点键
      * @return 实际变更行数
      */
-    int insertAssociation(@Param("agentId") UUID agentId, @Param("sampleId") UUID sampleId, @Param("pointKey") String pointKey);
+    int insertAssociation(@Param("agentId") EntityId agentId, @Param("sampleId") UUID sampleId, @Param("pointKey") String pointKey);
 
     /**
      * 仅在原版本仍未决且数据库执行时刻早于硬期限时确认。
@@ -153,7 +154,22 @@ public interface MetricReceiptMapper extends BaseMapper<MetricPointEntity>, Metr
     List<ReceiptRow> cleanupCandidates();
 
     /**
-     * 有界清理已过期损失摘要父行及其级联关联。
+     * 在删除已锁定点身份前显式移除其有界采样关联，不依赖数据库级联。
+     * @param pointKey 本事务已锁定且保护期结束的精确点
+     * @return 实际清理的关联数量
+     */
+    int deleteAssociations(@Param("pointKey") String pointKey);
+
+    /**
+     * 按首次接收复合身份移除对应分区回执，避免误删重建后的点。
+     * @param pointKey 本事务已锁定的精确点
+     * @param received 已锁定的首次接收时刻
+     * @return 实际清理的回执数量
+     */
+    int deleteReceipt(@Param("pointKey") String pointKey, @Param("received") Instant received);
+
+    /**
+     * 同一 SQL 显式清理至多二百条过期摘要及其匹配的损失点。
      * @return 实际变更行数
      */
     int cleanupDiscardSummaries();
@@ -177,7 +193,7 @@ public interface MetricReceiptMapper extends BaseMapper<MetricPointEntity>, Metr
     int cleanupRetiredGenerations();
 
     /**
-     * 有界清理无精确点引用且已过保护期的系列。
+     * 同一 SQL 显式清理至多二百条无点引用的过期系列及其可用性投影。
      * @return 实际变更行数
      */
     int cleanupSeries();
@@ -212,7 +228,7 @@ public interface MetricReceiptMapper extends BaseMapper<MetricPointEntity>, Metr
      * @param identity 无值身份链摘要
      * @return 实际变更行数
      */
-    int auditInput(@Param("agentId") UUID agentId, @Param("reason") String reason, @Param("identity") String identity);
+    int auditInput(@Param("agentId") EntityId agentId, @Param("reason") String reason, @Param("identity") String identity);
 
     /**
      * 仅通过受限函数确保当前接收日分区。

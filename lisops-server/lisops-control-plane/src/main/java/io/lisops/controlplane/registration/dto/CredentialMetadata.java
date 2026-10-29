@@ -1,7 +1,7 @@
 package io.lisops.controlplane.registration.dto;
 
+import io.lisops.contracts.EntityId;
 import java.time.Instant;
-import java.util.UUID;
 
 /**
  * 只公开注册凭证的生命周期元数据，不包含明文或摘要。
@@ -15,5 +15,5 @@ import java.util.UUID;
  * @param consumedAt 凭证消费时刻；尚未消费时为 null
  * @param revokedAt 身份或凭证被撤销的时刻；尚未撤销时为 null
  */
-public record CredentialMetadata(UUID id, UUID hostId, String status, UUID issuedBy,
+public record CredentialMetadata(EntityId id, EntityId hostId, String status, EntityId issuedBy,
                                  Instant issuedAt, Instant expiresAt, Instant consumedAt, Instant revokedAt) {}

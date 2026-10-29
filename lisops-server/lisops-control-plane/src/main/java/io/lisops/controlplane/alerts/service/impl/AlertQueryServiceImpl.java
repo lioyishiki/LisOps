@@ -1,8 +1,9 @@
 package io.lisops.controlplane.alerts.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.alerts.dto.AlertNotificationQuery;
-import io.lisops.controlplane.alerts.dto.AlertTypes;
 import io.lisops.controlplane.alerts.dto.AlertTypes.Filter;
+import io.lisops.controlplane.alerts.dto.AlertTypes;
 import io.lisops.controlplane.alerts.mapper.AlertQueryMapper;
 import io.lisops.controlplane.alerts.repository.AlertRuleRepository;
 import io.lisops.controlplane.alerts.service.AlertQueryService;
@@ -12,7 +13,6 @@ import io.lisops.foundation.http.ApiException;
 import java.time.Clock;
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,7 +43,7 @@ public class AlertQueryServiceImpl implements AlertQueryService {
      */
     @Transactional(readOnly=true)
     public AlertTypes.Page<AlertTypes.Alert> page(Filter filter) {
-        access.requireAction("alert:read"); Set<UUID> visible=visible(filter.hostId());
+        access.requireAction("alert:read"); Set<EntityId> visible=visible(filter.hostId());
         if (visible.isEmpty()) return new AlertTypes.Page<>(List.of(),0,filter.page(),filter.size());
         var entries=mapper.page(filter,visible,(filter.page()-1L)*filter.size());
         long total=mapper.count(filter,visible);
@@ -57,7 +57,7 @@ public class AlertQueryServiceImpl implements AlertQueryService {
      * @throws DataAccessException 实时授权、告警、通知或确认审计的数据库操作失败
      */
     @Transactional(readOnly=true)
-    public AlertTypes.Alert find(UUID id) {
+    public AlertTypes.Alert find(EntityId id) {
         access.requireAction("alert:read"); var alert=findInternal(id); access.requireHost(alert.hostId()); return alert;
     }
     /**
@@ -68,9 +68,9 @@ public class AlertQueryServiceImpl implements AlertQueryService {
      * @throws DataAccessException 实时授权、告警、通知或确认审计的数据库操作失败
      */
     @Transactional
-    public AlertTypes.Alert acknowledge(UUID id) {
+    public AlertTypes.Alert acknowledge(EntityId id) {
         access.requireAction("alert:acknowledge"); var alert=findInternal(id); access.requireHost(alert.hostId());
-        UUID actor=access.current().userId();
+        EntityId actor=access.current().userId();
         int updated=mapper.acknowledge(id,actor,clock.instant());
         if (updated==1) audit.event(actor.toString(),"alert:acknowledge",id.toString(),"SUCCESS");
         return findInternal(id);
@@ -85,7 +85,7 @@ public class AlertQueryServiceImpl implements AlertQueryService {
      */
     @Transactional(readOnly=true)
     public AlertTypes.Page<AlertTypes.Notification> notifications(int page,int size) {
-        access.requireAction("alert:read"); var user=access.current(); Set<UUID> visible=access.visibleHostIds();
+        access.requireAction("alert:read"); var user=access.current(); Set<EntityId> visible=access.visibleHostIds();
         if (visible.isEmpty()) return new AlertTypes.Page<>(List.of(),0,page,size);
         var query=new AlertNotificationQuery(user.userId(),visible,size,(page-1L)*size);
         var notifications=mapper.notifications(query);
@@ -98,7 +98,7 @@ public class AlertQueryServiceImpl implements AlertQueryService {
      * @throws ApiException 当前会话或指定过滤主机授权无效
      * @throws DataAccessException 实时授权、告警、通知或确认审计的数据库操作失败
      */
-    private Set<UUID> visible(UUID hostId) {
+    private Set<EntityId> visible(EntityId hostId) {
         if (hostId==null) return access.visibleHostIds();
         access.requireHost(hostId); return Set.of(hostId);
     }
@@ -109,7 +109,7 @@ public class AlertQueryServiceImpl implements AlertQueryService {
      * @throws ApiException 指定告警周期不存在
      * @throws DataAccessException 实时授权、告警、通知或确认审计的数据库操作失败
      */
-    private AlertTypes.Alert findInternal(UUID id) {
+    private AlertTypes.Alert findInternal(EntityId id) {
         var matches=mapper.find(id);
         if (matches.isEmpty()) throw AlertRuleRepository.missing();
         return matches.getFirst();

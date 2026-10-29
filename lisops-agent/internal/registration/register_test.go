@@ -22,9 +22,9 @@ import (
 // TestRegistrationOverTrustedHTTPS 验证真实可信 HTTPS 注册保留请求字段，并返回完全匹配的正式身份。
 func TestRegistrationOverTrustedHTTPS(t *testing.T) {
 	generation := strings.Repeat("A", 43)
-	agentID := "00000000-0000-4000-8000-000000000001"
-	bootstrap := "lisreg1." + generation + "." + agentID + "." + strings.Repeat("B", 43)
-	expected := identity.Identity{AgentID: agentID, RecoveryGeneration: generation, Credential: "lisagent1." + generation + "." + agentID + "." + strings.Repeat("C", 43)}
+	agentID := "240000000000000001"
+	bootstrap := "lisreg2." + generation + "." + agentID + "." + strings.Repeat("B", 43)
+	expected := identity.Identity{AgentID: agentID, RecoveryGeneration: generation, Credential: "lisagent2." + generation + "." + agentID + "." + strings.Repeat("C", 43)}
 	var requestVerified atomic.Bool
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodPost || request.URL.Path != "/agent/v1/register" || request.URL.RawQuery != "" || request.Header.Get("Content-Type") != "application/json" {

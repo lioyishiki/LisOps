@@ -1,5 +1,6 @@
 package io.lisops.controlplane.identity.controller;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.identity.dto.AuthenticationTypes;
 import io.lisops.controlplane.identity.dto.IdentityDtos;
 import io.lisops.controlplane.identity.integration.LoginNonces;
@@ -71,7 +72,7 @@ public class AuthenticationController {
      * @param csrfToken 供浏览器写请求使用的当前会话 CSRF 令牌
      * @param recoveryGeneration 该身份或连接绑定的恢复代际
      */
-    public record SessionView(UUID userId, String username, Set<String> permissions, String csrfToken, String recoveryGeneration) {
+    public record SessionView(EntityId userId, String username, Set<String> permissions, String csrfToken, String recoveryGeneration) {
         /**
          * 仅输出安全标识与脱敏占位，避免秘密被默认日志或调试文本泄露。
          *

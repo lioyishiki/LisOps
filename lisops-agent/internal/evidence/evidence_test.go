@@ -80,7 +80,7 @@ func TestEvidenceSecondAuthorizationAndQuotas(t *testing.T) {
 	dispatcher := Dispatcher{}
 	now := time.Now()
 	for attempt := 0; attempt < 6; attempt++ {
-		if !dispatcher.reserve("user-1", now) {
+		if !dispatcher.reserve("240000000000000003", now) {
 			t.Fatal("valid quota denied")
 		}
 		if dispatcher.reserve("user-2", now) {
@@ -88,10 +88,10 @@ func TestEvidenceSecondAuthorizationAndQuotas(t *testing.T) {
 		}
 		dispatcher.release()
 	}
-	if dispatcher.reserve("user-1", now) {
+	if dispatcher.reserve("240000000000000003", now) {
 		t.Fatal("seventh minute request accepted")
 	}
-	if !dispatcher.reserve("user-1", now.Add(time.Minute)) {
+	if !dispatcher.reserve("240000000000000003", now.Add(time.Minute)) {
 		t.Fatal("half-open minute did not reset")
 	}
 	dispatcher.release()
@@ -240,8 +240,8 @@ func TestRealReadOnlyProcessSnapshot(t *testing.T) {
 // testRequest 构造与当前本地绑定一致的合成请求，不充当真实授权证据。
 func testRequest(t *testing.T, evidenceType string) (protocol.Envelope, Binding) {
 	t.Helper()
-	binding := Binding{HostID: "host-1", AgentID: "agent-1", RecoveryGeneration: strings.Repeat("A", 43), Epoch: 1}
-	request := Request{HostID: binding.HostID, AgentID: binding.AgentID, ConnectionEpoch: 1, CorrelationID: "00000000-0000-4000-8000-000000000001", EvidenceType: evidenceType, Deadline: time.Now().Add(5 * time.Second).UTC().Format(time.RFC3339Nano), Authorization: Authorization{UserID: "user-1", HostID: binding.HostID, Action: "evidence:read", RecoveryGeneration: binding.RecoveryGeneration, PermissionVersion: 1, PolicyVersion: "evidence-v1"}, Parameters: Parameters{Limit: 100}}
+	binding := Binding{HostID: "240000000000000171", AgentID: "240000000000000001", RecoveryGeneration: strings.Repeat("A", 43), Epoch: 1}
+	request := Request{HostID: binding.HostID, AgentID: binding.AgentID, ConnectionEpoch: 1, CorrelationID: "00000000-0000-4000-8000-000000000001", EvidenceType: evidenceType, Deadline: time.Now().Add(5 * time.Second).UTC().Format(time.RFC3339Nano), Authorization: Authorization{UserID: "240000000000000003", HostID: binding.HostID, Action: "evidence:read", RecoveryGeneration: binding.RecoveryGeneration, PermissionVersion: 1, PolicyVersion: "evidence-v1"}, Parameters: Parameters{Limit: 100}}
 	payload, err := json.Marshal(request)
 	if err != nil {
 		t.Fatal(err)

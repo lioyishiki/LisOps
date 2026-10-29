@@ -10,7 +10,7 @@
 python scripts/observability/metric_fixture.py --agents 11 --rounds 40320 --anchor <带时区UTC时刻> --identities <外部身份文件> --output .build/observability/history
 ```
 
-身份文件结构为 `{"identities":[{"hostId":"标准UUID","agentId":"标准UUID"}]}`，身份数量必须与 `--agents` 一致。未给身份文件时生成确定性的离线 UUID，生成文件可供检查，但装载器会拒绝这些未经登记的身份。
+身份文件结构为 `{"identities":[{"hostId":"240000000000000001","agentId":"240000000000000002"}]}`，身份数量必须与 `--agents` 一致。主机和探针必须是平台签发的雪花 ID，以正 int64 规范十进制字符串保存。未给身份文件时生成确定性的离线十进制占位身份，生成文件可供检查，但装载器会拒绝这些未经登记的身份。新流版本为 `lisops-host-history-v2`；sampleId 继续为 UUID。
 
 七天半开窗口为 `11×20×40320=8,870,400` 个逻辑点，另有十分钟保护余量 `8,800` 个和三条清理恰界观测。支持用较小 `--agents`、`--rounds` 做开发检查；小文件不能证明完整规模。100 个探针需要独立执行与测量，不能从十一探针线性推断。
 
@@ -67,7 +67,7 @@ python scripts/observability/replay_alerts.py --config .build/observability/fixt
   "browserHeaders": {"Cookie": "外部会话Cookie", "Origin": "批准来源", "X-CSRF-Token": "外部CSRF令牌"},
   "agentServiceToken": "外部机器服务令牌",
   "identity": {
-    "hostId": "当前主机UUID", "agentId": "当前探针UUID", "connectionEpoch": 1,
+    "hostId": "当前主机雪花ID字符串", "agentId": "当前探针雪花ID字符串", "connectionEpoch": 1,
     "gatewayId": "当前网关实例", "connectionId": "当前连接", "credentialVersion": 1,
     "recoveryGeneration": "当前签名恢复代际"
   }

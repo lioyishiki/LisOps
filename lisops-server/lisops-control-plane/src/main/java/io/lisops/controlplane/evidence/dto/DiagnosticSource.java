@@ -1,8 +1,8 @@
 package io.lisops.controlplane.evidence.dto;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import io.lisops.contracts.EntityId;
 import java.time.Instant;
-import java.util.UUID;
 
 /**
  * 内部实际来源读取结果，不能通过HTTP直接提交。
@@ -14,4 +14,4 @@ import java.util.UUID;
  * @param from 可选窗口起点
  * @param to 可选窗口终点
  */
-public record DiagnosticSource(UUID hostId,UUID agentId,EvidenceTypes.Type type,String name,JsonNode content,Instant from,Instant to) {}
+public record DiagnosticSource(EntityId hostId,EntityId agentId,EvidenceTypes.Type type,String name,JsonNode content,Instant from,Instant to) {}

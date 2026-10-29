@@ -1,6 +1,7 @@
 package io.lisops.foundation.persistence;
 
 import io.lisops.foundation.http.ApiResponse;
+import io.lisops.contracts.EntityId;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -103,7 +104,7 @@ public class FoundationPersistenceTestController {
      * @param label 需要持久化的基础记录标签
      * @param version 需要与数据库当前值匹配的乐观锁版本
      */
-    public record UpdateRequest(@NotNull Long id, @NotBlank @Size(max = 128) String label, @NotNull @Min(0) Integer version) {}
+    public record UpdateRequest(@NotNull EntityId id, @NotBlank @Size(max = 128) String label, @NotNull @Min(0) Integer version) {}
     /**
      * 触发成对写入回滚场景的合法第一条标签。
      *

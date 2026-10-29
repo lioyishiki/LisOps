@@ -1,9 +1,9 @@
 package io.lisops.controlplane.evidence.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import io.lisops.controlplane.evidence.dto.EvidenceTypes;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.evidence.dto.EvidenceTypes.Window;
-import java.util.UUID;
+import io.lisops.controlplane.evidence.dto.EvidenceTypes;
 
 /** 定义证据采集、不可变归档与逐读授权的调用合同，执行与事务由实现承担。 */
 public interface EvidenceService {
@@ -17,7 +17,7 @@ public interface EvidenceService {
      * @throws org.springframework.dao.DataAccessException 实时授权、采集配额或证据索引的数据库操作失败
      * @throws IllegalStateException 来源无法编码、摘要算法不可用，或归档预留已到期或被替换
      */
-    EvidenceTypes.Metadata collect(UUID hostId,EvidenceTypes.Collect collection);
+    EvidenceTypes.Metadata collect(EntityId hostId,EvidenceTypes.Collect collection);
 
     /**
      * 冻结仅由内部受控来源产生的结果。
@@ -37,7 +37,7 @@ public interface EvidenceService {
      * @throws io.lisops.foundation.http.ApiException 当前授权无效，或引用不存在、未就绪、已经到期
      * @throws org.springframework.dao.DataAccessException 实时授权、采集配额或证据索引的数据库操作失败
      */
-    EvidenceTypes.Metadata metadata(UUID id);
+    EvidenceTypes.Metadata metadata(EntityId id);
 
     /**
      * 逐读校验真实字节摘要，返回完整冻结对象。
@@ -47,5 +47,5 @@ public interface EvidenceService {
      * @throws org.springframework.dao.DataAccessException 实时授权、采集配额或证据索引的数据库操作失败
      * @throws IllegalStateException 运行环境无法提供完整性校验所需的 SHA-256 算法
      */
-    JsonNode content(UUID id);
+    JsonNode content(EntityId id);
 }

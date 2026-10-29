@@ -26,6 +26,7 @@
         <spring-cloud-alibaba.version>2025.0.0.0</spring-cloud-alibaba.version>
         <grpc.version>1.84.0</grpc.version>
         <mybatis-plus.version>3.5.17</mybatis-plus.version>
+        <cosid.version>4.1.1</cosid.version>
         <archunit.version>1.4.1</archunit.version>
         <project.build.outputTimestamp>2026-10-23T00:00:00Z</project.build.outputTimestamp>
     </properties>
@@ -92,6 +93,18 @@
                 <groupId>com.baomidou</groupId>
                 <artifactId>mybatis-plus-jsqlparser</artifactId>
                 <version>${mybatis-plus.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>me.ahoo.cosid</groupId>
+                <artifactId>cosid-core</artifactId>
+                <version>${cosid.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>me.ahoo.cosid</groupId>
+                <artifactId>cosid-jdbc</artifactId>
+                <version>${cosid.version}</version>
             </dependency>
 
             <dependency>

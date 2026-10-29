@@ -1,7 +1,7 @@
 package io.lisops.controlplane.registration.service;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.registration.dto.RegistrationTypes.Binding;
-import java.util.UUID;
 
 /** 定义一次性引导凭证的事务消费与主机绑定的调用合同，执行与事务由实现承担。 */
 public interface RegistrationCredentialConsumer {
@@ -14,5 +14,5 @@ public interface RegistrationCredentialConsumer {
      * @return 本次消费建立的注册绑定、主机标识与恢复代际
      * @throws io.lisops.foundation.http.ApiException 凭证不是当前代际、摘要不匹配、已失效或本次原子消费未成功
      */
-    Binding consume(UUID hostId, String submittedCredential);
+    Binding consume(EntityId hostId, String submittedCredential);
 }

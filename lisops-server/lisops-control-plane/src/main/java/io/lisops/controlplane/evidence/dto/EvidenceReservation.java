@@ -1,7 +1,6 @@
 package io.lisops.controlplane.evidence.dto;
 
 import io.lisops.controlplane.evidence.dto.EvidenceTypes.Authorization;
-import io.lisops.controlplane.evidence.repository.EvidenceRepository.Stored;
 import java.time.Instant;
 
 /**
@@ -13,4 +12,4 @@ import java.time.Instant;
  * @param quality 稳定排序质量标志
  * @param nextCleanupAt 预留清理到期时间
  */
-public record EvidenceReservation(Stored stored, Authorization authorization, String scope, String quality, Instant nextCleanupAt) {}
+public record EvidenceReservation(StoredEvidence stored, Authorization authorization, String scope, String quality, Instant nextCleanupAt) {}

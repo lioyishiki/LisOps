@@ -1,5 +1,6 @@
 package io.lisops.controlplane.agents.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.agents.dto.AgentTypes;
 import io.lisops.controlplane.agents.repository.AgentRepository;
 import io.lisops.controlplane.agents.service.AgentManagementService;
@@ -10,7 +11,6 @@ import io.lisops.controlplane.identity.service.SecurityAccess;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.security.SecuritySecrets;
 import java.time.Clock;
-import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -54,7 +54,7 @@ public class AgentManagementServiceImpl implements AgentManagementService {
      * @return 不含凭据秘密的当前探针资料及平台在线状态
      */
     @Transactional
-    public AgentTypes.Agent find(UUID id) {
+    public AgentTypes.Agent find(EntityId id) {
         access.requireAction("host:read");
         var agent=agents.find(id); access.requireHost(agent.hostId()); presence.reconcile();
         return agents.find(id);
@@ -67,7 +67,7 @@ public class AgentManagementServiceImpl implements AgentManagementService {
      * @return 不含凭据秘密的当前探针资料及平台在线状态
      */
     @Transactional
-    public AgentTypes.Agent rename(UUID id,AgentTypes.Rename request) {
+    public AgentTypes.Agent rename(EntityId id,AgentTypes.Rename request) {
         access.requireAction("host:write"); requireHost(id);
         AgentText.requireBounded(request.name(),128);
         agents.rename(id,request.name());
@@ -82,7 +82,7 @@ public class AgentManagementServiceImpl implements AgentManagementService {
      * @throws ApiException 探针已撤销或不属于当前恢复代际
      */
     @Transactional
-    public AgentTypes.Identity rotate(UUID id) {
+    public AgentTypes.Identity rotate(EntityId id) {
         access.requireAction("credential:issue"); requireHost(id);
         var identity=agents.secret(id);
         if (identity.agent().revokedAt()!=null || !identity.generation().equals(access.current().recoveryGeneration())) throw revoked();
@@ -98,7 +98,7 @@ public class AgentManagementServiceImpl implements AgentManagementService {
      * @return 不含凭据秘密的当前探针资料及平台在线状态
      */
     @Transactional
-    public AgentTypes.Agent revoke(UUID id) {
+    public AgentTypes.Agent revoke(EntityId id) {
         access.requireAction("credential:revoke"); requireHost(id);
         var identity=agents.secret(id);
         if (identity.agent().revokedAt()==null) {
@@ -113,11 +113,11 @@ public class AgentManagementServiceImpl implements AgentManagementService {
      *
      * @param id 目标探针的唯一标识
      */
-    private void requireHost(UUID id) { access.requireHost(agents.find(id).hostId()); }
+    private void requireHost(EntityId id) { access.requireHost(agents.find(id).hostId()); }
     /**
      * 取得当前已认证用户标识，作为业务审计主体。
      *
-     * @return 当前已认证请求用户 UUID 的文本形式
+     * @return 当前已认证请求用户雪花 ID 的十进制文本形式
      */
     private String actor() { return access.current().userId().toString(); }
     /**

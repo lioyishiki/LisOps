@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.http.ApiException;
+import io.lisops.contracts.EntityId;
 import java.time.Instant;
 import java.util.List;
 import org.springframework.dao.DataAccessException;
@@ -122,7 +123,8 @@ public final class RouteLeaseRepository {
      * @throws ApiException 探针标识缺失或不符合路由键允许字符约束
      */
     private String key(String agentId) {
-        if (agentId == null || !agentId.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")) throw unavailable();
+        try { EntityId.parse(agentId); }
+        catch (IllegalArgumentException invalid) { throw unavailable(); }
         return namespace + agentId;
     }
 

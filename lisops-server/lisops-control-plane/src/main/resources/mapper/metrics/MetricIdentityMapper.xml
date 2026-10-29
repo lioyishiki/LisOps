@@ -10,7 +10,7 @@
         SELECT count(*) FROM agents a JOIN hosts h ON h.id=a.host_id
         WHERE a.id=#{agentId} AND a.host_id=#{hostId} AND a.revoked_at IS NULL AND h.deleted_at IS NULL AND a.recovery_generation=#{generation}
     </select>
-    <select id="lockActive" resultType="java.util.UUID">
+    <select id="lockActive" resultType="io.lisops.contracts.EntityId">
         SELECT a.id FROM agents a JOIN hosts h ON h.id=a.host_id WHERE a.id=#{agentId} AND a.host_id=#{hostId}
           AND a.credential_version=#{credentialVersion} AND a.recovery_generation=#{generation} AND a.revoked_at IS NULL AND h.deleted_at IS NULL
         FOR SHARE OF a,h

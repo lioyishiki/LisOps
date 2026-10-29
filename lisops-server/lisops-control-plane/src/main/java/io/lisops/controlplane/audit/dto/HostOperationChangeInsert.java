@@ -1,6 +1,6 @@
 package io.lisops.controlplane.audit.dto;
 
-import java.util.UUID;
+import io.lisops.contracts.EntityId;
 
 /**
  * 持久化真实变更或拒绝事实，失败目标存在性仍由单条SQL核验。
@@ -13,4 +13,4 @@ import java.util.UUID;
  * @param correlationId 原请求关联
  * @param safeFields 仅含允许标识符的JSON
  */
-public record HostOperationChangeInsert(UUID id, UUID hostId, UUID actorId, String action, String outcome, String correlationId, String safeFields) {}
+public record HostOperationChangeInsert(EntityId id, EntityId hostId, EntityId actorId, String action, String outcome, String correlationId, String safeFields) {}

@@ -1,5 +1,6 @@
 package io.lisops.controlplane.hosts.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.audit.service.AuditWriter;
 import io.lisops.controlplane.hosts.dto.HostTypes;
 import io.lisops.controlplane.hosts.repository.HostGrantRepository;
@@ -7,8 +8,8 @@ import io.lisops.controlplane.hosts.repository.HostRepository;
 import io.lisops.controlplane.hosts.service.HostGrantService;
 import io.lisops.controlplane.hosts.validation.HostValidation;
 import io.lisops.controlplane.identity.service.SecurityAccess;
+import io.lisops.foundation.persistence.id.SnowflakeIds;
 import java.util.List;
-import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** 将主机操作权限、资源范围和授权变更放入统一事务边界。 */
 @Service("hostGrantService")
 public class HostGrantServiceImpl implements HostGrantService {
+    private final SnowflakeIds ids;
     private final HostRepository hosts;
     private final HostGrantRepository grants;
     private final SecurityAccess access;
@@ -28,8 +30,10 @@ public class HostGrantServiceImpl implements HostGrantService {
      * @param grants 持久化显式主机授权并推进权限版本的仓储
      * @param access 逐请求读取权威状态的动作与主机资源授权组件
      * @param audit 写入固定标识符事件的事务审计服务
+     * @param ids 使用共享数据库租约的雪花实体发号组件
      */
-    public HostGrantServiceImpl(HostRepository hosts, HostGrantRepository grants, SecurityAccess access, AuditWriter audit) {
+    public HostGrantServiceImpl(HostRepository hosts, HostGrantRepository grants, SecurityAccess access, AuditWriter audit, SnowflakeIds ids) {
+        this.ids = ids;
         this.hosts = hosts;
         this.grants = grants;
         this.access = access;
@@ -39,7 +43,7 @@ public class HostGrantServiceImpl implements HostGrantService {
     /** {@inheritDoc} */
     @Override
     @Transactional(readOnly = true)
-    public List<HostTypes.Grant> list(UUID hostId) {
+    public List<HostTypes.Grant> list(EntityId hostId) {
         authorizedHost(hostId);
         return grants.list(hostId, access.current().recoveryGeneration());
     }
@@ -47,11 +51,11 @@ public class HostGrantServiceImpl implements HostGrantService {
     /** {@inheritDoc} */
     @Override
     @Transactional
-    public HostTypes.Grant create(UUID hostId, HostTypes.GrantCreate request) {
+    public HostTypes.Grant create(EntityId hostId, HostTypes.GrantCreate request) {
         authorizedMutation(hostId);
         var principal = access.current();
         grants.validateTarget(request, principal.recoveryGeneration());
-        UUID grantId = UUID.randomUUID();
+        EntityId grantId = new EntityId(ids.generate());
         HostTypes.Grant grant = new HostTypes.Grant(grantId, hostId, request.userId(), request.roleId(), principal.userId(), null);
         try { grants.insert(grant, principal.recoveryGeneration()); }
         catch (DuplicateKeyException duplicate) { throw HostValidation.conflict(); }
@@ -64,7 +68,7 @@ public class HostGrantServiceImpl implements HostGrantService {
     /** {@inheritDoc} */
     @Override
     @Transactional
-    public void delete(UUID hostId, UUID grantId) {
+    public void delete(EntityId hostId, EntityId grantId) {
         authorizedMutation(hostId);
         var principal = access.current();
         HostTypes.Grant grant = grants.list(hostId, principal.recoveryGeneration()).stream()
@@ -79,7 +83,7 @@ public class HostGrantServiceImpl implements HostGrantService {
      *
      * @param hostId 目标主机资产的唯一标识
      */
-    private void authorizedHost(UUID hostId) {
+    private void authorizedHost(EntityId hostId) {
         access.requireAction("host:grant");
         hosts.find(hostId);
         access.requireHost(hostId);
@@ -91,7 +95,7 @@ public class HostGrantServiceImpl implements HostGrantService {
      * @param hostId 目标主机资产的唯一标识
      * @throws io.lisops.foundation.http.ApiException 主机已删除、授权已变化或操作者当前权限不允许修改
      */
-    private void authorizedMutation(UUID hostId) {
+    private void authorizedMutation(EntityId hostId) {
         access.requireAction("host:grant");
         if (hosts.lock(List.of(hostId)).isEmpty()) throw HostValidation.missing();
         access.requireHost(hostId);

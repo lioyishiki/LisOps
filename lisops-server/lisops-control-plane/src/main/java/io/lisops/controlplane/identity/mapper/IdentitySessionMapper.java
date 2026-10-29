@@ -1,6 +1,7 @@
 package io.lisops.controlplane.identity.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.identity.entity.IdentitySessionEntity;
 import io.lisops.foundation.security.BrowserSessions;
 import java.time.Instant;
@@ -27,5 +28,5 @@ public interface IdentitySessionMapper extends BaseMapper<IdentitySessionEntity>
      * @param now 服务端撤销时间
      * @return 实际变更行数
      */
-    int revoke(@Param("sessionId") UUID sessionId, @Param("userId") UUID userId, @Param("now") Instant now);
+    int revoke(@Param("sessionId") UUID sessionId, @Param("userId") EntityId userId, @Param("now") Instant now);
 }

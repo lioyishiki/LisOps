@@ -1,6 +1,7 @@
 package io.lisops.controlplane.recovery.tool;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import io.lisops.contracts.EntityId;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.lisops.foundation.security.BrowserSecurityProperties;
 import io.lisops.foundation.security.SecuritySecrets;
@@ -32,7 +33,7 @@ public final class RecoveryTool {
             switch (arguments[0]) {
                 case "keygen" -> generateKey(Path.of(arguments[1]));
                 case "activate" -> activate(Path.of(arguments[1]));
-                case "reprove-user" -> reprove(UUID.fromString(arguments[1]));
+                case "reprove-user" -> reprove(EntityId.parse(arguments[1]));
                 case "resume" -> resume(UUID.fromString(arguments[1]));
                 default -> throw new IllegalArgumentException("Unknown recovery command");
             }
@@ -137,11 +138,11 @@ public final class RecoveryTool {
         }
         if (previous != null && !open && sameGeneration) throw new IllegalArgumentException("Isolation requires a fresh recovery generation");
         if (open && previous != null) requireUnchangedScope(candidate, previous.manifest());
-        try (var connection = RecoveryDatabase.connect()) {
+        try (var ids = RecoveryDatabase.snowflakeIds(); var connection = RecoveryDatabase.connect()) {
             if (previous == null) RecoveryDatabase.requireEmpty(connection);
             if (open && previous != null) RecoveryDatabase.requireReproved(connection, previous.manifest());
             if (previous == null || !sameGeneration) RecoveryDatabase.isolate(connection, RecoveryManifest.text(candidate, "recoveryGeneration"));
-            if (!open || previous == null) RecoveryDatabase.repairEpochFloor(connection,candidate);
+            if (!open || previous == null) RecoveryDatabase.repairEpochFloor(connection,candidate,ids);
             if (open) RecoveryDatabase.requireEpochFloor(connection,candidate);
             // 关闸先发布再提交隔离；开闸先提交数据库再发布，异常中断保持拒绝业务。
             if (!open) writeDocuments(candidate, properties, history);
@@ -240,11 +241,11 @@ public final class RecoveryTool {
                                          TrustedRecovery.Snapshot snapshot) throws Exception {
         // 即使待发布文件已签名，续接操作仍必须证明持有当前签名私钥。
         new RecoverySigning(Path.of(environment("LISOPS_RECOVERY_SIGNING_KEY_FILE")), properties.recoveryPublicKey());
-        try (var connection = RecoveryDatabase.connect()) {
+        try (var ids = RecoveryDatabase.snowflakeIds(); var connection = RecoveryDatabase.connect()) {
             if (snapshot.manifest().path("businessOpen").booleanValue()) RecoveryDatabase.requireReproved(connection, snapshot.manifest());
             else {
                 RecoveryDatabase.isolate(connection, snapshot.current().generation());
-                RecoveryDatabase.repairEpochFloor(connection,snapshot.manifest());
+                RecoveryDatabase.repairEpochFloor(connection,snapshot.manifest(),ids);
             }
             RecoveryDatabase.requireEpochFloor(connection,snapshot.manifest());
             connection.commit();
@@ -272,14 +273,14 @@ public final class RecoveryTool {
      * @throws Exception 获取锁、恢复验证或账户重证事务失败
      * @throws IllegalArgumentException 业务尚未关闭，不允许重新证明账户
      */
-    private static void reprove(UUID userId) throws Exception {
+    private static void reprove(EntityId userId) throws Exception {
         var properties = properties();
         try (FileChannel lockFile = FileChannel.open(properties.recoveryDirectory().resolve("activation.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
              var lock = lockFile.lock()) {
             var snapshot = new TrustedRecovery(properties).snapshot();
             if (snapshot.manifest().path("businessOpen").asBoolean(true)) throw new IllegalArgumentException("Recovery reproof requires isolation");
-            try (var connection = RecoveryDatabase.connect()) {
-                RecoveryDatabase.reproveAccount(connection, snapshot.manifest(), userId);
+            try (var ids = RecoveryDatabase.snowflakeIds(); var connection = RecoveryDatabase.connect()) {
+                RecoveryDatabase.reproveAccount(connection, snapshot.manifest(), userId, ids);
                 connection.commit();
             }
         }

@@ -1,5 +1,6 @@
 package io.lisops.controlplane.metrics.dto;
 
+import io.lisops.contracts.EntityId;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -54,7 +55,7 @@ public final class MetricPersistenceRows {
      * @param storageHash 锁定存储编码摘要
      */
     public record ReceiptRow(String pointKey,String seriesKey,String canonicalLabels,Long collectedAt,String contentHash,
-            UUID hostId,UUID agentId,String recoveryGeneration,Long credentialVersion,Instant firstReceivedAt,Long firstSampleAgeMs,
+            EntityId hostId,EntityId agentId,String recoveryGeneration,Long credentialVersion,Instant firstReceivedAt,Long firstSampleAgeMs,
             String[] quality,String status,String reason,String storageOutcome,Instant retryUntil,Instant hardDeadline,
             Instant protectUntil,Instant firstConfirmedAt,Instant terminalAt,Long rowVersion,Integer reconciliationAttempts,
             Instant dbNow,String storageHash) {}

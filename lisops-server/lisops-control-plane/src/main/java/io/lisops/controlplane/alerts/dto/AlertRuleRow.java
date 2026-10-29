@@ -1,9 +1,9 @@
 package io.lisops.controlplane.alerts.dto;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.alerts.dto.AlertTypes.Operator;
 import io.lisops.controlplane.alerts.dto.AlertTypes.Severity;
 import java.time.Instant;
-import java.util.UUID;
 
 /**
  * 规则表的真实持久化投影，维度仍由仓储按原合同解码。
@@ -24,4 +24,4 @@ import java.util.UUID;
  * @param createdAt 首次创建时间
  * @param updatedAt 最近修改时间
  */
-public record AlertRuleRow(UUID id, UUID hostId, UUID agentId, String name, String metric, String dimensions, Operator triggerOperator, double triggerThreshold, Operator recoveryOperator, double recoveryThreshold, Severity severity, boolean enabled, long version, Instant createdAt, Instant updatedAt) {}
+public record AlertRuleRow(EntityId id, EntityId hostId, EntityId agentId, String name, String metric, String dimensions, Operator triggerOperator, double triggerThreshold, Operator recoveryOperator, double recoveryThreshold, Severity severity, boolean enabled, long version, Instant createdAt, Instant updatedAt) {}

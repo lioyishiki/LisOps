@@ -1,14 +1,14 @@
 package io.lisops.controlplane.metrics.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.agents.dto.AgentTypes;
 import io.lisops.controlplane.agents.service.AgentRouteVerifier;
+import io.lisops.controlplane.metrics.mapper.MetricIdentityMapper;
 import io.lisops.controlplane.metrics.repository.MetricReceiptRepository;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.metrics.MetricTypes;
 import io.lisops.foundation.security.TrustedRecovery;
-import java.util.UUID;
 import org.springframework.http.HttpStatus;
-import io.lisops.controlplane.metrics.mapper.MetricIdentityMapper;
 import org.springframework.stereotype.Component;
 
 /** 在接收、确认和返回成功之前复核主机、凭据和连接权威。 */
@@ -49,7 +49,7 @@ public class MetricIdentityGuard {
      * @param agentId 明确探针
      * @throws ApiException 绑定失效、撤销或恢复代际改变
      */
-    public void requireActive(UUID hostId,UUID agentId) {
+    public void requireActive(EntityId hostId,EntityId agentId) {
         Integer matching=mapper.countActive(hostId,agentId,recovery.current().generation());
         if (matching==null || matching!=1) throw invalid();
     }

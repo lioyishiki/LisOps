@@ -1,5 +1,6 @@
 package io.lisops.controlplane.identity.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.audit.service.AuditWriter;
 import io.lisops.controlplane.identity.dto.IdentityDtos;
 import io.lisops.controlplane.identity.repository.IdentityManagementRepository;
@@ -8,8 +9,8 @@ import io.lisops.controlplane.identity.service.SecurityAccess;
 import io.lisops.controlplane.identity.validation.IdentityActions;
 import io.lisops.controlplane.identity.validation.PasswordHasher;
 import io.lisops.foundation.http.ApiException;
+import io.lisops.foundation.persistence.id.SnowflakeIds;
 import java.util.Set;
-import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -18,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** 协调用户与角色变更、越权授予防护、会话失效和事务审计。 */
 @Service("identityManagementService")
 public class IdentityManagementServiceImpl implements IdentityManagementService {
+    private final SnowflakeIds ids;
     private final IdentityManagementRepository repository;
     private final SecurityAccess access;
     private final PasswordHasher passwords;
@@ -29,8 +31,10 @@ public class IdentityManagementServiceImpl implements IdentityManagementService 
      * @param access 逐请求读取权威状态的动作与主机资源授权组件
      * @param passwords 执行密码校验、随机盐派生和摘要生成的组件
      * @param audit 写入固定标识符事件的事务审计服务
+     * @param ids 使用共享数据库租约的雪花实体发号组件
      */
-    public IdentityManagementServiceImpl(IdentityManagementRepository repository, SecurityAccess access, PasswordHasher passwords, AuditWriter audit) {
+    public IdentityManagementServiceImpl(IdentityManagementRepository repository, SecurityAccess access, PasswordHasher passwords, AuditWriter audit, SnowflakeIds ids) {
+        this.ids = ids;
         this.repository = repository; this.access = access; this.passwords = passwords; this.audit = audit;
     }
     /**
@@ -57,7 +61,7 @@ public class IdentityManagementServiceImpl implements IdentityManagementService 
         access.requireAction("identity:manage");
         repository.lockChanges();
         validateRoleAssignment(submitted.roleIds());
-        UUID id = UUID.randomUUID();
+        EntityId id = new EntityId(ids.generate());
         String generation = access.current().recoveryGeneration();
         try {
             repository.insertUser(id,submitted.username(),passwords.hash(submitted.password()),generation);
@@ -73,7 +77,7 @@ public class IdentityManagementServiceImpl implements IdentityManagementService 
      * @param submitted 账户启用状态与完整角色集合
      * @return 不含密码摘要的用户状态、角色关系与权限版本视图
      */
-    @Transactional public IdentityDtos.UserView updateUser(UUID userId, IdentityDtos.UpdateUser submitted) {
+    @Transactional public IdentityDtos.UserView updateUser(EntityId userId, IdentityDtos.UpdateUser submitted) {
         access.requireAction("identity:manage");
         repository.lockChanges();
         String generation = access.current().recoveryGeneration();
@@ -91,7 +95,7 @@ public class IdentityManagementServiceImpl implements IdentityManagementService 
      * @param userId 目标用户的唯一标识
      * @param password 待按密码策略校验或验证的密码明文，禁止记录日志
      */
-    @Transactional public void resetPassword(UUID userId, String password) {
+    @Transactional public void resetPassword(EntityId userId, String password) {
         access.requireAction("identity:manage");
         repository.lockChanges();
         repository.user(userId, access.current().recoveryGeneration());
@@ -103,7 +107,7 @@ public class IdentityManagementServiceImpl implements IdentityManagementService 
      *
      * @param userId 目标用户的唯一标识
      */
-    @Transactional public void deleteUser(UUID userId) {
+    @Transactional public void deleteUser(EntityId userId) {
         access.requireAction("identity:manage");
         repository.lockChanges();
         String generation = access.current().recoveryGeneration();
@@ -124,7 +128,7 @@ public class IdentityManagementServiceImpl implements IdentityManagementService 
         access.requireAction("identity:manage");
         repository.lockChanges();
         validateActions(submitted.actions());
-        UUID id = UUID.randomUUID();
+        EntityId id = new EntityId(ids.generate());
         try { repository.insertRole(id,submitted.code(),submitted.name()); }
         catch (DuplicateKeyException duplicate) { throw IdentityManagementRepository.conflict("角色编码已存在"); }
         repository.replaceActions(id, submitted.actions());
@@ -139,7 +143,7 @@ public class IdentityManagementServiceImpl implements IdentityManagementService 
      * @return 指定角色的编码、名称及当前完整动作权限视图
      * @throws ApiException 角色不存在、操作目标受保护或提交动作超出可授予范围
      */
-    @Transactional public IdentityDtos.RoleView updateRole(UUID roleId, IdentityDtos.UpdateRole submitted) {
+    @Transactional public IdentityDtos.RoleView updateRole(EntityId roleId, IdentityDtos.UpdateRole submitted) {
         access.requireAction("identity:manage");
         repository.lockChanges();
         var role = repository.role(roleId);
@@ -157,9 +161,10 @@ public class IdentityManagementServiceImpl implements IdentityManagementService 
      * @param roleId 目标角色的唯一标识
      * @throws ApiException 角色不存在、是内置角色或仍被账户使用
      */
-    @Transactional public void deleteRole(UUID roleId) {
+    @Transactional public void deleteRole(EntityId roleId) {
         access.requireAction("identity:manage");
         repository.lockChanges();
+        repository.lockRole(roleId);
         if (repository.role(roleId).builtin()) throw IdentityManagementRepository.conflict("内置角色不能删除");
         Long assignments = repository.roleAssignments(roleId);
         if (assignments != null && assignments > 0) throw IdentityManagementRepository.conflict("角色仍被账户或主机授权使用");
@@ -171,8 +176,8 @@ public class IdentityManagementServiceImpl implements IdentityManagementService 
      *
      * @param roleIds 用户应持有的完整角色标识集合
      */
-    private void validateRoleAssignment(Set<UUID> roleIds) {
-        for (UUID roleId : roleIds) validateActions(repository.role(roleId).actions());
+    private void validateRoleAssignment(Set<EntityId> roleIds) {
+        for (EntityId roleId : roleIds) validateActions(repository.role(roleId).actions());
     }
     /**
      * 只接受平台已知且当前操作者持有的动作权限。
@@ -191,5 +196,5 @@ public class IdentityManagementServiceImpl implements IdentityManagementService 
      * @param action 需要校验或记录的固定动作权限标识
      * @param target 审计目标的固定资源标识，不包含任意业务文本
      */
-    private void event(String action, UUID target) { audit.event(access.auditActor().toString(), action, target.toString(), "SUCCESS"); }
+    private void event(String action, EntityId target) { audit.event(access.auditActor().toString(), action, target.toString(), "SUCCESS"); }
 }

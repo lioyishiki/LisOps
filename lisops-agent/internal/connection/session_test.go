@@ -142,9 +142,9 @@ func TestFragmentedMessageSizeLimit(t *testing.T) {
 
 // fixtureIdentity 构造格式自洽的测试身份，避免连接测试依赖真实注册服务。
 func fixtureIdentity() identity.Identity {
-	agentID := "00000000-0000-4000-8000-000000000001"
+	agentID := "240000000000000001"
 	generation := strings.Repeat("A", 43)
-	return identity.Identity{AgentID: agentID, RecoveryGeneration: generation, Credential: "lisagent1." + generation + "." + agentID + "." + strings.Repeat("B", 43)}
+	return identity.Identity{AgentID: agentID, RecoveryGeneration: generation, Credential: "lisagent2." + generation + "." + agentID + "." + strings.Repeat("B", 43)}
 }
 
 // serverExchange 模拟服务端 READY、心跳确认与探测交互，并核对探针返回的序列和关联信息。

@@ -1,5 +1,6 @@
 package io.lisops.controlplane.metrics.controller;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.metrics.dto.MetricRegistrationTypes;
 import io.lisops.controlplane.metrics.service.MetricQueryService;
 import io.lisops.controlplane.metrics.service.MetricRegistrationService;
@@ -9,7 +10,6 @@ import io.lisops.foundation.metrics.MetricCatalog;
 import io.lisops.foundation.metrics.MetricTypes;
 import io.lisops.foundation.security.RequiresAction;
 import java.util.List;
-import java.util.UUID;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -50,7 +50,7 @@ public class MetricController {
      */
     @PostMapping("/api/v1/hosts/{hostId}/metrics/query")
     @RequiresAction("metric:read")
-    public ApiResponse<MetricTypes.QueryResult> query(@PathVariable UUID hostId,@RequestBody byte[] body) {
+    public ApiResponse<MetricTypes.QueryResult> query(@PathVariable EntityId hostId,@RequestBody byte[] body) {
         return ApiResponse.success(queries.queryForHost(hostId,json.read(body,MetricTypes.Query.class)));
     }
 
@@ -62,7 +62,7 @@ public class MetricController {
      */
     @GetMapping("/api/v1/hosts/{hostId}/metrics/registrations")
     @RequiresAction("metric:read")
-    public ApiResponse<List<MetricRegistrationTypes.Registration>> registrations(@PathVariable UUID hostId,@RequestParam UUID agentId) {
+    public ApiResponse<List<MetricRegistrationTypes.Registration>> registrations(@PathVariable EntityId hostId,@RequestParam EntityId agentId) {
         return ApiResponse.success(registry.registrations(hostId,agentId));
     }
 
@@ -74,7 +74,7 @@ public class MetricController {
      */
     @PostMapping("/api/v1/hosts/{hostId}/metrics/registrations")
     @RequiresAction("metric:write")
-    public ApiResponse<MetricRegistrationTypes.Registration> register(@PathVariable UUID hostId,@RequestBody byte[] body) {
+    public ApiResponse<MetricRegistrationTypes.Registration> register(@PathVariable EntityId hostId,@RequestBody byte[] body) {
         return ApiResponse.success(registry.register(hostId,body));
     }
 
@@ -86,7 +86,7 @@ public class MetricController {
      */
     @GetMapping("/api/v1/hosts/{hostId}/metrics/budget")
     @RequiresAction("metric:read")
-    public ApiResponse<MetricRegistrationTypes.Budget> budget(@PathVariable UUID hostId,@RequestParam UUID agentId) {
+    public ApiResponse<MetricRegistrationTypes.Budget> budget(@PathVariable EntityId hostId,@RequestParam EntityId agentId) {
         return ApiResponse.success(registry.budget(hostId,agentId));
     }
 }

@@ -1,8 +1,8 @@
 package io.lisops.controlplane.alerts.service;
 
-import io.lisops.controlplane.alerts.dto.AlertTypes;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.alerts.dto.AlertTypes.Filter;
-import java.util.UUID;
+import io.lisops.controlplane.alerts.dto.AlertTypes;
 
 /** 定义可见告警查询、确认及通知读取的调用合同，执行与事务由实现承担。 */
 public interface AlertQueryService {
@@ -23,7 +23,7 @@ public interface AlertQueryService {
      * @throws io.lisops.foundation.http.ApiException 当前会话、动作或目标主机授权无效，或指定告警不存在
      * @throws org.springframework.dao.DataAccessException 实时授权、告警、通知或确认审计的数据库操作失败
      */
-    AlertTypes.Alert find(UUID id);
+    AlertTypes.Alert find(EntityId id);
 
     /**
      * 幂等记录首次确认者和时间，成功审计与确认同事务。
@@ -32,7 +32,7 @@ public interface AlertQueryService {
      * @throws io.lisops.foundation.http.ApiException 当前会话、动作或目标主机授权无效，或指定告警不存在
      * @throws org.springframework.dao.DataAccessException 实时授权、告警、通知或确认审计的数据库操作失败
      */
-    AlertTypes.Alert acknowledge(UUID id);
+    AlertTypes.Alert acknowledge(EntityId id);
 
     /**
      * 仅返回本用户且目前仍有主机权限的通知。

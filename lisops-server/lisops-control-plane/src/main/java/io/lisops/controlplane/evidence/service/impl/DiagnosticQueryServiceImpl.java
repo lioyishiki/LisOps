@@ -1,10 +1,10 @@
 package io.lisops.controlplane.evidence.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.evidence.dto.EvidenceTypes;
 import io.lisops.controlplane.evidence.service.DiagnosticQueryService;
 import io.lisops.controlplane.evidence.service.EvidenceService;
 import io.lisops.foundation.http.ApiException;
-import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
@@ -37,7 +37,7 @@ public class DiagnosticQueryServiceImpl implements DiagnosticQueryService {
      * @throws IllegalStateException 来源内容损坏、无法编码，或归档预留已到期或被替换
      * @throws IllegalArgumentException 平台或指标来源无法转换为 JSON 快照
      */
-    public EvidenceTypes.QueryResult query(UUID hostId,EvidenceTypes.Query query) {
+    public EvidenceTypes.QueryResult query(EntityId hostId,EvidenceTypes.Query query) {
         freezer.requireAccess(hostId);
         return switch (query.queryType()) {
             case "HOST_SUMMARY" -> freezer.freeze(platform.host(hostId,query));
@@ -58,7 +58,7 @@ public class DiagnosticQueryServiceImpl implements DiagnosticQueryService {
      * @throws org.springframework.dao.DataAccessException 读取当前授权、真实来源或提交证据索引失败
      * @throws IllegalStateException 来源内容损坏、无法编码，或归档预留已到期或被替换
      */
-    private EvidenceTypes.QueryResult collect(UUID hostId,EvidenceTypes.Query query) {
+    private EvidenceTypes.QueryResult collect(EntityId hostId,EvidenceTypes.Query query) {
         if (query.collection()==null || !query.queryType().equals(query.collection().evidenceType().name())
                 || query.metrics()!=null || query.from()!=null || query.to()!=null) throw invalid();
         return new EvidenceTypes.QueryResult("AVAILABLE","OK",evidence.collect(hostId,query.collection()));

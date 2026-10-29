@@ -1,13 +1,16 @@
 package io.lisops.controlplane.alerts.repository;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.alerts.dto.AlertPublishCompletion;
+import io.lisops.controlplane.alerts.dto.AlertPublishCoordinates;
+import io.lisops.controlplane.alerts.dto.AlertPublishLease;
 import io.lisops.controlplane.alerts.dto.AlertPublishStart;
 import io.lisops.controlplane.alerts.integration.AlertBroker;
 import io.lisops.controlplane.alerts.mapper.AlertOutboxMapper;
+import io.lisops.foundation.persistence.id.SnowflakeIds;
 import io.lisops.foundation.security.SecuritySecrets;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.EmptyResultDataAccessException;
@@ -17,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** 对发布意图实施租约、有限重试和每attempt条件回写，迟到结果不能覆盖新attempt。 */
 @Repository
 public class AlertOutboxRepository {
+    private final SnowflakeIds ids;
     private static final int[] BACKOFF={1,2,4,8,16,32,60};
     private final AlertOutboxMapper mapper;
     private final Clock clock;
@@ -24,29 +28,22 @@ public class AlertOutboxRepository {
      * 注入数据库与平台时钟。
      * @param mapper 事务数据库
      * @param clock 平台时钟
+     * @param ids 官方协调的实体雪花发号器
      */
-    public AlertOutboxRepository(AlertOutboxMapper mapper,Clock clock) { this.mapper=mapper; this.clock=clock; }
-    /**
-     * 租约中的一次投递。
-     * @param eventId 稳定业务事件
-     * @param attemptId 独立本次发送
-     * @param attemptNo 总尝试次数
-     * @param payload 原始不可变正文
-     */
-    public record Pending(UUID eventId,UUID attemptId,int attemptNo,String payload) {}
+    public AlertOutboxRepository(AlertOutboxMapper mapper,Clock clock,SnowflakeIds ids) { this.ids=ids; this.mapper=mapper; this.clock=clock; }
     /**
      * 抢占最早可发送事件，最多八次自动尝试。
      * @return 租约事件；没有到期记录时为空
      * @throws DataAccessException 发布租约、尝试历史或已完成记录的数据库操作失败
      */
     @Transactional
-    public Pending claim() {
+    public AlertPublishLease claim() {
         mapper.exhaustAttempts();
         mapper.expireAttempts();
         var records=mapper.candidates();
         if (records.isEmpty()) return null;
         var row=records.getFirst();
-        var pending=new Pending(row.eventId(),UUID.randomUUID(),row.attemptNo()+1,row.payload());
+        var pending=new AlertPublishLease(row.eventId(),new EntityId(ids.generate()),row.attemptNo()+1,row.payload());
         mapper.lease(pending);
         return pending;
     }
@@ -58,7 +55,7 @@ public class AlertOutboxRepository {
      * @throws IllegalStateException 发布租约已被替换、本次尝试已完成，或 SHA-256 摘要算法不可用
      */
     @Transactional
-    public void started(Pending pending,AlertBroker.Coordinates coordinates) {
+    public void started(AlertPublishLease pending,AlertPublishCoordinates coordinates) {
         var currentRows=mapper.lockCurrent(pending.eventId());
         if (currentRows.isEmpty()) throw new EmptyResultDataAccessException(1);
         var current=currentRows.getFirst();
@@ -74,7 +71,7 @@ public class AlertOutboxRepository {
      * @throws DataAccessException 发布租约、尝试历史或已完成记录的数据库操作失败
      */
     @Transactional
-    public void completed(Pending pending,AlertBroker.Outcome outcome) {
+    public void completed(AlertPublishLease pending,AlertBroker.Outcome outcome) {
         int recorded=mapper.completeAttempt(new AlertPublishCompletion(pending.attemptId(),outcome.returned(),outcome.confirmed(),outcome.reason(),outcome.published()));
         if (recorded!=1) return;
         if (outcome.published()) {

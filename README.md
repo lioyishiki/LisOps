@@ -55,7 +55,7 @@ Go 探针主动建立 WSS 连接，上报主机数据并接收任务；Java 服�
 | --- | --- | --- |
 | Java 工程 | JDK 21、Maven Wrapper 3.9.11、Spring Boot 3.5.16、Spring MVC、Bean Validation | 四个运行角色；Cloud 2025.0.0 / Alibaba 2025.0.0.0；OpenFeign / LoadBalancer、Nacos 官方发现集成与 Servlet Gateway MVC |
 | 认证授权 | Sa-Token 1.46.0、会话 Cookie、CSRF、服务端动作及主机授权 | 业务授权由 control-plane 裁决 |
-| 数据访问 | PostgreSQL、Flyway、MyBatis-Plus 3.5.17 | 按业务维护 Mapper / Entity；复杂查询显式映射，保留事务、行锁和乐观锁边界 |
+| 数据访问 | PostgreSQL、Flyway、MyBatis-Plus 3.5.17、CosId 4.1.1 | 实体使用 BIGINT 雪花主键与逻辑关联，API 使用十进制字符串；官方 PostgreSQL 租约协调节点，保留事务、行锁和乐观锁边界 |
 | 服务通信 | OpenFeign / LoadBalancer / OkHttp、Nacos Discovery Starter、gRPC Java 1.84.0 / Protobuf 4.35.1、WSS | 探针内部 HTTP 使用官方声明式客户端与发现；精确连接归属由业务核验；Java → Python 使用 gRPC，探针主动连接 WSS |
 | 主机探针 | Go 1.27.3、coder/websocket 1.8.14、gopsutil/v4 4.26.9、sigs.k8s.io/json、x/sys | 官方系统采集与严格 JSON；平台适配保留身份、期限、口径、缺失质量和文件权限 |
 | Python AI | Python 3.12、grpcio 1.84.0、Protobuf 7.36.2、LangGraph 1.2.16 | `grpc.aio` 与两节点合成图；Starlette / Uvicorn 探测，prometheus-client、OpenTelemetry SDK、python-json-logger；尚无真实模型诊断 |

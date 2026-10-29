@@ -1,6 +1,7 @@
 package io.lisops.controlplane.evidence.dto;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import io.lisops.contracts.EntityId;
 import io.lisops.foundation.metrics.MetricTypes;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -41,7 +42,7 @@ public final class EvidenceTypes {
      * @param permissionVersion 当前用户权限版本
      * @param policyVersion 采集策略版本
      */
-    public record Authorization(UUID userId,UUID hostId,String action,String recoveryGeneration,long permissionVersion,String policyVersion) {}
+    public record Authorization(EntityId userId,EntityId hostId,String action,String recoveryGeneration,long permissionVersion,String policyVersion) {}
     /**
      * 完整内部请求，Gateway另核验真实连接路由。
      * @param hostId 主机
@@ -53,7 +54,7 @@ public final class EvidenceTypes {
      * @param authorization Java生成的授权
      * @param parameters 类型化批准参数
      */
-    public record Request(UUID hostId,UUID agentId,long connectionEpoch,UUID correlationId,Type evidenceType,
+    public record Request(EntityId hostId,EntityId agentId,long connectionEpoch,UUID correlationId,Type evidenceType,
             Instant deadline,Authorization authorization,Map<String,Object> parameters) {}
     /**
      * Gateway根据真实WSS关联补充身份和接收时间。
@@ -71,7 +72,7 @@ public final class EvidenceTypes {
      * @param quality 质量原因
      * @param content 有界JSON证据内容
      */
-    public record Response(UUID hostId,UUID agentId,long connectionEpoch,UUID correlationId,Type evidenceType,
+    public record Response(EntityId hostId,EntityId agentId,long connectionEpoch,UUID correlationId,Type evidenceType,
             Status status,String reason,Instant collectedAt,Instant receivedAt,String source,boolean truncated,
             Set<String> quality,JsonNode content) {}
     /**
@@ -93,7 +94,7 @@ public final class EvidenceTypes {
      * @param truncated 截断标记
      * @param quality 明确质量状态
      */
-    public record Metadata(UUID evidenceId,UUID hostId,UUID agentId,long connectionEpoch,UUID correlationId,Type evidenceType,
+    public record Metadata(EntityId evidenceId,EntityId hostId,EntityId agentId,long connectionEpoch,UUID correlationId,Type evidenceType,
             String source,String sha256,int objectSize,Instant collectedAt,Instant receivedAt,Instant expiresAt,
             Instant windowStart,Instant windowEnd,boolean truncated,Set<String> quality) {}
     /**

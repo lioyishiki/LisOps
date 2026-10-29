@@ -6,7 +6,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
+import io.lisops.contracts.EntityId;
 
 /** 解析已声明证据的账户、角色和主机授权恢复范围。 */
 final class RecoveryProofs {
@@ -16,7 +16,7 @@ final class RecoveryProofs {
      * @param userId 目标用户的唯一标识
      * @param roleCodes 该恢复账户被明确证明的角色编码集合
      */
-    record Account(UUID userId, Set<String> roleCodes) {}
+    record Account(EntityId userId, Set<String> roleCodes) {}
     /**
      * 承载签名恢复清单中某角色的完整动作证明。
      *
@@ -32,7 +32,7 @@ final class RecoveryProofs {
      * @param userId 目标用户的唯一标识
      * @param roleId 目标角色的唯一标识
      */
-    record Grant(UUID grantId, UUID hostId, UUID userId, UUID roleId) {}
+    record Grant(EntityId grantId, EntityId hostId, EntityId userId, EntityId roleId) {}
     /**
      * 描述恢复主机授权目标组合，供检测重复授权范围。
      *
@@ -40,10 +40,10 @@ final class RecoveryProofs {
      * @param userId 目标用户的唯一标识
      * @param roleId 目标角色的唯一标识
      */
-    private record GrantTarget(UUID hostId, UUID userId, UUID roleId) {}
+    private record GrantTarget(EntityId hostId, EntityId userId, EntityId roleId) {}
 
     private final String generation;
-    private final Map<UUID, Account> accounts;
+    private final Map<EntityId, Account> accounts;
     private final Map<String, Role> roles;
     private final Set<Grant> grants;
 
@@ -55,7 +55,7 @@ final class RecoveryProofs {
      * @param roles 以角色编码索引的已验证动作证明集合
      * @param grants 签名清单中允许恢复的完整主机授权证明集合
      */
-    private RecoveryProofs(String generation, Map<UUID, Account> accounts, Map<String, Role> roles, Set<Grant> grants) {
+    private RecoveryProofs(String generation, Map<EntityId, Account> accounts, Map<String, Role> roles, Set<Grant> grants) {
         this.generation = generation;
         this.accounts = Map.copyOf(accounts);
         this.roles = Map.copyOf(roles);
@@ -70,7 +70,7 @@ final class RecoveryProofs {
      */
     static RecoveryProofs parse(JsonNode manifest) {
         Map<String, Role> roles = parseRoles(array(manifest, "roles"));
-        Map<UUID, Account> accounts = parseAccounts(array(manifest, "accounts"), roles.keySet());
+        Map<EntityId, Account> accounts = parseAccounts(array(manifest, "accounts"), roles.keySet());
         Set<Grant> grants = parseGrants(array(manifest, "hostGrants"), accounts.keySet());
         return new RecoveryProofs(RecoveryManifest.text(manifest, "recoveryGeneration"), accounts, roles, grants);
     }
@@ -82,7 +82,7 @@ final class RecoveryProofs {
      * @return 供认证使用的内部账户快照
      * @throws IllegalArgumentException 指定账户不在签名清单的已证明范围内
      */
-    Account account(UUID userId) {
+    Account account(EntityId userId) {
         Account account = accounts.get(userId);
         if (account == null) throw invalid();
         return account;
@@ -99,7 +99,7 @@ final class RecoveryProofs {
      *
      * @return 按唯一账户标识索引的已验证恢复证明；没有账户时为空映射
      */
-    Map<UUID, Account> accounts() { return accounts; }
+    Map<EntityId, Account> accounts() { return accounts; }
     /**
      * 按已验证的角色编码取得其动作证明。
      *
@@ -140,11 +140,11 @@ final class RecoveryProofs {
      * @return 按唯一账户标识索引的已验证恢复证明；没有账户时为空映射
      * @throws IllegalArgumentException 账户标识重复，或引用了没有证明的角色编码
      */
-    private static Map<UUID, Account> parseAccounts(JsonNode entries, Set<String> knownRoles) {
-        Map<UUID, Account> accounts = new HashMap<>();
+    private static Map<EntityId, Account> parseAccounts(JsonNode entries, Set<String> knownRoles) {
+        Map<EntityId, Account> accounts = new HashMap<>();
         for (JsonNode entry : entries) {
             evidence(entry);
-            UUID userId = uuid(entry, "userId");
+            EntityId userId = entityId(entry, "userId");
             Set<String> roleCodes = strings(array(entry, "roleCodes"));
             if (!entry.path("enabled").isBoolean() || !entry.path("enabled").booleanValue()
                     || !knownRoles.containsAll(roleCodes)
@@ -161,16 +161,16 @@ final class RecoveryProofs {
      * @return 清单允许恢复的主机授权证明集合；未声明授权时为空集合
      * @throws IllegalArgumentException 授权目标没有严格二选一，或标识、主机与目标组合重复
      */
-    private static Set<Grant> parseGrants(JsonNode entries, Set<UUID> accountIds) {
+    private static Set<Grant> parseGrants(JsonNode entries, Set<EntityId> accountIds) {
         Set<Grant> grants = new HashSet<>();
-        Set<UUID> grantIds = new HashSet<>();
+        Set<EntityId> grantIds = new HashSet<>();
         Set<GrantTarget> targets = new HashSet<>();
         for (JsonNode entry : entries) {
             evidence(entry);
             if (entry.hasNonNull("userId") == entry.hasNonNull("roleId")) throw invalid();
-            UUID userId = entry.hasNonNull("userId") ? uuid(entry, "userId") : null;
-            UUID roleId = entry.hasNonNull("roleId") ? uuid(entry, "roleId") : null;
-            Grant grant = new Grant(uuid(entry, "grantId"), uuid(entry, "hostId"), userId, roleId);
+            EntityId userId = entry.hasNonNull("userId") ? entityId(entry, "userId") : null;
+            EntityId roleId = entry.hasNonNull("roleId") ? entityId(entry, "roleId") : null;
+            Grant grant = new Grant(entityId(entry, "grantId"), entityId(entry, "hostId"), userId, roleId);
             if (userId != null && !accountIds.contains(userId) || !grantIds.add(grant.grantId())
                     || !targets.add(new GrantTarget(grant.hostId(), userId, roleId))) throw invalid();
             grants.add(grant);
@@ -218,18 +218,16 @@ final class RecoveryProofs {
     }
 
     /**
-     * 只接受规范小写 UUID 文本，避免同一身份具有多种输入形式。
+     * 只接受规范正 bigint 十进制文本，避免同一身份具有多种输入形式。
      *
      * @param proof 需要校验字段与证据的单项恢复证明
      * @param field 需要读取并严格校验类型的 JSON 字段名
-     * @return 由规范小写 UUID 文本解析的标识
-     * @throws IllegalArgumentException 标识不是规范小写 UUID 文本
+     * @return 由规范正 bigint 十进制文本解析的标识
+     * @throws IllegalArgumentException 标识不是规范正 bigint 十进制文本
      */
-    private static UUID uuid(JsonNode proof, String field) {
+    private static EntityId entityId(JsonNode proof, String field) {
         String encoded = RecoveryManifest.text(proof, field);
-        UUID id = UUID.fromString(encoded);
-        if (!id.toString().equals(encoded)) throw invalid();
-        return id;
+        return EntityId.parse(encoded);
     }
 
     /**

@@ -1,5 +1,6 @@
 package io.lisops.controlplane.audit.repository;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.audit.dto.AuditEvent;
 import io.lisops.controlplane.audit.dto.AuditEventInsert;
 import io.lisops.controlplane.audit.dto.AuditQuery;
@@ -7,7 +8,6 @@ import io.lisops.controlplane.audit.dto.AuditSearch;
 import io.lisops.controlplane.audit.dto.HostOperationChangeInsert;
 import io.lisops.controlplane.audit.mapper.AuditMapper;
 import java.util.List;
-import java.util.UUID;
 import org.springframework.stereotype.Repository;
 
 /** 保存安全审计与真实变更事实；事务传播和公开投影仍由原用例控制。 */
@@ -51,7 +51,7 @@ public class AuditRepository {
      * @param ruleId 当前规则标识
      * @return 实际目标；未知规则为空列表
      */
-    public List<UUID> ruleHosts(UUID ruleId) { return mapper.ruleHosts(ruleId); }
+    public List<EntityId> ruleHosts(EntityId ruleId) { return mapper.ruleHosts(ruleId); }
     /**
      * 主体列原本为文本，保留字符串绑定和原整数页偏移。
      * @param query 已验证的查询合同

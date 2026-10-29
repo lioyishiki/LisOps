@@ -2,6 +2,7 @@ package io.lisops.controlplane.audit.service.impl;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.audit.dto.AuditTypes.FailedChange;
 import io.lisops.controlplane.audit.dto.HostOperationChangeInsert;
 import io.lisops.controlplane.audit.repository.AuditRepository;
@@ -10,6 +11,7 @@ import io.lisops.controlplane.audit.service.HostOperationChangeWriter;
 import io.lisops.controlplane.identity.service.SecurityAccess;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.http.RequestContext;
+import io.lisops.foundation.persistence.id.SnowflakeIds;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -22,6 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** 将实际已成功业务变更写入同事务，只允许不含秘密的固定字段。 */
 @Component("hostOperationChangeWriter")
 public class HostOperationChangeWriterImpl implements HostOperationChangeWriter {
+    private final SnowflakeIds ids;
     private static final Set<String> FIELDS=Set.of("hostId","agentId","ruleId","version","groupId","platform","registrationStatus","dimension","alias");
     private final AuditRepository repository;
     private final ObjectMapper json;
@@ -33,8 +36,10 @@ public class HostOperationChangeWriterImpl implements HostOperationChangeWriter 
      * @param json JSON编码
      * @param access 当前主体
      * @param audit 标准审计
+     * @param ids 使用共享数据库租约的雪花实体发号组件
      */
-    public HostOperationChangeWriterImpl(AuditRepository repository,ObjectMapper json,SecurityAccess access,AuditWriter audit) {
+    public HostOperationChangeWriterImpl(AuditRepository repository,ObjectMapper json,SecurityAccess access,AuditWriter audit, SnowflakeIds ids) {
+        this.ids = ids;
         this.repository=repository; this.json=json; this.access=access; this.audit=audit;
     }
     /**
@@ -50,15 +55,15 @@ public class HostOperationChangeWriterImpl implements HostOperationChangeWriter 
      * @throws IllegalTransactionStateException 通过事务代理调用时没有可加入的既有业务事务
      */
     @Transactional(propagation=Propagation.MANDATORY)
-    public void record(UUID hostId,String action,UUID target,Map<String,Object> safeFields) {
+    public void record(EntityId hostId,String action,EntityId target,Map<String,Object> safeFields) {
         if (!FIELDS.containsAll(safeFields.keySet()) || !action.matches("(?:host|alert-rule|metric-dimension):[a-z-]{1,32}"))
             throw new IllegalArgumentException("Change fields must be allowlisted");
-        for (Object field:safeFields.values()) if (!(field instanceof Number) && !(field instanceof UUID)
+        for (Object field:safeFields.values()) if (!(field instanceof Number) && !(field instanceof EntityId)
                 && (!(field instanceof String text) || !text.matches("[a-zA-Z0-9:_-]{0,128}")))
             throw new IllegalArgumentException("Change contains a non-identifier field");
         var actor=access.current(); var context=RequestContext.current();
         String correlation=context==null?UUID.randomUUID().toString():context.requestId();
-        repository.insertChange(new HostOperationChangeInsert(UUID.randomUUID(),hostId,actor.userId(),action,"SUCCESS",correlation,encode(safeFields)));
+        repository.insertChange(new HostOperationChangeInsert(new EntityId(ids.generate()),hostId,actor.userId(),action,"SUCCESS",correlation,encode(safeFields)));
         audit.event(actor.userId().toString(),action,target.toString(),"SUCCESS");
     }
 
@@ -75,8 +80,8 @@ public class HostOperationChangeWriterImpl implements HostOperationChangeWriter 
             throw new IllegalArgumentException("Failed change must use a fixed action and outcome");
         var context=RequestContext.current();
         String correlation=context==null?UUID.randomUUID().toString():context.requestId();
-        // 不存在的目标没有可引用主机；保留标准HTTP审计，不能伪造资产或触发外键错误。
-        repository.insertFailure(new HostOperationChangeInsert(UUID.randomUUID(),change.hostId(),change.actorId(),change.action(),change.outcome(),correlation,"{}"));
+        // 不存在的主体或目标仅保留标准HTTP审计，不能伪造悬空的主机变更事实。
+        repository.insertFailure(new HostOperationChangeInsert(new EntityId(ids.generate()),change.hostId(),change.actorId(),change.action(),change.outcome(),correlation,"{}"));
     }
 
     /**

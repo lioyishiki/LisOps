@@ -3,10 +3,10 @@ package io.lisops.controlplane.alerts.integration;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.Channel;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.alerts.repository.AlertNotificationRepository;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
-import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.AmqpException;
@@ -96,7 +96,7 @@ public class AlertNotificationConsumer {
      */
     private void accept(Message message, Channel channel) throws IOException {
         long tag = message.getMessageProperties().getDeliveryTag();
-        UUID eventId;
+        EntityId eventId;
         try { eventId = eventId(message); }
         catch (IllegalArgumentException | JsonProcessingException malformed) {
             channel.basicReject(tag, false);
@@ -119,7 +119,7 @@ public class AlertNotificationConsumer {
     public void retry() {
         try {
             for (int count = 0; count < 16; count++) {
-                UUID eventId = transactions.execute(status -> repository.claimRetry());
+                EntityId eventId = transactions.execute(status -> repository.claimRetry());
                 if (eventId == null) break;
                 try {
                     transactions.executeWithoutResult(status -> {
@@ -138,7 +138,7 @@ public class AlertNotificationConsumer {
      *
      * @param eventId 稳定权威事件标识
      */
-    private void notifyEvent(UUID eventId) { repository.notifyEvent(eventId); }
+    private void notifyEvent(EntityId eventId) { repository.notifyEvent(eventId); }
 
     /**
      * 验证正文上限、事件身份和消息属性，不信任消息自报的用户或主机。
@@ -149,12 +149,14 @@ public class AlertNotificationConsumer {
      * @throws IllegalArgumentException 大小、类型或事件身份不合法
      * @throws DataAccessException 权威数据库不可用
      */
-    private UUID eventId(Message message) throws IOException {
+    private EntityId eventId(Message message) throws IOException {
         var properties = message.getMessageProperties();
         if (message.getBody().length > 8192 || !"application/json".equals(properties.getContentType()))
             throw new IllegalArgumentException("Alert message invalid");
         var payload = json.readTree(message.getBody());
-        UUID id = UUID.fromString(payload.path("eventId").asText());
+        var eventIdentity = payload.path("eventId");
+        if (!eventIdentity.isTextual()) throw new IllegalArgumentException("Alert event identity invalid");
+        EntityId id = EntityId.parse(eventIdentity.textValue());
         if (!id.toString().equals(properties.getMessageId())) throw new IllegalArgumentException("Alert message identity invalid");
         if (repository.countEvent(id) != 1) throw new IllegalArgumentException("Alert event not authoritative");
         return id;

@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.spring.MybatisSqlSessionFactoryBean;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.audit.repository.AuditRepository;
 import io.lisops.controlplane.audit.service.AuditWriter;
 import io.lisops.controlplane.audit.service.HostOperationChangeWriter;
@@ -22,10 +23,15 @@ import io.lisops.controlplane.hosts.service.impl.HostGrantServiceImpl;
 import io.lisops.controlplane.hosts.service.impl.HostGroupServiceImpl;
 import io.lisops.controlplane.hosts.service.impl.HostServiceImpl;
 import io.lisops.controlplane.identity.dto.IdentityDtos;
+import io.lisops.controlplane.identity.repository.IdentityManagementRepository;
+import io.lisops.controlplane.identity.service.IdentityManagementService;
 import io.lisops.controlplane.identity.service.SecurityAccess;
+import io.lisops.controlplane.identity.service.impl.IdentityManagementServiceImpl;
 import io.lisops.controlplane.identity.validation.IdentityActions;
+import io.lisops.controlplane.identity.validation.PasswordHasher;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.persistence.PersistenceConfiguration;
+import io.lisops.foundation.persistence.id.SnowflakeIds;
 import io.lisops.foundation.security.SecuritySecrets;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -40,6 +46,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.flywaydb.core.Flyway;
@@ -57,6 +64,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
+import org.springframework.transaction.support.TransactionTemplate;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -68,8 +77,8 @@ import static org.mockito.Mockito.when;
 /** 用隔离数据库验证主机授权范围、乐观锁和资产审计原子性。 */
 class HostPersistenceIntegrationTest {
     private final String generation = SecuritySecrets.randomToken();
-    private final UUID userId = UUID.randomUUID();
-    private final AtomicReference<Set<UUID>> visible = new AtomicReference<>(Set.of());
+    private final EntityId userId = nextId();
+    private final AtomicReference<Set<EntityId>> visible = new AtomicReference<>(Set.of());
     private String schema;
     private HikariDataSource runtime;
     private JdbcTemplate jdbc;
@@ -93,7 +102,7 @@ class HostPersistenceIntegrationTest {
         Flyway.configure().dataSource(required("LISOPS_TEST_DB_URL"), required("LISOPS_TEST_DB_MIGRATION_USERNAME"),
                 required("LISOPS_TEST_DB_MIGRATION_PASSWORD")).schemas(schema).defaultSchema(schema).load().migrate();
         runtime = runtimePool();
-        jdbc = new JdbcTemplate(runtime);
+        jdbc = io.lisops.controlplane.support.MybatisPersistenceTestSupport.jdbc(runtime);
         jdbc.update("INSERT INTO iam_users(id,username,password_hash,recovery_generation) VALUES (?,'hosttester',?,?)",
                 userId, "$argon2id$v=19$SYNTHETIC_HASH_NOT_USED_FOR_LOGIN", generation);
         configureTransactions();
@@ -121,15 +130,19 @@ class HostPersistenceIntegrationTest {
      * @throws Exception 隔离数据库的准备、清理或并发测试任务执行失败
      */
     @Test void addressTypesPersistAsUnregisteredAssetsWithExplicitCreatorGrantAndNoSecrets() throws Exception {
-        var json = new ObjectMapper().findAndRegisterModules();
+        var json = new ObjectMapper().findAndRegisterModules().registerModule(new io.lisops.foundation.http.EntityIdJsonModule());
         List<String> addresses = List.of("192.0.2.10", "2001:db8::10", "host-10.example.test");
         for (int index = 0; index < addresses.size(); index++) {
             HostTypes.Host host = createHost("host-" + index, "Host " + index, addresses.get(index), null);
             assertThat(host.address()).isEqualTo(addresses.get(index));
+            assertThat(json.readTree(json.writeValueAsString(host)).path("id").isTextual()).isTrue();
+            assertThat(json.readTree(json.writeValueAsString(host)).path("id").textValue()).isEqualTo(host.id().toString());
             assertThat(host.registrationStatus()).isEqualTo(HostTypes.RegistrationStatus.UNREGISTERED);
             assertThat(host.description()).isEmpty();
             assertThat(host.version()).isZero();
             assertThat(jdbc.queryForObject("SELECT address FROM hosts WHERE id=?", String.class, host.id())).isEqualTo(host.address());
+            assertThat(jdbc.queryForObject("SELECT id FROM hosts WHERE id=?", Long.class, host.id())).isEqualTo(host.id().value());
+            assertThat(jdbc.queryForObject("SELECT pg_typeof(id)::text FROM hosts WHERE id=?", String.class, host.id())).isEqualTo("bigint");
             assertThat(jdbc.queryForObject("SELECT count(*) FROM host_grants WHERE host_id=? AND user_id=? AND recovery_generation=?",
                     Long.class, host.id(), userId, generation)).isEqualTo(1);
             assertThat(json.writeValueAsString(host)).doesNotContain("password", "secret", "digest", "credential", "token", "authorization");
@@ -146,9 +159,9 @@ class HostPersistenceIntegrationTest {
             created.add(createHost("asset-" + index, (index % 2 == 1 ? "alpha-" : "beta-") + index,
                     "asset-" + index + ".example.test", index <= 3 || index == 6 ? group.id() : null));
         }
-        Set<UUID> allowed = Set.copyOf(created.subList(0, 5).stream().map(HostTypes.Host::id).toList());
+        Set<EntityId> allowed = Set.copyOf(created.subList(0, 5).stream().map(HostTypes.Host::id).toList());
         visible.set(allowed);
-        List<UUID> selected = new ArrayList<>();
+        List<EntityId> selected = new ArrayList<>();
         for (int page = 1; page <= 3; page++) {
             HostTypes.Page<HostTypes.Host> selection = hosts.page(filter(page, 2));
             assertThat(selection.total()).isEqualTo(5);
@@ -253,15 +266,15 @@ class HostPersistenceIntegrationTest {
         HostTypes.Host host = createHost("grant-mapping", "Grant", "grant.example.test", null);
         HostGrantService grants = context.getBean(HostGrantService.class);
         HostGrantRepository repository = context.getBean(HostGrantRepository.class);
-        UUID targetId = UUID.randomUUID();
-        UUID roleId = UUID.fromString("00000000-0000-0000-0000-000000000003");
+        EntityId targetId = nextId();
+        EntityId roleId = jdbc.queryForObject("SELECT id FROM iam_roles WHERE code='VIEWER'", (rs, row) -> new EntityId(rs.getLong(1)));
         jdbc.update("INSERT INTO iam_users(id,username,password_hash,recovery_generation) VALUES (?,'granttarget',?,?)",
                 targetId, "$argon2id$v=19$SYNTHETIC_HASH_NOT_USED_FOR_LOGIN", generation);
         jdbc.update("INSERT INTO iam_user_roles(user_id,role_id) VALUES (?,?)", targetId, roleId);
         assertStatus(() -> grants.create(host.id(), new HostTypes.GrantCreate(null, null)), HttpStatus.BAD_REQUEST);
         assertStatus(() -> grants.create(host.id(), new HostTypes.GrantCreate(targetId, roleId)), HttpStatus.BAD_REQUEST);
-        assertStatus(() -> grants.create(host.id(), new HostTypes.GrantCreate(UUID.randomUUID(), null)), HttpStatus.NOT_FOUND);
-        assertStatus(() -> grants.create(host.id(), new HostTypes.GrantCreate(null, UUID.randomUUID())), HttpStatus.NOT_FOUND);
+        assertStatus(() -> grants.create(host.id(), new HostTypes.GrantCreate(nextId(), null)), HttpStatus.NOT_FOUND);
+        assertStatus(() -> grants.create(host.id(), new HostTypes.GrantCreate(null, nextId())), HttpStatus.NOT_FOUND);
         jdbc.update("UPDATE iam_users SET enabled=FALSE WHERE id=?", targetId);
         assertStatus(() -> grants.create(host.id(), new HostTypes.GrantCreate(targetId, null)), HttpStatus.NOT_FOUND);
         jdbc.update("UPDATE iam_users SET enabled=TRUE WHERE id=?", targetId);
@@ -279,6 +292,83 @@ class HostPersistenceIntegrationTest {
         grants.delete(host.id(), role.id());
         assertThat(jdbc.queryForObject("SELECT permission_version FROM iam_users WHERE id=?", Long.class, targetId)).isEqualTo(4L);
         assertThat(grants.list(host.id())).extracting(HostTypes.Grant::id).doesNotContain(direct.id(), role.id());
+    }
+
+    /** 验证角色删除显式清理动作，仍被账户或主机授权引用时拒绝且保留动作。 */
+    @Test void roleDeletionCleansActionsAndRejectsLiveReferencesWithoutPhysicalForeignKeys() {
+        var identities = context.getBean(IdentityManagementService.class);
+        var role = identities.createRole(new IdentityDtos.CreateRole("TEMPORARY", "临时角色", Set.of("host:read")));
+        var host = createHost("role-reference", "Role", "role.example.test", null);
+        var grants = context.getBean(HostGrantService.class);
+        var grant = grants.create(host.id(), new HostTypes.GrantCreate(null, role.id()));
+        assertStatus(() -> identities.deleteRole(role.id()), HttpStatus.CONFLICT);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM iam_role_actions WHERE role_id=?", Long.class, role.id())).isEqualTo(1);
+        grants.delete(host.id(), grant.id());
+        jdbc.update("INSERT INTO iam_user_roles(user_id,role_id) VALUES (?,?)", userId, role.id());
+        assertStatus(() -> identities.deleteRole(role.id()), HttpStatus.CONFLICT);
+        jdbc.update("DELETE FROM iam_user_roles WHERE user_id=? AND role_id=?", userId, role.id());
+        identities.deleteRole(role.id());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM iam_roles WHERE id=?", Long.class, role.id())).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM iam_role_actions WHERE role_id=?", Long.class, role.id())).isZero();
+    }
+
+    /**
+     * 验证先写入的授权提交后，等待中的角色删除重新检查引用并拒绝。
+     * @throws Exception 并发业务调用、事务协调或超时断言失败
+     */
+    @Test void roleDeletionWaitsForPendingGrantAndRejectsTheCommittedReference() throws Exception {
+        var identities = context.getBean(IdentityManagementService.class);
+        var role = identities.createRole(new IdentityDtos.CreateRole("PENDING_GRANT", "并发授权", Set.of("host:read")));
+        var host = createHost("pending-grant", "Pending", "pending.example.test", null);
+        var written = new CountDownLatch(1);
+        var commit = new CountDownLatch(1);
+        var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        try (var threads = Executors.newVirtualThreadPerTaskExecutor()) {
+            var granting = threads.submit(() -> transactions.executeWithoutResult(status -> {
+                context.getBean(HostGrantService.class).create(host.id(), new HostTypes.GrantCreate(null, role.id()));
+                written.countDown();
+                awaitCommit(commit);
+            }));
+            try {
+                assertThat(written.await(10, TimeUnit.SECONDS)).isTrue();
+                var deleting = threads.submit(() -> mutationStatus(() -> identities.deleteRole(role.id())));
+                assertThatThrownBy(() -> deleting.get(250, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+                commit.countDown();
+                granting.get(10, TimeUnit.SECONDS);
+                assertThat(deleting.get(10, TimeUnit.SECONDS)).isEqualTo(409);
+            } finally { commit.countDown(); }
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM host_grants WHERE role_id=?", Long.class, role.id())).isEqualTo(1);
+    }
+
+    /**
+     * 验证先删除的角色提交后，等待中的授权拒绝缺失父行，不产生悬空引用。
+     * @throws Exception 并发业务调用、事务协调或超时断言失败
+     */
+    @Test void pendingRoleDeletionPreventsANewGrantFromReferencingTheDeletedParent() throws Exception {
+        var identities = context.getBean(IdentityManagementService.class);
+        var role = identities.createRole(new IdentityDtos.CreateRole("PENDING_DELETE", "并发删除", Set.of("host:read")));
+        var host = createHost("pending-delete", "Pending", "delete.example.test", null);
+        var deleted = new CountDownLatch(1);
+        var commit = new CountDownLatch(1);
+        var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        try (var threads = Executors.newVirtualThreadPerTaskExecutor()) {
+            var deleting = threads.submit(() -> transactions.executeWithoutResult(status -> {
+                identities.deleteRole(role.id());
+                deleted.countDown();
+                awaitCommit(commit);
+            }));
+            try {
+                assertThat(deleted.await(10, TimeUnit.SECONDS)).isTrue();
+                var granting = threads.submit(() -> mutationStatus(() -> context.getBean(HostGrantService.class)
+                        .create(host.id(), new HostTypes.GrantCreate(null, role.id()))));
+                assertThatThrownBy(() -> granting.get(250, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+                commit.countDown();
+                deleting.get(10, TimeUnit.SECONDS);
+                assertThat(granting.get(10, TimeUnit.SECONDS)).isEqualTo(404);
+            } finally { commit.countDown(); }
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM host_grants WHERE role_id=?", Long.class, role.id())).isZero();
     }
 
     /**
@@ -311,18 +401,25 @@ class HostPersistenceIntegrationTest {
                 Map.of("lisops.role", "control-plane", "lisops.database.enabled", "true")));
         context.register(TransactionConfiguration.class, ControlPlaneMybatisConfiguration.class);
         context.registerBean(JdbcTemplate.class, () -> jdbc);
+        context.registerBean(SnowflakeIds.class, () -> {
+            SnowflakeIds generator = mock(SnowflakeIds.class);
+            when(generator.generate()).thenAnswer(invocation -> nextId().value());
+            return generator;
+        });
         context.registerBean(Clock.class, Clock::systemUTC);
-        context.registerBean(ObjectMapper.class, () -> new ObjectMapper().findAndRegisterModules());
+        context.registerBean(ObjectMapper.class, () -> new ObjectMapper().findAndRegisterModules().registerModule(new io.lisops.foundation.http.EntityIdJsonModule()));
         SecurityAccess access = mock(SecurityAccess.class);
         when(access.current()).thenReturn(new IdentityDtos.Principal(userId, "hosttester", IdentityActions.ALL, generation));
+        when(access.auditActor()).thenReturn(userId);
         when(access.visibleHostIds()).thenAnswer(invocation -> visible.get());
-        doAnswer(invocation -> { requireVisible(Set.of(invocation.getArgument(0, UUID.class))); return null; })
-                .when(access).requireHost(any(UUID.class));
+        doAnswer(invocation -> { requireVisible(Set.of(invocation.getArgument(0, EntityId.class))); return null; })
+                .when(access).requireHost(any(EntityId.class));
         doAnswer(invocation -> { requireVisible(invocation.getArgument(0)); return null; })
                 .when(access).requireHosts(anyCollection());
         context.registerBean(SecurityAccess.class, () -> access);
         context.register(AuditRepository.class,AuditWriterImpl.class, HostRepository.class, HostGroupRepository.class, HostGrantRepository.class,
-                HostServiceImpl.class, HostGroupServiceImpl.class, HostGrantServiceImpl.class, HostOperationChangeWriterImpl.class);
+                HostServiceImpl.class, HostGroupServiceImpl.class, HostGrantServiceImpl.class, HostOperationChangeWriterImpl.class,
+                IdentityManagementRepository.class, IdentityManagementServiceImpl.class, PasswordHasher.class);
         context.refresh();
     }
 
@@ -335,9 +432,9 @@ class HostPersistenceIntegrationTest {
      * @param groupId 可选分组标识；null 表示不属于任何分组
      * @return 未删除主机的公开资产资料、分组归属及当前版本
      */
-    private HostTypes.Host createHost(String identifier, String name, String address, UUID groupId) {
+    private HostTypes.Host createHost(String identifier, String name, String address, EntityId groupId) {
         HostTypes.Host created = hosts.create(new HostTypes.HostCreate(identifier, name, address, null, HostTypes.Platform.LINUX, groupId));
-        visible.updateAndGet(previous -> { Set<UUID> granted = new HashSet<>(previous); granted.add(created.id()); return Set.copyOf(granted); });
+        visible.updateAndGet(previous -> { Set<EntityId> granted = new HashSet<>(previous); granted.add(created.id()); return Set.copyOf(granted); });
         return created;
     }
 
@@ -347,8 +444,30 @@ class HostPersistenceIntegrationTest {
      * @param hostIds 本次操作必须完整验证的主机标识集合
      * @throws ApiException 当前测试身份没有目标主机的显式授权
      */
-    private void requireVisible(Collection<UUID> hostIds) {
+    private void requireVisible(Collection<EntityId> hostIds) {
         if (!visible.get().containsAll(hostIds)) throw new ApiException("FORBIDDEN", "权限不足", HttpStatus.FORBIDDEN);
+    }
+
+    /**
+     * 等待测试允许当前外层事务提交，中断或超时均回滚该事务。
+     * @param commit 由主测试释放的提交信号
+     */
+    private static void awaitCommit(CountDownLatch commit) {
+        try { assertThat(commit.await(10, TimeUnit.SECONDS)).isTrue(); }
+        catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("并发事务等待被中断", interrupted);
+        }
+    }
+
+    /**
+     * 将真实服务的成功或业务拒绝转换为并发测试断言的状态。
+     * @param mutation 当前线程执行的事务服务调用
+     * @return 成功时为 200，否则为业务异常的 HTTP 状态
+     */
+    private static int mutationStatus(Runnable mutation) {
+        try { mutation.run(); return 200; }
+        catch (ApiException rejection) { return rejection.status().value(); }
     }
 
     /**

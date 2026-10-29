@@ -1,8 +1,8 @@
 package io.lisops.controlplane.identity.service;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.identity.dto.IdentityDtos;
 import io.lisops.foundation.http.ApiException;
-import java.util.UUID;
 
 /** 定义账户、角色和动作授予维护的调用合同，执行与事务由实现承担。 */
 public interface IdentityManagementService {
@@ -37,7 +37,7 @@ public interface IdentityManagementService {
      * @param submitted 账户启用状态与完整角色集合
      * @return 不含密码摘要的用户状态、角色关系与权限版本视图
      */
-    IdentityDtos.UserView updateUser(UUID userId, IdentityDtos.UpdateUser submitted);
+    IdentityDtos.UserView updateUser(EntityId userId, IdentityDtos.UpdateUser submitted);
 
     /**
      * 校验账户范围后替换密码摘要，递增认证版本使已有会话失效。
@@ -45,14 +45,14 @@ public interface IdentityManagementService {
      * @param userId 目标用户的唯一标识
      * @param password 待按密码策略校验或验证的密码明文，禁止记录日志
      */
-    void resetPassword(UUID userId, String password);
+    void resetPassword(EntityId userId, String password);
 
     /**
      * 逻辑删除并撤销用户角色，保护最后管理员约束且与审计一起提交。
      *
      * @param userId 目标用户的唯一标识
      */
-    void deleteUser(UUID userId);
+    void deleteUser(EntityId userId);
 
     /**
      * 仅允许授予自身已有动作，创建角色与动作关系并记录审计。
@@ -71,7 +71,7 @@ public interface IdentityManagementService {
      * @return 指定角色的编码、名称及当前完整动作权限视图
      * @throws ApiException 角色不存在、操作目标受保护或提交动作超出可授予范围
      */
-    IdentityDtos.RoleView updateRole(UUID roleId, IdentityDtos.UpdateRole submitted);
+    IdentityDtos.RoleView updateRole(EntityId roleId, IdentityDtos.UpdateRole submitted);
 
     /**
      * 拒绝删除内置或仍被账户、主机授权引用的角色。
@@ -79,5 +79,5 @@ public interface IdentityManagementService {
      * @param roleId 目标角色的唯一标识
      * @throws ApiException 角色不存在、是内置角色或仍被账户使用
      */
-    void deleteRole(UUID roleId);
+    void deleteRole(EntityId roleId);
 }

@@ -1,13 +1,13 @@
 package io.lisops.controlplane.evidence.controller;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.evidence.dto.EvidenceTypes;
 import io.lisops.controlplane.evidence.service.DiagnosticQueryService;
 import io.lisops.controlplane.evidence.service.EvidenceService;
 import io.lisops.foundation.http.ApiResponse;
 import io.lisops.foundation.security.RequiresAction;
 import jakarta.validation.Valid;
-import java.util.UUID;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -37,7 +37,7 @@ public class EvidenceController {
      * @throws IllegalStateException 内容无法编码或校验摘要，或归档预留失效
      */
     @PostMapping("/hosts/{hostId}/evidence") @RequiresAction("evidence:read")
-    public ApiResponse<EvidenceTypes.Metadata> collect(@PathVariable UUID hostId,@Valid @RequestBody EvidenceTypes.Collect collection) {
+    public ApiResponse<EvidenceTypes.Metadata> collect(@PathVariable EntityId hostId,@Valid @RequestBody EvidenceTypes.Collect collection) {
         return ApiResponse.success(evidence.collect(hostId,collection));
     }
     /**
@@ -48,7 +48,7 @@ public class EvidenceController {
      * @throws org.springframework.dao.DataAccessException 对应实时授权、采集配额、来源或证据索引的数据库操作失败
      */
     @GetMapping("/evidence/{id}") @RequiresAction("evidence:read")
-    public ApiResponse<EvidenceTypes.Metadata> metadata(@PathVariable UUID id) { return ApiResponse.success(evidence.metadata(id)); }
+    public ApiResponse<EvidenceTypes.Metadata> metadata(@PathVariable EntityId id) { return ApiResponse.success(evidence.metadata(id)); }
     /**
      * 当前权限核验后私有下载并校验hash，返回完整冻结JSON。
      * @param id 证据标识
@@ -58,7 +58,7 @@ public class EvidenceController {
      * @throws IllegalStateException 内容无法编码或校验摘要，或归档预留失效
      */
     @GetMapping("/evidence/{id}/content") @RequiresAction("evidence:read")
-    public ApiResponse<JsonNode> content(@PathVariable UUID id) { return ApiResponse.success(evidence.content(id)); }
+    public ApiResponse<JsonNode> content(@PathVariable EntityId id) { return ApiResponse.success(evidence.content(id)); }
     /**
      * 调用固定只读工具并归档真实结果。
      * @param hostId 主机
@@ -70,5 +70,5 @@ public class EvidenceController {
      * @throws IllegalArgumentException 真实平台或指标来源无法转换为 JSON 快照
      */
     @PostMapping("/hosts/{hostId}/diagnostic-query") @RequiresAction("evidence:read")
-    public ApiResponse<EvidenceTypes.QueryResult> query(@PathVariable UUID hostId,@Valid @RequestBody EvidenceTypes.Query query) { return ApiResponse.success(queries.query(hostId,query)); }
+    public ApiResponse<EvidenceTypes.QueryResult> query(@PathVariable EntityId hostId,@Valid @RequestBody EvidenceTypes.Query query) { return ApiResponse.success(queries.query(hostId,query)); }
 }

@@ -1,19 +1,21 @@
 package io.lisops.controlplane.registration.repository;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.registration.dto.CredentialMetadata;
 import io.lisops.controlplane.registration.dto.RegistrationTypes.CredentialPage;
 import io.lisops.controlplane.registration.mapper.RegistrationCredentialMapper;
 import io.lisops.foundation.http.ApiException;
+import io.lisops.foundation.persistence.id.SnowflakeIds;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
-import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Repository;
 
 /** 持久化一次性注册凭证及主机绑定，消费时重新校验签发者权限。 */
 @Repository
 public class RegistrationCredentialRepository {
+    private final SnowflakeIds ids;
     private final RegistrationCredentialMapper mapper;
     private final Clock clock;
 
@@ -22,22 +24,30 @@ public class RegistrationCredentialRepository {
      *
      * @param mapper 参与当前业务事务的 MyBatis 映射
      * @param clock 统一提供当前时刻的可替换时钟
+     * @param ids 官方协调的实体雪花发号器
      */
-    public RegistrationCredentialRepository(RegistrationCredentialMapper mapper, Clock clock) {
+    public RegistrationCredentialRepository(RegistrationCredentialMapper mapper, Clock clock,SnowflakeIds ids) { this.ids=ids;
         this.mapper = mapper;
         this.clock = clock;
     }
+
+    /**
+     * 为本仓储的新实体申请官方协调雪花身份，算法与节点租约由 CosId 负责。
+     * @return 正 long 范围的雪花实体身份
+     */
+    public EntityId newIdentity() { return new EntityId(ids.generate()); }
 
     /**
      * 使用服务端时钟保存仅含摘要的十分钟凭证，并返回安全元数据。
      *
      * @param credential 仅含秘密摘要及签发元数据的待创建凭证
      * @return 不含凭据秘密和摘要的生命周期元数据
+     * @throws ApiException 当前主机或签发用户已失效
      */
     public CredentialMetadata insert(NewCredential credential) {
         Instant issuedAt = clock.instant();
         Instant expiresAt = issuedAt.plusSeconds(600);
-        mapper.insert(credential,issuedAt,expiresAt);
+        if (mapper.insert(credential,issuedAt,expiresAt)!=1) throw missing();
         return metadata(credential.id(), credential.hostId());
     }
 
@@ -47,8 +57,8 @@ public class RegistrationCredentialRepository {
      * @param hostId 目标主机资产的唯一标识
      * @throws ApiException 目标主机不存在或已删除
      */
-    public void requireActiveHost(UUID hostId) {
-        List<UUID> active = mapper.activeHost(hostId);
+    public void requireActiveHost(EntityId hostId) {
+        List<EntityId> active = mapper.activeHost(hostId);
         if (active.isEmpty()) throw missing();
     }
 
@@ -58,8 +68,8 @@ public class RegistrationCredentialRepository {
      * @param hostId 目标主机资产的唯一标识
      * @throws ApiException 目标主机不存在或已删除
      */
-    public void lockRegistrationHost(UUID hostId) {
-        List<UUID> active=mapper.registrationHost(hostId);
+    public void lockRegistrationHost(EntityId hostId) {
+        List<EntityId> active=mapper.registrationHost(hostId);
         if (active.isEmpty()) throw missing();
     }
 
@@ -71,7 +81,7 @@ public class RegistrationCredentialRepository {
      * @return 不含凭据秘密和摘要的生命周期元数据
      * @throws ApiException 目标主机下不存在指定凭证
      */
-    public CredentialMetadata metadata(UUID id, UUID hostId) {
+    public CredentialMetadata metadata(EntityId id, EntityId hostId) {
         List<CredentialMetadata> credentials = mapper.metadata(id,hostId);
         if (credentials.isEmpty()) throw missing();
         return credentials.getFirst();
@@ -85,7 +95,7 @@ public class RegistrationCredentialRepository {
      * @param size 每页记录数，业务查询上限为 100
      * @return 指定主机的凭证元数据当前页、总数与分页边界
      */
-    public CredentialPage list(UUID hostId, int page, int size) {
+    public CredentialPage list(EntityId hostId, int page, int size) {
         Long total = mapper.count(hostId);
         List<CredentialMetadata> credentials = mapper.page(hostId,size,(page-1)*size);
         return new CredentialPage(credentials, total, page, size);
@@ -98,7 +108,7 @@ public class RegistrationCredentialRepository {
      * @param hostId 目标主机资产的唯一标识
      * @return 本次确实将未过期的已签发凭证改为撤销时为 true；未命中条件时为 false
      */
-    public boolean revoke(UUID id, UUID hostId) {
+    public boolean revoke(EntityId id, EntityId hostId) {
         return mapper.revoke(id,hostId,clock.instant(),clock.instant()) == 1;
     }
 
@@ -107,7 +117,7 @@ public class RegistrationCredentialRepository {
      *
      * @param hostId 目标主机资产的唯一标识
      */
-    public void expire(UUID hostId) {
+    public void expire(EntityId hostId) {
         mapper.expire(hostId,clock.instant());
     }
 
@@ -129,7 +139,7 @@ public class RegistrationCredentialRepository {
      * @param hostId 目标主机资产的唯一标识
      * @return 指定主机凭证的秘密摘要；凭证不存在或不属于该主机时为 null
      */
-    public String digest(UUID id, UUID hostId) {
+    public String digest(EntityId id, EntityId hostId) {
         List<String> digests = mapper.digest(id,hostId);
         return digests.isEmpty() ? null : digests.getFirst();
     }
@@ -141,10 +151,11 @@ public class RegistrationCredentialRepository {
      * @param hostId 目标主机资产的唯一标识
      * @param generation 目标身份或证明绑定的恢复代际
      * @return 本事务新创建的唯一注册绑定标识
+     * @throws ApiException 凭证、主机、消费状态或恢复代际不再匹配
      */
-    public UUID bind(UUID credentialId, UUID hostId, String generation) {
-        UUID bindingId = UUID.randomUUID();
-        mapper.bind(bindingId,credentialId,hostId,generation);
+    public EntityId bind(EntityId credentialId, EntityId hostId, String generation) {
+        EntityId bindingId = new EntityId(ids.generate());
+        if (mapper.bind(bindingId,credentialId,hostId,generation)!=1) throw missing();
         return bindingId;
     }
 
@@ -166,7 +177,7 @@ public class RegistrationCredentialRepository {
      * @param generation 目标身份或证明绑定的恢复代际
      * @param issuedBy 签发注册凭证的用户标识，消费时会重查其权限
      */
-    public record NewCredential(UUID id, UUID hostId, String digest, String generation, UUID issuedBy) {
+    public record NewCredential(EntityId id, EntityId hostId, String digest, String generation, EntityId issuedBy) {
         /**
          * 仅输出安全标识与脱敏占位，避免秘密被默认日志或调试文本泄露。
          *
@@ -183,7 +194,7 @@ public class RegistrationCredentialRepository {
      * @param generation 目标身份或证明绑定的恢复代际
      * @param digest 持久化的凭据 SHA-256 摘要，不是凭据明文
      */
-    public record Consumption(UUID id, UUID hostId, String generation, String digest) {
+    public record Consumption(EntityId id, EntityId hostId, String generation, String digest) {
         /**
          * 仅输出安全标识与脱敏占位，避免秘密被默认日志或调试文本泄露。
          *

@@ -1,5 +1,6 @@
 package io.lisops.controlplane.metrics.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.metrics.repository.MetricReceiptRepository;
 import io.lisops.controlplane.metrics.service.MetricDimensionRegistry;
 import io.lisops.foundation.http.ApiException;
@@ -7,8 +8,8 @@ import io.lisops.foundation.metrics.MetricTypes;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
@@ -18,8 +19,8 @@ import static org.mockito.Mockito.when;
 /** 固定数据库时钟核验最近七天边界，客户端网络延迟不得读取过期点。 */
 class MetricQueryPolicyTest {
     private final Instant now=Instant.parse("2026-10-27T04:00:00Z");
-    private final UUID host=UUID.randomUUID();
-    private final UUID agent=UUID.randomUUID();
+    private final EntityId host=nextId();
+    private final EntityId agent=nextId();
     private final MetricDimensionRegistry registry=mock(MetricDimensionRegistry.class);
     private final MetricReceiptRepository receipts=mock(MetricReceiptRepository.class);
     private final MetricQueryPolicy policy=new MetricQueryPolicy(registry,receipts);

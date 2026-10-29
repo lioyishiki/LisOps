@@ -1,7 +1,5 @@
 package io.lisops.controlplane.alerts.dto;
 
-import io.lisops.controlplane.alerts.integration.AlertBroker.Coordinates;
-import io.lisops.controlplane.alerts.repository.AlertOutboxRepository.Pending;
 import java.time.Instant;
 
 /**
@@ -13,4 +11,4 @@ import java.time.Instant;
  * @param startedAt 开始时刻
  * @param deadline 五秒截止
  */
-public record AlertPublishStart(Pending pending, Coordinates coordinates, String bodyHash, Instant startedAt, Instant deadline) {}
+public record AlertPublishStart(AlertPublishLease pending, AlertPublishCoordinates coordinates, String bodyHash, Instant startedAt, Instant deadline) {}

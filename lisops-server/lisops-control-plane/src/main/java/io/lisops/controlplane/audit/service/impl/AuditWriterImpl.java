@@ -1,9 +1,11 @@
 package io.lisops.controlplane.audit.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.audit.dto.AuditEventInsert;
 import io.lisops.controlplane.audit.repository.AuditRepository;
 import io.lisops.controlplane.audit.service.AuditWriter;
 import io.lisops.foundation.http.RequestContext;
+import io.lisops.foundation.persistence.id.SnowflakeIds;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -20,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** 以业务事务或独立拒绝事务写入只包含标识符的审计事件。 */
 @Service("auditWriter")
 public class AuditWriterImpl implements AuditWriter {
+    private final SnowflakeIds ids;
     private final AuditRepository repository;
     private final Clock clock;
 
@@ -28,8 +31,10 @@ public class AuditWriterImpl implements AuditWriter {
      *
      * @param repository 参与当前业务事务的审计仓储
      * @param clock 统一提供当前时刻的可替换时钟
+     * @param ids 使用共享数据库租约的雪花实体发号组件
      */
-    public AuditWriterImpl(AuditRepository repository, Clock clock) {
+    public AuditWriterImpl(AuditRepository repository, Clock clock, SnowflakeIds ids) {
+        this.ids = ids;
         this.repository = repository;
         this.clock = clock;
     }
@@ -70,7 +75,7 @@ public class AuditWriterImpl implements AuditWriter {
      */
     private void insert(String actorId, String action, String target, String outcome) {
         validate(actorId, action, target, outcome);
-        UUID id = UUID.randomUUID();
+        EntityId id = new EntityId(ids.generate());
         Instant occurredAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
         RequestContext context = RequestContext.current();
         String traceId = context == null ? UUID.randomUUID().toString().replace("-", "") : context.traceId();

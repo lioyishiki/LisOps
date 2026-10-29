@@ -1,11 +1,11 @@
 package io.lisops.controlplane.evidence.service.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import io.lisops.controlplane.evidence.dto.EvidenceTypes;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.evidence.dto.EvidenceTypes.Window;
+import io.lisops.controlplane.evidence.dto.EvidenceTypes;
 import io.lisops.controlplane.evidence.integration.EvidenceGatewayClient;
 import io.lisops.controlplane.evidence.service.EvidenceService;
-import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
@@ -40,7 +40,7 @@ public class EvidenceServiceImpl implements EvidenceService {
      * @throws org.springframework.dao.DataAccessException 实时授权、采集配额或证据索引的数据库操作失败
      * @throws IllegalStateException 来源无法编码、摘要算法不可用，或归档预留已到期或被替换
      */
-    public EvidenceTypes.Metadata collect(UUID hostId,EvidenceTypes.Collect collection) {
+    public EvidenceTypes.Metadata collect(EntityId hostId,EvidenceTypes.Collect collection) {
         var request=authorizer.authorize(hostId,collection);
         try {
             var response=gateway.collect(request); authorizer.validateResponse(request,response);
@@ -71,7 +71,7 @@ public class EvidenceServiceImpl implements EvidenceService {
      * @throws io.lisops.foundation.http.ApiException 当前授权无效，或引用不存在、未就绪、已经到期
      * @throws org.springframework.dao.DataAccessException 实时授权、采集配额或证据索引的数据库操作失败
      */
-    public EvidenceTypes.Metadata metadata(UUID id) { return reader.metadata(id); }
+    public EvidenceTypes.Metadata metadata(EntityId id) { return reader.metadata(id); }
 
     /**
      * 逐读校验真实字节摘要，返回完整冻结对象。
@@ -81,6 +81,6 @@ public class EvidenceServiceImpl implements EvidenceService {
      * @throws org.springframework.dao.DataAccessException 实时授权、采集配额或证据索引的数据库操作失败
      * @throws IllegalStateException 运行环境无法提供完整性校验所需的 SHA-256 算法
      */
-    public JsonNode content(UUID id) { return reader.content(id); }
+    public JsonNode content(EntityId id) { return reader.content(id); }
 
 }

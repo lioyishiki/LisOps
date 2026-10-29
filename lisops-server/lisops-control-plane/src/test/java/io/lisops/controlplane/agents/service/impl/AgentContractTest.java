@@ -1,6 +1,7 @@
 package io.lisops.controlplane.agents.service.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.agents.dto.AgentTypes;
 import io.lisops.controlplane.agents.validation.AgentText;
 import io.lisops.foundation.http.ApiException;
@@ -10,8 +11,8 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
@@ -31,7 +32,7 @@ class AgentContractTest {
      * @throws Exception JSON 消息或路由样本的编解码操作失败
      */
     @Test void wirePlatformsAndEffectiveCapabilitiesAreExplicit() throws Exception {
-        var json=new ObjectMapper();
+        var json=new ObjectMapper().registerModule(new io.lisops.foundation.http.EntityIdJsonModule());
         assertThat(json.writeValueAsString(AgentTypes.Platform.LINUX)).isEqualTo("\"linux-amd64\"");
         assertThat(json.readValue("\"windows-amd64\"",AgentTypes.Platform.class)).isEqualTo(AgentTypes.Platform.WINDOWS);
         assertThatThrownBy(()->json.readValue("\"linux\"",AgentTypes.Platform.class)).isInstanceOf(com.fasterxml.jackson.core.JsonProcessingException.class);
@@ -51,9 +52,9 @@ class AgentContractTest {
      * @throws Exception JSON 消息或路由样本的编解码操作失败
      */
     @Test void routeMissingExpiredCorruptAndMismatchedEpochAreRejected() throws Exception {
-        Instant now=Instant.parse("2026-10-26T00:00:00Z");UUID id=UUID.randomUUID();
+        Instant now=Instant.parse("2026-10-26T00:00:00Z");EntityId id=nextId();
         var connection=new AgentTypes.Connection(id,"gateway-a","connection-a",9007199254740991L,"g".repeat(43));
-        var redis=mock(SecurityRedis.class);var json=new ObjectMapper();
+        var redis=mock(SecurityRedis.class);var json=new ObjectMapper().registerModule(new io.lisops.foundation.http.EntityIdJsonModule());
         var verifier=new AgentRouteVerifierImpl(redis,json,Clock.fixed(now,ZoneOffset.UTC));
         String key="agent-route:"+id;assertThat(verifier.current(connection)).isFalse();
         var route=new java.util.HashMap<String,String>(Map.of("agentId",id.toString(),"gatewayId","gateway-a","connectionId","connection-a",

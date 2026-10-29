@@ -1,11 +1,12 @@
 package io.lisops.controlplane.registration.mapper;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.registration.dto.CredentialMetadata;
 import io.lisops.controlplane.registration.repository.RegistrationCredentialRepository.Consumption;
 import io.lisops.controlplane.registration.repository.RegistrationCredentialRepository.NewCredential;
+import io.lisops.foundation.persistence.id.EntityIdTypeHandler;
 import java.time.Instant;
 import java.util.List;
-import java.util.UUID;
 import org.apache.ibatis.annotations.Arg;
 import org.apache.ibatis.annotations.ConstructorArgs;
 import org.apache.ibatis.annotations.Insert;
@@ -13,7 +14,6 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
-import org.apache.ibatis.type.ObjectTypeHandler;
 
 /** 以 MyBatis 参数绑定执行原业务 SQL，锁与条件写入参与调用方事务。 */
 @Mapper
@@ -27,7 +27,11 @@ public interface RegistrationCredentialMapper {
      * @return 实际插入、更新或删除的行数
      */
     @Insert("""
-            INSERT INTO registration_credentials(id,host_id,secret_digest,recovery_generation,status,issued_by,issued_at,expires_at) VALUES (#{credential.id},#{credential.hostId},#{credential.digest},#{credential.generation},'ISSUED',#{credential.issuedBy},#{issuedAt},#{expiresAt})
+            INSERT INTO registration_credentials(id,host_id,secret_digest,recovery_generation,status,issued_by,issued_at,expires_at)
+            SELECT #{credential.id},h.id,#{credential.digest},#{credential.generation},'ISSUED',u.id,#{issuedAt},#{expiresAt}
+            FROM hosts h JOIN iam_users u ON u.id=#{credential.issuedBy}
+            WHERE h.id=#{credential.hostId} AND h.deleted_at IS NULL AND u.enabled AND u.deleted_at IS NULL
+                AND u.recovery_generation=#{credential.generation}
             """)
     int insert(@Param("credential") NewCredential credential, @Param("issuedAt") Instant issuedAt, @Param("expiresAt") Instant expiresAt);
 
@@ -40,7 +44,7 @@ public interface RegistrationCredentialMapper {
     @Select("""
             SELECT id FROM hosts WHERE id=#{hostId} AND deleted_at IS NULL FOR SHARE
             """)
-    List<UUID> activeHost(@Param("hostId") UUID hostId);
+    List<EntityId> activeHost(@Param("hostId") EntityId hostId);
 
     /**
      * 注册消费前持有主机排他锁。
@@ -51,7 +55,7 @@ public interface RegistrationCredentialMapper {
     @Select("""
             SELECT id FROM hosts WHERE id=#{hostId} AND deleted_at IS NULL FOR UPDATE
             """)
-    List<UUID> registrationHost(@Param("hostId") UUID hostId);
+    List<EntityId> registrationHost(@Param("hostId") EntityId hostId);
 
     /**
      * 仅返回公开生命周期字段。
@@ -61,10 +65,10 @@ public interface RegistrationCredentialMapper {
      * @return 命中的记录；无匹配时为空列表
      */
     @ConstructorArgs({
-        @Arg(column="id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
-        @Arg(column="host_id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
+        @Arg(column="id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
+        @Arg(column="host_id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
         @Arg(column="status", javaType=String.class),
-        @Arg(column="issued_by", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
+        @Arg(column="issued_by", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
         @Arg(column="issued_at", javaType=Instant.class),
         @Arg(column="expires_at", javaType=Instant.class),
         @Arg(column="consumed_at", javaType=Instant.class),
@@ -73,7 +77,7 @@ public interface RegistrationCredentialMapper {
     @Select("""
             SELECT id,host_id,status,issued_by,issued_at,expires_at,consumed_at,revoked_at FROM registration_credentials WHERE id=#{id} AND host_id=#{hostId}
             """)
-    List<CredentialMetadata> metadata(@Param("id") UUID id, @Param("hostId") UUID hostId);
+    List<CredentialMetadata> metadata(@Param("id") EntityId id, @Param("hostId") EntityId hostId);
 
     /**
      * 读取分页总数。
@@ -84,7 +88,7 @@ public interface RegistrationCredentialMapper {
     @Select("""
             SELECT count(*) FROM registration_credentials WHERE host_id=#{hostId}
             """)
-    long count(@Param("hostId") UUID hostId);
+    long count(@Param("hostId") EntityId hostId);
 
     /**
      * 保留签发时间及稳定标识排序。
@@ -95,10 +99,10 @@ public interface RegistrationCredentialMapper {
      * @return 命中的记录；无匹配时为空列表
      */
     @ConstructorArgs({
-        @Arg(column="id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
-        @Arg(column="host_id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
+        @Arg(column="id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
+        @Arg(column="host_id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
         @Arg(column="status", javaType=String.class),
-        @Arg(column="issued_by", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
+        @Arg(column="issued_by", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
         @Arg(column="issued_at", javaType=Instant.class),
         @Arg(column="expires_at", javaType=Instant.class),
         @Arg(column="consumed_at", javaType=Instant.class),
@@ -107,7 +111,7 @@ public interface RegistrationCredentialMapper {
     @Select("""
             SELECT id,host_id,status,issued_by,issued_at,expires_at,consumed_at,revoked_at FROM registration_credentials WHERE host_id=#{hostId} ORDER BY issued_at DESC,id LIMIT #{size} OFFSET #{offset}
             """)
-    List<CredentialMetadata> page(@Param("hostId") UUID hostId, @Param("size") int size, @Param("offset") int offset);
+    List<CredentialMetadata> page(@Param("hostId") EntityId hostId, @Param("size") int size, @Param("offset") int offset);
 
     /**
      * 只撤销当前仍有效且未消费的凭证。
@@ -121,7 +125,7 @@ public interface RegistrationCredentialMapper {
     @Update("""
             UPDATE registration_credentials SET status='REVOKED',revoked_at=#{revokedAt} WHERE id=#{id} AND host_id=#{hostId} AND status='ISSUED' AND expires_at>#{expiresAfter}
             """)
-    int revoke(@Param("id") UUID id, @Param("hostId") UUID hostId, @Param("revokedAt") Instant revokedAt, @Param("expiresAfter") Instant expiresAfter);
+    int revoke(@Param("id") EntityId id, @Param("hostId") EntityId hostId, @Param("revokedAt") Instant revokedAt, @Param("expiresAfter") Instant expiresAfter);
 
     /**
      * 按服务端时钟归并到期状态。
@@ -133,7 +137,7 @@ public interface RegistrationCredentialMapper {
     @Update("""
             UPDATE registration_credentials SET status='EXPIRED' WHERE host_id=#{hostId} AND status='ISSUED' AND expires_at<=#{now}
             """)
-    int expire(@Param("hostId") UUID hostId, @Param("now") Instant now);
+    int expire(@Param("hostId") EntityId hostId, @Param("now") Instant now);
 
     /**
      * 单条条件更新重验当前签发者动作及主机授权。
@@ -165,7 +169,7 @@ public interface RegistrationCredentialMapper {
     @Select("""
             SELECT secret_digest FROM registration_credentials WHERE id=#{id} AND host_id=#{hostId}
             """)
-    List<String> digest(@Param("id") UUID id, @Param("hostId") UUID hostId);
+    List<String> digest(@Param("id") EntityId id, @Param("hostId") EntityId hostId);
 
     /**
      * 以唯一约束维持一次凭证仅一个绑定。
@@ -177,7 +181,11 @@ public interface RegistrationCredentialMapper {
      * @return 实际插入、更新或删除的行数
      */
     @Insert("""
-            INSERT INTO registration_bindings(id,credential_id,host_id,recovery_generation,bound_at) VALUES (#{bindingId},#{credentialId},#{hostId},#{generation},clock_timestamp())
+            INSERT INTO registration_bindings(id,credential_id,host_id,recovery_generation,bound_at)
+            SELECT #{bindingId},c.id,h.id,#{generation},clock_timestamp()
+            FROM registration_credentials c JOIN hosts h ON h.id=c.host_id
+            WHERE c.id=#{credentialId} AND c.host_id=#{hostId} AND c.recovery_generation=#{generation}
+                AND c.status='CONSUMED' AND h.deleted_at IS NULL
             """)
-    int bind(@Param("bindingId") UUID bindingId, @Param("credentialId") UUID credentialId, @Param("hostId") UUID hostId, @Param("generation") String generation);
+    int bind(@Param("bindingId") EntityId bindingId, @Param("credentialId") EntityId credentialId, @Param("hostId") EntityId hostId, @Param("generation") String generation);
 }

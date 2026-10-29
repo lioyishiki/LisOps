@@ -9,9 +9,9 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -44,7 +44,7 @@ class AlertEvaluatorTest {
      * @return 合成配置
      */
     private AlertTypes.Rule rule() {
-        return new AlertTypes.Rule(UUID.randomUUID(),new AlertTypes.RuleRequest(UUID.randomUUID(),UUID.randomUUID(),"synthetic-rule",
+        return new AlertTypes.Rule(nextId(),new AlertTypes.RuleRequest(nextId(),nextId(),"synthetic-rule",
                 "lisops_host_cpu_utilization_percent_v1",Map.of(),AlertTypes.Operator.GT,80,AlertTypes.Operator.LT,60,AlertTypes.Severity.WARNING,true,0),now,now);
     }
 }

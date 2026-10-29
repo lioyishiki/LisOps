@@ -3,8 +3,8 @@ package io.lisops.controlplane.agents.entity;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import io.lisops.contracts.EntityId;
 import java.time.Instant;
-import java.util.UUID;
 
 /**
  * 映射在线状态事务事件，事件发布状态由数据库保留。
@@ -18,8 +18,8 @@ import java.util.UUID;
  * @param publishedAt 发布时间，尚未发布时为 null
  */
 @TableName("agent_presence_outbox")
-public record AgentPresenceEntity(@TableId(type = IdType.INPUT) UUID id,
-        UUID agentId,
+public record AgentPresenceEntity(@TableId(type = IdType.INPUT) EntityId id,
+        EntityId agentId,
         Long connectionEpoch,
         String status,
         String reason,

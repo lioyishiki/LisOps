@@ -1,8 +1,8 @@
 package io.lisops.controlplane.alerts.service;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.alerts.dto.AlertTypes;
 import java.util.List;
-import java.util.UUID;
 
 /** 定义有限指标规则的授权维护的调用合同，执行与事务由实现承担。 */
 public interface AlertRuleService {
@@ -15,7 +15,7 @@ public interface AlertRuleService {
      * @throws io.lisops.foundation.http.ApiException 当前会话、告警读取动作或目标主机授权无效
      * @throws IllegalStateException 持久化规则内容损坏，或规则及变更字段无法编码
      */
-    List<AlertTypes.Rule> list(UUID hostId);
+    List<AlertTypes.Rule> list(EntityId hostId);
 
     /**
      * 创建独立触发/恢复配置与持久空窗口。
@@ -36,7 +36,7 @@ public interface AlertRuleService {
      * @throws io.lisops.foundation.http.ApiException 当前授权无效，或规则不存在、版本冲突、参数非法、固定指标序列发生变化
      * @throws IllegalStateException 持久化规则内容损坏，或规则及变更字段无法编码
      */
-    AlertTypes.Rule update(UUID id,AlertTypes.RuleRequest request);
+    AlertTypes.Rule update(EntityId id,AlertTypes.RuleRequest request);
 
     /**
      * 删除规则只停止评估，不伪造恢复事件。
@@ -46,5 +46,5 @@ public interface AlertRuleService {
      * @throws io.lisops.foundation.http.ApiException 当前授权无效，或规则不存在、已删除、版本冲突
      * @throws IllegalStateException 持久化规则内容损坏，或规则及变更字段无法编码
      */
-    void delete(UUID id,long version);
+    void delete(EntityId id,long version);
 }

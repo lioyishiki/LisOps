@@ -7,7 +7,7 @@
             <arg column="last_loss_seq" javaType="java.lang.Long"/>
         </constructor>
     </resultMap>
-    <select id="lockAgent" resultType="java.util.UUID">
+    <select id="lockAgent" resultType="io.lisops.contracts.EntityId">
         SELECT id FROM agents WHERE id=#{agentId} FOR UPDATE
     </select>
     <select id="summaryHashes" resultType="java.lang.String">
@@ -41,7 +41,7 @@
     <select id="associationKeys" resultType="java.lang.String">
         SELECT point_key FROM metric_sample_associations WHERE agent_id=#{agentId} AND sample_id=#{sampleId}
     </select>
-    <select id="pointOwners" resultType="java.util.UUID">
+    <select id="pointOwners" resultType="io.lisops.contracts.EntityId">
         SELECT agent_id FROM metric_point_keys WHERE point_key=#{pointKey}
     </select>
 </mapper>

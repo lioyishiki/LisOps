@@ -4,7 +4,7 @@
     <resultMap id="allocation" type="io.lisops.controlplane.agents.entity.AgentEpochEntity">
         <constructor>
             <idArg column="request_id" javaType="java.util.UUID"/>
-            <arg column="agent_id" javaType="java.util.UUID"/>
+            <arg column="agent_id" javaType="io.lisops.contracts.EntityId"/>
             <arg column="gateway_id" javaType="java.lang.String"/>
             <arg column="connection_id" javaType="java.lang.String"/>
             <arg column="recovery_generation" javaType="java.lang.String"/>

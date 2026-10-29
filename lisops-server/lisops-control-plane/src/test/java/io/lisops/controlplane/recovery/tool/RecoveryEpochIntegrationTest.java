@@ -1,5 +1,9 @@
 package io.lisops.controlplane.recovery.tool;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import io.lisops.foundation.persistence.id.SnowflakeIds;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.util.UUID;
@@ -7,12 +11,12 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 /** 验证恢复高水位修复和审计的原子性及业务开放前置条件。 */
 class RecoveryEpochIntegrationTest {
     private String schema;
+    private SnowflakeIds ids;
     /**
      * 为高水位恢复测试创建独立随机 schema 并迁移最新结构。
      *
@@ -23,6 +27,9 @@ class RecoveryEpochIntegrationTest {
         try (var connection=connect();var statement=connection.createStatement()) { statement.execute("CREATE SCHEMA "+schema); }
         Flyway.configure().dataSource(required("LISOPS_TEST_DB_URL"),required("LISOPS_TEST_DB_MIGRATION_USERNAME"),required("LISOPS_TEST_DB_MIGRATION_PASSWORD"))
                 .schemas(schema).defaultSchema(schema).load().migrate();
+        var source = new DriverManagerDataSource(required("LISOPS_TEST_DB_URL"), required("LISOPS_TEST_DB_MIGRATION_USERNAME"), required("LISOPS_TEST_DB_MIGRATION_PASSWORD"));
+        source.setSchema(schema);
+        ids = new SnowflakeIds(source);
     }
     /**
      * 仅删除本测试创建的随机 schema。
@@ -30,6 +37,7 @@ class RecoveryEpochIntegrationTest {
      * @throws Exception 隔离数据库事务、恢复材料或审计查询操作失败
      */
     @AfterEach void cleanup() throws Exception {
+        if (ids != null) ids.close();
         if (schema!=null) try (var connection=connect();var statement=connection.createStatement()) { statement.execute("DROP SCHEMA IF EXISTS "+schema+" CASCADE"); }
     }
     /**
@@ -43,13 +51,13 @@ class RecoveryEpochIntegrationTest {
             try (var statement=connection.createStatement()) { statement.execute("UPDATE agent_epoch_allocator SET high_water=7"); }
             connection.commit();
             assertThatThrownBy(()->RecoveryDatabase.requireEpochFloor(connection,manifest)).isInstanceOf(IllegalArgumentException.class);
-            RecoveryDatabase.repairEpochFloor(connection,manifest);
+            RecoveryDatabase.repairEpochFloor(connection,manifest,ids);
             assertThat(highWater(connection)).isEqualTo(101);
             assertThat(audits(connection)).isEqualTo(1);
             connection.rollback();
             assertThat(highWater(connection)).isEqualTo(7);
             assertThat(audits(connection)).isZero();
-            RecoveryDatabase.repairEpochFloor(connection,manifest);connection.commit();
+            RecoveryDatabase.repairEpochFloor(connection,manifest,ids);connection.commit();
         }
         try (var connection=transaction()) {
             RecoveryDatabase.requireEpochFloor(connection,manifest);

@@ -1,15 +1,8 @@
 package io.lisops.controlplane.hosts;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
-
 import io.lisops.controlplane.audit.service.AuditWriter;
-import io.lisops.controlplane.audit.service.impl.AuditWriterImpl;
 import io.lisops.controlplane.audit.service.HostOperationChangeWriter;
+import io.lisops.controlplane.audit.service.impl.AuditWriterImpl;
 import io.lisops.controlplane.hosts.dto.HostTypes;
 import io.lisops.controlplane.hosts.repository.HostGrantRepository;
 import io.lisops.controlplane.hosts.repository.HostGroupRepository;
@@ -20,10 +13,10 @@ import io.lisops.controlplane.hosts.service.HostService;
 import io.lisops.controlplane.hosts.service.impl.HostGrantServiceImpl;
 import io.lisops.controlplane.hosts.service.impl.HostGroupServiceImpl;
 import io.lisops.controlplane.hosts.service.impl.HostServiceImpl;
-import io.lisops.controlplane.identity.service.SecurityAccess;
 import io.lisops.controlplane.identity.dto.IdentityDtos;
+import io.lisops.controlplane.identity.service.SecurityAccess;
+import io.lisops.foundation.persistence.id.SnowflakeIds;
 import java.util.Set;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.aop.support.AopUtils;
@@ -34,6 +27,13 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.SimpleTransactionStatus;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /** 在无数据库装配中验证接口注入仍保留 Bean 标识和业务事务边界。 */
 class HostServiceWiringTest {
@@ -55,8 +55,8 @@ class HostServiceWiringTest {
 
             hosts.page(new HostTypes.HostFilter(1, 20, "name", "asc", null, null, null));
             groups.list();
-            grants.list(UUID.randomUUID());
-            groups.delete(UUID.randomUUID(), 0L);
+            grants.list(nextId());
+            groups.delete(nextId(), 0L);
         }
         var definitions = ArgumentCaptor.forClass(TransactionDefinition.class);
         // 四次外部服务调用使用 REQUIRED；删除内部的成功审计必须以 MANDATORY 参与既有事务。
@@ -83,6 +83,11 @@ class HostServiceWiringTest {
     private static AnnotationConfigApplicationContext serviceContext(PlatformTransactionManager transactions) {
         var context = new AnnotationConfigApplicationContext();
         context.register(Transactions.class, HostServiceImpl.class, HostGroupServiceImpl.class, HostGrantServiceImpl.class);
+        context.registerBean(SnowflakeIds.class, () -> {
+            SnowflakeIds generator = mock(SnowflakeIds.class);
+            when(generator.generate()).thenAnswer(invocation -> nextId().value());
+            return generator;
+        });
         context.registerBean(PlatformTransactionManager.class, () -> transactions);
         context.registerBean(HostRepository.class, () -> mock(HostRepository.class));
         context.registerBean(HostGroupRepository.class, () -> mock(HostGroupRepository.class));
@@ -91,7 +96,7 @@ class HostServiceWiringTest {
         context.registerBean(HostOperationChangeWriter.class, () -> mock(HostOperationChangeWriter.class));
         context.registerBean(SecurityAccess.class, () -> {
             SecurityAccess access = mock(SecurityAccess.class);
-            when(access.current()).thenReturn(new IdentityDtos.Principal(UUID.randomUUID(), "hosttester", Set.of(), "test-generation"));
+            when(access.current()).thenReturn(new IdentityDtos.Principal(nextId(), "hosttester", Set.of(), "test-generation"));
             when(access.visibleHostIds()).thenReturn(Set.of());
             return access;
         });

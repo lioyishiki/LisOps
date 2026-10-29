@@ -1,7 +1,7 @@
 package io.lisops.controlplane.hosts.service;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.hosts.dto.HostTypes;
-import java.util.UUID;
 
 /** 定义主机资产查询、维护与批量分组的业务合同，统一动作和资源授权边界。 */
 public interface HostService {
@@ -19,7 +19,7 @@ public interface HostService {
      * @param hostId 目标主机资产的唯一标识
      * @return 未删除主机的公开资产资料、分组归属及当前版本
      */
-    HostTypes.Host find(UUID hostId);
+    HostTypes.Host find(EntityId hostId);
 
     /**
      * 校验地址并锁定分组，创建资产、创建者授权与审计原子提交。
@@ -38,7 +38,7 @@ public interface HostService {
      * @return 未删除主机的公开资产资料、分组归属及当前版本
      * @throws io.lisops.foundation.http.ApiException 修改后的资产标识与其他有效主机重复
      */
-    HostTypes.Host update(UUID hostId, HostTypes.HostUpdate request);
+    HostTypes.Host update(EntityId hostId, HostTypes.HostUpdate request);
 
     /**
      * 验证动作和资源范围后按版本逻辑删除，成功审计与删除共享事务。
@@ -46,7 +46,7 @@ public interface HostService {
      * @param hostId 目标主机资产的唯一标识
      * @param version 调用方读取到的乐观锁版本，更新时必须仍然匹配
      */
-    void delete(UUID hostId, long version);
+    void delete(EntityId hostId, long version);
 
     /**
      * 先去重并锁定全部主机，完整验证范围后才写入，任一失败回滚整批。

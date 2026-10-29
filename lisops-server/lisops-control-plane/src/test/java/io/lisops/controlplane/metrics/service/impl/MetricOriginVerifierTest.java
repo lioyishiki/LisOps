@@ -7,8 +7,8 @@ import io.lisops.controlplane.metrics.validation.MetricPointIdentity;
 import io.lisops.foundation.metrics.MetricTypes;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -18,7 +18,7 @@ import static org.mockito.Mockito.when;
 
 /** 核对真实存储编码、历史空摘要、毫秒隔离及任一物理异值的严格裁决。 */
 class MetricOriginVerifierTest {
-    private final MetricPointTypes.SeriesKey series=MetricPointIdentity.series(UUID.randomUUID(),UUID.randomUUID(),
+    private final MetricPointTypes.SeriesKey series=MetricPointIdentity.series(nextId(),nextId(),
             new MetricTypes.Series("lisops_host_cpu_utilization_percent_v1",Map.of()));
     private final VmMetricsClient vm=mock(VmMetricsClient.class);
     private final MetricOriginVerifier origins=new MetricOriginVerifier(vm);

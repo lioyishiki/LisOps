@@ -1,7 +1,7 @@
 package io.lisops.controlplane.alerts.service;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.alerts.dto.AlertTypes.Detail;
-import java.util.UUID;
 
 /** 定义告警触发规则与来源证据读取的调用合同，执行与事务由实现承担。 */
 public interface AlertEvidenceService {
@@ -14,5 +14,5 @@ public interface AlertEvidenceService {
      * @throws org.springframework.dao.DataAccessException 读取当前授权、历史规则或事件时间线失败
      * @throws IllegalStateException 告警触发时的持久化规则快照无法解码
      */
-    Detail detail(UUID id);
+    Detail detail(EntityId id);
 }

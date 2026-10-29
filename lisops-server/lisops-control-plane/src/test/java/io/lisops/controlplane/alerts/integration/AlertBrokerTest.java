@@ -3,14 +3,14 @@ package io.lisops.controlplane.alerts.integration;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.Channel;
 import com.sun.net.httpserver.HttpServer;
-import io.lisops.controlplane.alerts.repository.AlertOutboxRepository;
+import io.lisops.controlplane.alerts.dto.AlertPublishCoordinates;
+import io.lisops.controlplane.alerts.dto.AlertPublishLease;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.integration.DependencyProperties;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,6 +21,7 @@ import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.ChannelCallback;
 import org.springframework.amqp.rabbit.core.RabbitOperations;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -48,7 +49,7 @@ class AlertBrokerTest {
         var dependencies = mock(DependencyProperties.class);
         when(dependencies.broker()).thenReturn(new DependencyProperties.Broker("127.0.0.1", 5672,
                 "synthetic-user", "synthetic-test-secret", "/", Duration.ofSeconds(2)));
-        broker = new AlertBroker(runtime, dependencies, new ObjectMapper(), template,
+        broker = new AlertBroker(runtime, dependencies, new ObjectMapper().registerModule(new io.lisops.foundation.http.EntityIdJsonModule()), template,
                 "http://127.0.0.1:" + management.getAddress().getPort());
         when(channel.getNextPublishSeqNo()).thenReturn(1L);
         when(template.invoke(any())).thenAnswer(call ->
@@ -74,7 +75,7 @@ class AlertBrokerTest {
 
     /** 未退回的 ACK 必须通过原队列屏障，且坐标先于实际发送保存。 */
     @Test void orderedAckWithoutReturnIsPublished() throws Exception {
-        var coordinates = new ArrayList<AlertBroker.Coordinates>();
+        var coordinates = new ArrayList<AlertPublishCoordinates>();
         doAnswer(call -> {
             assertThat(coordinates).hasSize(2);
             assertThat(coordinates.getLast().sequence()).isEqualTo(1);
@@ -166,7 +167,7 @@ class AlertBrokerTest {
      *
      * @return 独立事件和尝试
      */
-    private static AlertOutboxRepository.Pending pending() {
-        return new AlertOutboxRepository.Pending(UUID.randomUUID(), UUID.randomUUID(), 1, "{}");
+    private static AlertPublishLease pending() {
+        return new AlertPublishLease(nextId(), nextId(), 1, "{}");
     }
 }

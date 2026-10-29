@@ -22,8 +22,8 @@ public final class EvidenceRequestGuard {
      */
     public static Instant validate(JsonNode request) {
         MetricPayloadGuard.fields(request, Set.of("hostId", "agentId", "connectionEpoch", "correlationId", "evidenceType", "deadline", "authorization", "parameters"));
-        MetricPayloadGuard.uuid(request.path("hostId"));
-        MetricPayloadGuard.uuid(request.path("agentId"));
+        MetricPayloadGuard.entityId(request.path("hostId"));
+        MetricPayloadGuard.entityId(request.path("agentId"));
         MetricPayloadGuard.uuid(request.path("correlationId"));
         MetricPayloadGuard.integer(request.path("connectionEpoch"), 1, VersionRouter.MAX_INTEGER);
         Instant deadline = timestamp(request.path("deadline"));
@@ -42,7 +42,7 @@ public final class EvidenceRequestGuard {
     private static void authorization(JsonNode request) {
         JsonNode authorization = request.path("authorization");
         MetricPayloadGuard.fields(authorization, Set.of("userId", "hostId", "action", "recoveryGeneration", "permissionVersion", "policyVersion"));
-        MetricPayloadGuard.uuid(authorization.path("userId"));
+        MetricPayloadGuard.entityId(authorization.path("userId"));
         if (!authorization.path("hostId").equals(request.path("hostId")) || !"evidence:read".equals(authorization.path("action").asText())
                 || !"evidence-v1".equals(authorization.path("policyVersion").asText())
                 || !authorization.path("recoveryGeneration").asText().matches("[A-Za-z0-9_-]{43}")) fail();
@@ -85,7 +85,7 @@ public final class EvidenceRequestGuard {
      */
     public static void response(JsonNode payload) {
         MetricPayloadGuard.fields(payload, Set.of("evidenceType", "hostId", "status", "reason", "collectedAt", "source", "truncated", "quality", "content"));
-        MetricPayloadGuard.uuid(payload.path("hostId"));
+        MetricPayloadGuard.entityId(payload.path("hostId"));
         if (!Set.of("PROCESS_SNAPSHOT", "LOG_WINDOW").contains(payload.path("evidenceType").asText())
                 || !Set.of("AVAILABLE", "UNAVAILABLE", "REJECTED").contains(payload.path("status").asText())
                 || !payload.path("reason").asText().matches("[A-Z][A-Z0-9_]{0,63}")

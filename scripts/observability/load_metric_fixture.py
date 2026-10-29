@@ -15,7 +15,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fixture_support import FixtureError, digest, docker_fixture, document, exchange, fixture_endpoint, isolated_config
+from fixture_support import HISTORY_VERSION, FixtureError, digest, docker_fixture, document, exchange, fixture_endpoint, isolated_config, valid_entity_id
 
 
 def postgres(configuration: dict, sql: str) -> str:
@@ -59,7 +59,7 @@ def validate_environment(configuration: dict, manifest: dict) -> str:
         raise FixtureError("FIXTURE_SCHEMA_REQUIRED")
     docker_fixture(configuration["postgres"]["container"])
     fixture_endpoint(configuration["victoriametrics"]["container"], configuration["victoriametrics"]["endpoint"], 8428)
-    if not manifest.get("externalRegisteredIdentities") or manifest.get("version") != "lisops-host-history-v1":
+    if not manifest.get("externalRegisteredIdentities") or manifest.get("version") != HISTORY_VERSION:
         raise FixtureError("REGISTERED_IDENTITY_STREAM_REQUIRED")
     if manifest["logicalAnchorMillis"] > int(time.time() * 1000) or manifest["logicalAnchorMillis"] < int(time.time() * 1000) - 43200000:
         raise FixtureError("FIXTURE_ANCHOR_OUTSIDE_ISOLATED_WINDOW")
@@ -79,9 +79,11 @@ def validate_point(point: dict, catalogue: dict) -> None:
         ValueError: UUID 编码无效。
         KeyError: 必填字段缺失。
     """
-    for field in ("hostId", "agentId", "sampleId"):
-        if str(uuid.UUID(point[field])) != point[field]:
-            raise FixtureError("FIXTURE_UUID_INVALID")
+    for field in ("hostId", "agentId"):
+        if not valid_entity_id(point[field]):
+            raise FixtureError("FIXTURE_ENTITY_ID_INVALID")
+    if str(uuid.UUID(point["sampleId"])) != point["sampleId"]:
+        raise FixtureError("FIXTURE_UUID_INVALID")
     if type(point["collectedAt"]) is not int or not 1 <= point["collectedAt"] <= 9007199254740991:
         raise FixtureError("FIXTURE_TIMESTAMP_INVALID")
     series = catalogue.get(point["metric"])

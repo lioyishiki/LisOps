@@ -3,6 +3,7 @@ package io.lisops.controlplane.agents.entity;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import io.lisops.contracts.EntityId;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -19,7 +20,7 @@ import java.util.UUID;
  */
 @TableName("agent_epoch_allocations")
 public record AgentEpochEntity(@TableId(type = IdType.INPUT) UUID requestId,
-        UUID agentId,
+        EntityId agentId,
         String gatewayId,
         String connectionId,
         String recoveryGeneration,

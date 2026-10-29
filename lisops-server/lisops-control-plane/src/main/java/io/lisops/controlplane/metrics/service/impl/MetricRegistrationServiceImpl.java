@@ -1,12 +1,12 @@
 package io.lisops.controlplane.metrics.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.identity.service.SecurityAccess;
 import io.lisops.controlplane.metrics.dto.MetricRegistrationTypes;
 import io.lisops.controlplane.metrics.service.MetricDimensionRegistry;
 import io.lisops.controlplane.metrics.service.MetricRegistrationService;
 import io.lisops.controlplane.metrics.validation.MetricJson;
 import java.util.List;
-import java.util.UUID;
 import org.springframework.stereotype.Service;
 
 /** 将映射和预算读取的资源授权放在业务用例内，登记事务仍由原组件执行。 */
@@ -26,17 +26,17 @@ public class MetricRegistrationServiceImpl implements MetricRegistrationService 
     }
     /** {@inheritDoc} */
     @Override
-    public List<MetricRegistrationTypes.Registration> registrations(UUID hostId,UUID agentId) {
+    public List<MetricRegistrationTypes.Registration> registrations(EntityId hostId,EntityId agentId) {
         access.requireHost(hostId); return registry.registrations(hostId,agentId);
     }
     /** {@inheritDoc} */
     @Override
-    public MetricRegistrationTypes.Registration register(UUID hostId,byte[] body) {
+    public MetricRegistrationTypes.Registration register(EntityId hostId,byte[] body) {
         access.requireHost(hostId); return registry.register(hostId,json.read(body,MetricRegistrationTypes.Register.class));
     }
     /** {@inheritDoc} */
     @Override
-    public MetricRegistrationTypes.Budget budget(UUID hostId,UUID agentId) {
+    public MetricRegistrationTypes.Budget budget(EntityId hostId,EntityId agentId) {
         access.requireHost(hostId); registry.registrations(hostId,agentId);
         return registry.budget(hostId,agentId);
     }

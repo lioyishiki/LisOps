@@ -1,10 +1,13 @@
 package io.lisops.controlplane.evidence.service.impl;
 
+import io.lisops.contracts.EntityId;
+import io.lisops.controlplane.evidence.dto.EvidenceRequestHistory;
 import io.lisops.controlplane.evidence.dto.EvidenceTypes;
 import io.lisops.controlplane.evidence.mapper.EvidenceAuthorizationMapper;
 import io.lisops.controlplane.evidence.validation.EvidenceResponsePolicy;
 import io.lisops.controlplane.identity.service.SecurityAccess;
 import io.lisops.foundation.http.ApiException;
+import io.lisops.foundation.persistence.id.SnowflakeIds;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -21,6 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** 从可信会话签发十秒证据许可，以PG行锁落实跨实例用户/主机双维配额。 */
 @Component
 public class EvidenceRequestAuthorizer {
+    private final SnowflakeIds ids;
     private final EvidenceAuthorizationMapper mapper;
     private final SecurityAccess access;
     private final Clock clock;
@@ -29,8 +33,9 @@ public class EvidenceRequestAuthorizer {
      * @param mapper 事务数据库
      * @param access 当前请求权威
      * @param clock 平台时钟
+     * @param ids 官方协调的实体雪花发号器
      */
-    public EvidenceRequestAuthorizer(EvidenceAuthorizationMapper mapper,SecurityAccess access,Clock clock) { this.mapper=mapper; this.access=access; this.clock=clock; }
+    public EvidenceRequestAuthorizer(EvidenceAuthorizationMapper mapper,SecurityAccess access,Clock clock,SnowflakeIds ids) { this.ids=ids; this.mapper=mapper; this.access=access; this.clock=clock; }
     /**
      * 授权后预留每用户/每主机各一个在途和滚动六十秒六次预算。
      * @param hostId 授权主机
@@ -40,7 +45,7 @@ public class EvidenceRequestAuthorizer {
      * @throws DataAccessException 当前授权、权限版本、连接状态或双维配额的数据库操作失败
      */
     @Transactional
-    public EvidenceTypes.Request authorize(UUID hostId,EvidenceTypes.Collect collection) {
+    public EvidenceTypes.Request authorize(EntityId hostId,EvidenceTypes.Collect collection) {
         access.requireAction("evidence:read"); access.requireHost(hostId); validate(collection);
         var principal=access.current(); Instant now=clock.instant(); UUID correlation=UUID.randomUUID();
         quota(principal.userId(),hostId,correlation,now);
@@ -109,7 +114,7 @@ public class EvidenceRequestAuthorizer {
      * @throws ApiException 用户或主机已有在途请求，或滚动六十秒内已达到六次预算
      * @throws DataAccessException 当前授权、权限版本、连接状态或双维配额的数据库操作失败
      */
-    private void quota(UUID userId,UUID hostId,UUID correlation,Instant now) {
+    private void quota(EntityId userId,EntityId hostId,UUID correlation,Instant now) {
         List<String> keys=new ArrayList<>(List.of("user:"+userId,"host:"+hostId)); keys.sort(String::compareTo);
         for (String key:keys) {
             mapper.ensureQuota(key);
@@ -119,7 +124,7 @@ public class EvidenceRequestAuthorizer {
         long userCount=mapper.userRequests(userId,now.minusSeconds(60));
         long hostCount=mapper.hostRequests(hostId,now.minusSeconds(60));
         if (userCount>=6 || hostCount>=6) throw limited();
-        mapper.recordRequest(correlation,userId,hostId,now);
+        mapper.recordRequest(new EvidenceRequestHistory(new EntityId(ids.generate()),correlation,userId,hostId,now));
         for (String key:keys) mapper.leaseQuota(correlation,now.plusSeconds(10),key);
     }
     /**

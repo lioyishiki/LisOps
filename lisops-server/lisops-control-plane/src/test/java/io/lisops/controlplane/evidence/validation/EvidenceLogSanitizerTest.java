@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -36,10 +37,10 @@ class EvidenceLogSanitizerTest {
      * @return 合成来源
      */
     private EvidenceTypes.Response response(String... texts) {
-        var content=new ObjectMapper().createObjectNode(); var lines=content.putArray("lines");
+        var content=new ObjectMapper().registerModule(new io.lisops.foundation.http.EntityIdJsonModule()).createObjectNode(); var lines=content.putArray("lines");
         for(String text:texts) lines.addObject().put("timestamp","2026-10-27T00:00:00Z").put("text",text);
         Instant now=Instant.parse("2026-10-27T00:00:00Z");
-        return new EvidenceTypes.Response(UUID.randomUUID(),UUID.randomUUID(),1,UUID.randomUUID(),EvidenceTypes.Type.LOG_WINDOW,
+        return new EvidenceTypes.Response(nextId(),nextId(),1,UUID.randomUUID(),EvidenceTypes.Type.LOG_WINDOW,
                 EvidenceTypes.Status.AVAILABLE,"OK",now,now,"os-log",false,Set.of(),content);
     }
 }

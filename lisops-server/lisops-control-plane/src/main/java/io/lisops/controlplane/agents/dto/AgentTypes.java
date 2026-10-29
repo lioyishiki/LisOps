@@ -2,6 +2,7 @@ package io.lisops.controlplane.agents.dto;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.agents.validation.AgentQueryPolicy;
 import io.lisops.foundation.http.ApiException;
 import jakarta.validation.constraints.Max;
@@ -59,7 +60,7 @@ public final class AgentTypes {
      * @param platform 目标主机或探针所属的受支持操作系统类型
      * @param capabilities 探针自报能力集合，注册时允许包含尚未开放的能力
      */
-    public record Registration(@NotNull UUID hostId, @NotBlank @Size(max=512) String bootstrapToken,
+    public record Registration(@NotNull EntityId hostId, @NotBlank @Size(max=512) String bootstrapToken,
                                @NotBlank @Size(max=256) String name, @NotNull Platform platform,
                                @NotNull @Size(max=64) List<@NotBlank @Pattern(regexp="[A-Z][A-Z0-9_]{0,63}") String> capabilities) {
         /**
@@ -76,7 +77,7 @@ public final class AgentTypes {
      * @param credential 带格式版本、恢复代际、身份标识和秘密的完整探针凭据
      * @param recoveryGeneration 该身份或连接绑定的恢复代际
      */
-    public record Identity(UUID agentId, String credential, String recoveryGeneration) {
+    public record Identity(EntityId agentId, String credential, String recoveryGeneration) {
         /**
          * 仅输出安全标识与脱敏占位，避免秘密被默认日志或调试文本泄露。
          *
@@ -99,7 +100,7 @@ public final class AgentTypes {
      * @param createdAt 记录创建时刻
      * @param revokedAt 身份或凭证被撤销的时刻；尚未撤销时为 null
      */
-    public record Agent(UUID id, UUID hostId, String name, Platform platform, List<String> capabilities,
+    public record Agent(EntityId id, EntityId hostId, String name, Platform platform, List<String> capabilities,
                         Status status, Instant lastValidHeartbeatAt, long connectionEpoch, String disconnectReason,
                         Instant createdAt, Instant revokedAt) {}
     /**
@@ -129,7 +130,7 @@ public final class AgentTypes {
      * @param agentVersion 探针自报版本号，长度由请求边界校验
      * @param capabilities 平台当前策略允许启用的有效探针能力集合
      */
-    public record Probe(UUID agentId, long connectionEpoch, String correlationId, Instant receivedAt,
+    public record Probe(EntityId agentId, long connectionEpoch, String correlationId, Instant receivedAt,
                         Platform platform, String hostname, String agentVersion, List<String> capabilities) {}
     /**
      * 承载探针凭据认证请求，禁止在日志文本中暴露凭据。
@@ -137,7 +138,7 @@ public final class AgentTypes {
      * @param agentId 目标探针的唯一标识
      * @param credential 带格式版本、恢复代际、身份标识和秘密的完整探针凭据
      */
-    public record Authentication(@NotNull UUID agentId, @NotBlank @Size(max=512) String credential) {
+    public record Authentication(@NotNull EntityId agentId, @NotBlank @Size(max=512) String credential) {
         /**
          * 仅输出安全标识与脱敏占位，避免秘密被默认日志或调试文本泄露。
          *
@@ -155,7 +156,7 @@ public final class AgentTypes {
      * @param capabilities 平台当前策略允许启用的有效探针能力集合
      * @param credentialVersion 当前探针凭据版本，用于隔离轮换前连接
      */
-    public record Authenticated(UUID agentId, UUID hostId, String recoveryGeneration, Platform platform,
+    public record Authenticated(EntityId agentId, EntityId hostId, String recoveryGeneration, Platform platform,
                                 List<String> capabilities, long credentialVersion) {}
     /**
      * 承载带凭据的连接分配请求，以请求标识支持幂等重试。
@@ -167,7 +168,7 @@ public final class AgentTypes {
      * @param connectionId 由网关分配的具体连接标识
      * @param recoveryGeneration 该身份或连接绑定的恢复代际
      */
-    public record Allocation(@NotNull UUID requestId, @NotNull UUID agentId, @NotBlank @Size(max=512) String credential,
+    public record Allocation(@NotNull UUID requestId, @NotNull EntityId agentId, @NotBlank @Size(max=512) String credential,
                              @NotBlank @Size(max=128) String gatewayId, @NotBlank @Size(max=128) String connectionId,
                              @NotBlank @Size(max=64) String recoveryGeneration) {
         /**
@@ -184,7 +185,7 @@ public final class AgentTypes {
      * @param connectionEpoch 当前连接代际，必须处于协议安全整数范围
      * @param recoveryGeneration 该身份或连接绑定的恢复代际
      */
-    public record Allocated(UUID agentId, long connectionEpoch, String recoveryGeneration) {}
+    public record Allocated(EntityId agentId, long connectionEpoch, String recoveryGeneration) {}
     /**
      * 组合探针、网关、连接和代际，作为旧连接隔离栅栏。
      *
@@ -194,7 +195,7 @@ public final class AgentTypes {
      * @param connectionEpoch 当前连接代际，必须处于协议安全整数范围
      * @param recoveryGeneration 该身份或连接绑定的恢复代际
      */
-    public record Connection(@NotNull UUID agentId, @NotBlank @Size(max=128) String gatewayId,
+    public record Connection(@NotNull EntityId agentId, @NotBlank @Size(max=128) String gatewayId,
                              @NotBlank @Size(max=128) String connectionId, @Min(1) @Max(9007199254740991L) long connectionEpoch,
                              @NotBlank @Size(max=64) String recoveryGeneration) {}
     /**
@@ -207,7 +208,7 @@ public final class AgentTypes {
      * @param recoveryGeneration 该身份或连接绑定的恢复代际
      * @param reason 平台记录的固定连接关闭或状态变更原因
      */
-    public record Close(@NotNull UUID agentId, @NotBlank @Size(max=128) String gatewayId,
+    public record Close(@NotNull EntityId agentId, @NotBlank @Size(max=128) String gatewayId,
                         @NotBlank @Size(max=128) String connectionId, @Min(1) @Max(9007199254740991L) long connectionEpoch,
                         @NotBlank @Size(max=64) String recoveryGeneration, @NotBlank @Size(max=64) String reason) {
         /**
@@ -227,7 +228,7 @@ public final class AgentTypes {
      * @param recoveryGeneration 该身份或连接绑定的恢复代际
      * @param credential 带格式版本、恢复代际、身份标识和秘密的完整探针凭据
      */
-    public record Validation(@NotNull UUID agentId, @NotBlank @Size(max=128) String gatewayId,
+    public record Validation(@NotNull EntityId agentId, @NotBlank @Size(max=128) String gatewayId,
                              @NotBlank @Size(max=128) String connectionId, @Min(1) @Max(9007199254740991L) long connectionEpoch,
                              @NotBlank @Size(max=64) String recoveryGeneration, @NotBlank @Size(max=512) String credential) {
         /**
@@ -264,7 +265,7 @@ public final class AgentTypes {
      * @param agentVersion 探针自报版本号，长度由请求边界校验
      * @param capabilities 探针自报能力集合，注册时允许包含尚未开放的能力
      */
-    public record HeartbeatRequest(@NotNull UUID agentId,@NotBlank @Size(max=128) String gatewayId,
+    public record HeartbeatRequest(@NotNull EntityId agentId,@NotBlank @Size(max=128) String gatewayId,
                                    @NotBlank @Size(max=128) String connectionId,@Min(1) @Max(9007199254740991L) long connectionEpoch,
                                    @NotBlank @Size(max=64) String recoveryGeneration,@NotNull Platform platform,
                                    @NotBlank @Size(max=506) String hostname,@NotBlank @Size(max=128) String agentVersion,

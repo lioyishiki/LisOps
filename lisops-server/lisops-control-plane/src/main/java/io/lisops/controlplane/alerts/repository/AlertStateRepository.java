@@ -2,6 +2,7 @@ package io.lisops.controlplane.alerts.repository;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.alerts.dto.AlertEvaluationRow;
 import io.lisops.controlplane.alerts.dto.AlertLifecycleInsert;
 import io.lisops.controlplane.alerts.dto.AlertTriggerInsert;
@@ -11,9 +12,9 @@ import io.lisops.controlplane.alerts.mapper.AlertStateMapper;
 import io.lisops.controlplane.alerts.validation.AlertFingerprint;
 import io.lisops.controlplane.alerts.validation.ThresholdWindow;
 import io.lisops.foundation.http.ApiException;
+import io.lisops.foundation.persistence.id.SnowflakeIds;
 import java.time.Instant;
 import java.util.Map;
-import java.util.UUID;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
@@ -22,14 +23,16 @@ import org.springframework.stereotype.Repository;
 /** 以数据库行锁序列化窗口、告警生命周期及outbox写入。 */
 @Repository
 public class AlertStateRepository {
+    private final SnowflakeIds ids;
     private final AlertStateMapper mapper;
     private final ObjectMapper json;
     /**
      * 注入事务数据库与事件JSON编码。
      * @param mapper 当前事务数据库
      * @param json JSON编码
+     * @param ids 官方协调的实体雪花发号器
      */
-    public AlertStateRepository(AlertStateMapper mapper,ObjectMapper json) { this.mapper=mapper; this.json=json; }
+    public AlertStateRepository(AlertStateMapper mapper,ObjectMapper json,SnowflakeIds ids) { this.ids=ids; this.mapper=mapper; this.json=json; }
 
     /**
      * 锁定规则和窗口，防止编辑配置及双评估者交错提交。
@@ -37,7 +40,7 @@ public class AlertStateRepository {
      * @return 当前持久窗口
      * @throws DataAccessException 告警窗口、生命周期或待发意图的数据库操作失败
      */
-    public AlertEvaluationState lock(UUID ruleId) {
+    public AlertEvaluationState lock(EntityId ruleId) {
         if (mapper.lockRule(ruleId)==null) throw new EmptyResultDataAccessException(1);
         var row=mapper.lockState(ruleId);
         if (row==null) throw new EmptyResultDataAccessException(1);
@@ -59,7 +62,7 @@ public class AlertStateRepository {
      * @param state 已完成评估的窗口
      * @throws DataAccessException 告警窗口、生命周期或待发意图的数据库操作失败
      */
-    public void save(UUID ruleId,AlertEvaluationState state) {
+    public void save(EntityId ruleId,AlertEvaluationState state) {
         mapper.save(ruleId,state);
     }
     /**
@@ -72,8 +75,8 @@ public class AlertStateRepository {
      * @throws ApiException 待发容量达到保护阈值，或存在超过三十天的未决投递
      * @throws IllegalStateException 稳定生命周期事件无法编码为 JSON
      */
-    public UUID trigger(AlertTypes.Rule rule,AlertTypes.Kind kind,Instant occurredAt) {
-        assertCapacity(); UUID id=UUID.randomUUID(); var configuration=rule.configuration();
+    public EntityId trigger(AlertTypes.Rule rule,AlertTypes.Kind kind,Instant occurredAt) {
+        assertCapacity(); EntityId id=new EntityId(ids.generate()); var configuration=rule.configuration();
         mapper.trigger(new AlertTriggerInsert(id,rule,kind,occurredAt,AlertFingerprint.of(rule,kind),
                 kind==AlertTypes.Kind.NO_DATA?"NO_DATA_60S":"THRESHOLD_180S"));
         event(id,configuration.hostId(),"TRIGGERED",occurredAt); return id;
@@ -87,7 +90,7 @@ public class AlertStateRepository {
      * @throws ApiException 待发容量达到保护阈值，或存在超过三十天的未决投递
      * @throws IllegalStateException 稳定生命周期事件无法编码为 JSON
      */
-    public void recover(UUID alertId,UUID hostId,Instant occurredAt) {
+    public void recover(EntityId alertId,EntityId hostId,Instant occurredAt) {
         assertCapacity();
         if (mapper.recover(alertId,occurredAt)==1)
             event(alertId,hostId,"RECOVERED",occurredAt);
@@ -114,8 +117,8 @@ public class AlertStateRepository {
      * @throws DataAccessException 告警窗口、生命周期或待发意图的数据库操作失败
      * @throws IllegalStateException 稳定生命周期事件无法编码为 JSON
      */
-    private void event(UUID alertId,UUID hostId,String eventType,Instant occurredAt) {
-        UUID eventId=UUID.randomUUID();
+    private void event(EntityId alertId,EntityId hostId,String eventType,Instant occurredAt) {
+        EntityId eventId=new EntityId(ids.generate());
         int inserted=mapper.insertEvent(new AlertLifecycleInsert(eventId,alertId,hostId,eventType,occurredAt));
         if (inserted==1) mapper.insertOutbox(eventId,encode(Map.of(
                 "eventId",eventId,"alertId",alertId,"hostId",hostId,"eventType",eventType,"occurredAt",occurredAt)));

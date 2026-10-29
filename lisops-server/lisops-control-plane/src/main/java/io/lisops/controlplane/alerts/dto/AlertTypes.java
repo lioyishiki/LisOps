@@ -1,5 +1,6 @@
 package io.lisops.controlplane.alerts.dto;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.foundation.metrics.MetricTypes;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -8,7 +9,6 @@ import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 /** 固定阈值规则、告警生命周期和站内通知的数据边界。 */
 public final class AlertTypes {
@@ -51,7 +51,7 @@ public final class AlertTypes {
      * @param enabled 是否评估
      * @param version 更新/删除时的乐观锁版本
      */
-    public record RuleRequest(@NotNull UUID hostId, @NotNull UUID agentId, @NotBlank @Size(max=128) String name,
+    public record RuleRequest(@NotNull EntityId hostId, @NotNull EntityId agentId, @NotBlank @Size(max=128) String name,
             @NotBlank @Size(max=128) String metric, @NotNull @Size(max=1) Map<String,String> dimensions,
             @NotNull Operator triggerOperator, double triggerThreshold, @NotNull Operator recoveryOperator,
             double recoveryThreshold, @NotNull Severity severity, boolean enabled, @Min(0) long version) {}
@@ -63,7 +63,7 @@ public final class AlertTypes {
      * @param createdAt 首次创建时间
      * @param updatedAt 最近修改时间
      */
-    public record Rule(UUID id, RuleRequest configuration, Instant createdAt, Instant updatedAt) {}
+    public record Rule(EntityId id, RuleRequest configuration, Instant createdAt, Instant updatedAt) {}
 
     /**
      * 不包含原始指标值的告警事实。
@@ -81,9 +81,9 @@ public final class AlertTypes {
      * @param acknowledgedBy 确认用户，未确认为空
      * @param reason 固定原因码
      */
-    public record Alert(UUID id, UUID ruleId, long ruleVersion, UUID hostId, UUID agentId, Kind kind,
+    public record Alert(EntityId id, EntityId ruleId, long ruleVersion, EntityId hostId, EntityId agentId, Kind kind,
             Status status, Severity severity, Instant startedAt, Instant resolvedAt,
-            Instant acknowledgedAt, UUID acknowledgedBy, String reason) {}
+            Instant acknowledgedAt, EntityId acknowledgedBy, String reason) {}
 
     /**
      * 当前页与过滤总数。
@@ -104,7 +104,7 @@ public final class AlertTypes {
      * @param eventType 触发/恢复事件
      * @param occurredAt 业务发生时间
      */
-    public record Notification(UUID id, UUID eventId, UUID hostId, UUID alertId, String eventType, Instant occurredAt) {}
+    public record Notification(EntityId id, EntityId eventId, EntityId hostId, EntityId alertId, String eventType, Instant occurredAt) {}
 
     /**
      * 人工恢复结果不代表Broker或通知已成功。
@@ -112,7 +112,7 @@ public final class AlertTypes {
      * @param publishEvents 恢复发布的事件数
      * @param consumeEvents 恢复消费的事件数
      */
-    public record RetryResult(UUID alertId,int publishEvents,int consumeEvents) {}
+    public record RetryResult(EntityId alertId,int publishEvents,int consumeEvents) {}
 
     /**
      * 唯一业务事件时间线。
@@ -120,7 +120,7 @@ public final class AlertTypes {
      * @param eventType 触发/恢复
      * @param occurredAt 原始业务时刻
      */
-    public record Event(UUID eventId,String eventType,Instant occurredAt) {}
+    public record Event(EntityId eventId,String eventType,Instant occurredAt) {}
 
     /**
      * 详情不含PG指标值，metricQuery必须继续通过VM授权入口执行。
@@ -134,7 +134,7 @@ public final class AlertTypes {
      * @param metricQuery 受控查询，过期时为空
      * @param events 真实业务时间线
      */
-    public record Detail(UUID alertId,long ruleVersion,AlertTypes.Rule ruleAtTrigger,Instant windowStart,Instant windowEnd,
+    public record Detail(EntityId alertId,long ruleVersion,AlertTypes.Rule ruleAtTrigger,Instant windowStart,Instant windowEnd,
             String source,boolean rawAvailable,MetricTypes.Query metricQuery,List<Event> events) {}
 
     /**
@@ -144,5 +144,5 @@ public final class AlertTypes {
      * @param page 页码
      * @param size 页大小
      */
-    public record Filter(UUID hostId,AlertTypes.Status status,int page,int size) {}
+    public record Filter(EntityId hostId,AlertTypes.Status status,int page,int size) {}
 }

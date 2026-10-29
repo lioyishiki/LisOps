@@ -1,8 +1,8 @@
 package io.lisops.controlplane.metrics.mapper;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.foundation.metrics.MetricTypes;
 import java.util.List;
-import java.util.UUID;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -23,7 +23,7 @@ public interface MetricIdentityMapper {
      * @param generation 当前签名恢复代际
      * @return 数据库统计或受限函数返回的当前值
      */
-    int countActive(@Param("hostId") UUID hostId, @Param("agentId") UUID agentId, @Param("generation") String generation);
+    int countActive(@Param("hostId") EntityId hostId, @Param("agentId") EntityId agentId, @Param("generation") String generation);
 
     /**
      * 共享锁定首次绑定的有效探针与主机。
@@ -33,5 +33,5 @@ public interface MetricIdentityMapper {
      * @param generation 首次恢复代际
      * @return 匹配的当前结果；未命中时为空列表
      */
-    List<UUID> lockActive(@Param("hostId") UUID hostId, @Param("agentId") UUID agentId, @Param("credentialVersion") long credentialVersion, @Param("generation") String generation);
+    List<EntityId> lockActive(@Param("hostId") EntityId hostId, @Param("agentId") EntityId agentId, @Param("credentialVersion") long credentialVersion, @Param("generation") String generation);
 }

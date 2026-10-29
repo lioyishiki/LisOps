@@ -1,6 +1,6 @@
 package io.lisops.controlplane.hosts.dto;
 
-import java.util.UUID;
+import io.lisops.contracts.EntityId;
 
 /** 接收 Spring MVC 查询参数，并转换为不可变的主机过滤条件。 */
 public final class HostQuery {
@@ -8,7 +8,7 @@ public final class HostQuery {
     private int size = 20;
     private String sort = "name";
     private String order = "asc";
-    private UUID groupId;
+    private EntityId groupId;
     private String name;
     private HostTypes.RegistrationStatus status;
 
@@ -72,13 +72,13 @@ public final class HostQuery {
      *
      * @return 可选分组过滤标识；未指定时为 null
      */
-    public UUID getGroupId() { return groupId; }
+    public EntityId getGroupId() { return groupId; }
     /**
      * 接收分组过滤标识，空值表示不按分组筛选。
      *
      * @param groupId 可选分组标识；null 表示不属于任何分组
      */
-    public void setGroupId(UUID groupId) { this.groupId = groupId; }
+    public void setGroupId(EntityId groupId) { this.groupId = groupId; }
     /**
      * 读取可选的主机名称关键词。
      *

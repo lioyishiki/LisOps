@@ -94,7 +94,7 @@ func catchupPoints(t *testing.T, agentID string) []metrics.Point {
 			semantic := strings.TrimSuffix(strings.TrimPrefix(definition.Name, "lisops_host_"), "_v1")
 			observation := metrics.Gauge(semantic, 37.202400800266756)
 			observation.Alias = "fixture"
-			point, err := metrics.Bind(observation, map[string]string{"host_id": "00000000-0000-4000-8000-0000000000ab", "agent_id": agentID}, collected.UnixMilli())
+			point, err := metrics.Bind(observation, map[string]string{"host_id": "240000000000000171", "agent_id": agentID}, collected.UnixMilli())
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -1,7 +1,9 @@
 package io.lisops.controlplane.evidence.service.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.evidence.dto.EvidenceTypes;
+import io.lisops.controlplane.evidence.dto.StoredEvidence;
 import io.lisops.controlplane.evidence.integration.EvidenceGatewayClient;
 import io.lisops.controlplane.evidence.integration.EvidenceObjectStore;
 import io.lisops.controlplane.evidence.repository.EvidenceRepository;
@@ -21,6 +23,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpStatus;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -32,9 +35,9 @@ class EvidenceServiceTest {
     private final EvidenceRepository repository=mock(EvidenceRepository.class);
     private final EvidenceObjectStore objects=mock(EvidenceObjectStore.class);
     private final SecurityAccess access=mock(SecurityAccess.class);
-    private final ObjectMapper json=new ObjectMapper().findAndRegisterModules();
+    private final ObjectMapper json=new ObjectMapper().registerModule(new io.lisops.foundation.http.EntityIdJsonModule()).findAndRegisterModules();
     private final Instant now=Instant.parse("2026-10-27T00:00:00Z");
-    private final UUID user=UUID.randomUUID(),host=UUID.randomUUID();
+    private final EntityId user=nextId(),host=nextId();
     private final AtomicReference<byte[]> uploaded=new AtomicReference<>();
     private EvidenceService service;
     /**
@@ -43,6 +46,7 @@ class EvidenceServiceTest {
      */
     @BeforeEach void setUp() throws Exception {
         when(access.current()).thenReturn(new IdentityDtos.Principal(user,"synthetic-user",Set.of("evidence:read"),"synthetic-generation"));
+        when(repository.newIdentity()).thenAnswer(call->nextId());
         doAnswer(call->{ uploaded.set(call.getArgument(1)); return null; }).when(objects).create(anyString(),any(byte[].class));
         when(objects.read(anyString())).thenAnswer(call->uploaded.get());
         doAnswer(call->{ EvidenceResponsePolicy.validate(call.getArgument(0),call.getArgument(1),now); return null; }).when(authorizer).validateResponse(any(),any());
@@ -70,22 +74,22 @@ class EvidenceServiceTest {
     }
     /** 当前权限撤销后不触碰私有对象，即使知道evidenceId。 */
     @Test void revokedPermissionStopsObjectRead() {
-        UUID id=UUID.randomUUID(); doThrow(new ApiException("FORBIDDEN","拒绝",HttpStatus.FORBIDDEN)).when(access).requireAction("evidence:read");
+        EntityId id=nextId(); doThrow(new ApiException("FORBIDDEN","拒绝",HttpStatus.FORBIDDEN)).when(access).requireAction("evidence:read");
         assertThatThrownBy(()->service.content(id)).isInstanceOf(ApiException.class); verifyNoInteractions(objects,repository);
     }
     /** 存储被篡改或损坏时拒绝内容，而不提供错误证据。 */
     @Test void hashMismatchIsRejected() throws Exception {
         var metadata=service.freeze(response(),new EvidenceTypes.Window(null,null,1));
-        when(repository.find(metadata.evidenceId())).thenReturn(new EvidenceRepository.Stored(metadata,"synthetic.json"));
+        when(repository.find(metadata.evidenceId())).thenReturn(new StoredEvidence(metadata,"synthetic.json"));
         when(objects.read("synthetic.json")).thenReturn("{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
         assertThatThrownBy(()->service.content(metadata.evidenceId())).isInstanceOf(ApiException.class).extracting("code").isEqualTo("EVIDENCE_INTEGRITY_FAILED");
     }
     /** HTTP的data对象保持归档原字节，科学计数和空白不会被二次JSON编码改写。 */
     @Test void contentSerializationPreservesFrozenJsonBytes() throws Exception {
         byte[] frozen="{ \"number\":1.000000000000000000001e-9, \"empty\":null }".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        var metadata=new EvidenceTypes.Metadata(UUID.randomUUID(),host,null,0,UUID.randomUUID(),EvidenceTypes.Type.HOST_SUMMARY,"platform-host",
+        var metadata=new EvidenceTypes.Metadata(nextId(),host,null,0,UUID.randomUUID(),EvidenceTypes.Type.HOST_SUMMARY,"platform-host",
                 EvidenceDigest.sha256(frozen),frozen.length,now,now,now.plusSeconds(604800),null,null,false,Set.of("GOOD"));
-        when(repository.find(metadata.evidenceId())).thenReturn(new EvidenceRepository.Stored(metadata,"synthetic.json"));
+        when(repository.find(metadata.evidenceId())).thenReturn(new StoredEvidence(metadata,"synthetic.json"));
         when(objects.read("synthetic.json")).thenReturn(frozen);
         assertThat(json.writeValueAsBytes(service.content(metadata.evidenceId()))).containsExactly(frozen);
     }
@@ -99,7 +103,7 @@ class EvidenceServiceTest {
     }
     /** 迟到/撤权响应在归档前拒绝，finally仍释放本请求配额。 */
     @Test void authorizationRecheckPreventsArchiveAndReleasesQuota() {
-        var request=new EvidenceTypes.Request(host,UUID.randomUUID(),3,UUID.randomUUID(),EvidenceTypes.Type.PROCESS_SNAPSHOT,now.plusSeconds(10),
+        var request=new EvidenceTypes.Request(host,nextId(),3,UUID.randomUUID(),EvidenceTypes.Type.PROCESS_SNAPSHOT,now.plusSeconds(10),
                 new EvidenceTypes.Authorization(user,host,"evidence:read","generation",1,"evidence-v1"),Map.of("limit",1,"sampleWindowMs",500));
         var collection=new EvidenceTypes.Collect(EvidenceTypes.Type.PROCESS_SNAPSHOT,null,null,null,1,500);
         when(authorizer.authorize(host,collection)).thenReturn(request);

@@ -1,5 +1,6 @@
 package io.lisops.controlplane.identity.repository;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.identity.dto.IdentityDtos;
 import io.lisops.controlplane.identity.entity.IdentityRoleEntity;
 import io.lisops.controlplane.identity.entity.IdentityUserEntity;
@@ -9,7 +10,6 @@ import io.lisops.foundation.http.ApiException;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Repository;
 
@@ -27,6 +27,15 @@ public class IdentityManagementRepository {
     public IdentityManagementRepository(IdentityUserMapper users, IdentityRoleMapper roles) { this.users = users; this.roles = roles; }
     /** 以事务级全局锁串行化身份维护，保护最后管理员等跨行约束。 */
     public void lockChanges() { users.lockChanges(); }
+
+    /**
+     * 在引用检查前锁定角色，阻止主机授权在检查与删除之间新增引用。
+     * @param roleId 待删除角色
+     * @throws ApiException 角色不存在
+     */
+    public void lockRole(EntityId roleId) {
+        if (roles.lockExisting(roleId) == null) throw missing();
+    }
     /**
      * 读取当前恢复代际且未删除的用户公开视图。
      *
@@ -44,7 +53,7 @@ public class IdentityManagementRepository {
      * @param generation 目标身份或证明绑定的恢复代际
      * @return 不含密码摘要的用户状态、角色关系与权限版本视图
      */
-    public IdentityDtos.UserView user(UUID userId, String generation) {
+    public IdentityDtos.UserView user(EntityId userId, String generation) {
         return users(generation).stream().filter(user -> user.id().equals(userId)).findFirst().orElseThrow(IdentityManagementRepository::missing);
     }
     /**
@@ -53,7 +62,7 @@ public class IdentityManagementRepository {
      * @param userId 目标用户的唯一标识
      * @return 该账户或证明范围实际持有的去重角色标识集合；没有角色时为空集合
      */
-    public Set<UUID> userRoles(UUID userId) { return new HashSet<>(roles.userRoles(userId)); }
+    public Set<EntityId> userRoles(EntityId userId) { return new HashSet<>(roles.userRoles(userId)); }
     /**
      * 读取角色元数据和实时动作集合。
      *
@@ -69,7 +78,7 @@ public class IdentityManagementRepository {
      * @param roleId 目标角色的唯一标识
      * @return 指定角色的编码、名称及当前完整动作权限视图
      */
-    public IdentityDtos.RoleView role(UUID roleId) {
+    public IdentityDtos.RoleView role(EntityId roleId) {
         return roles().stream().filter(role -> role.id().equals(roleId)).findFirst().orElseThrow(IdentityManagementRepository::missing);
     }
     /**
@@ -78,16 +87,16 @@ public class IdentityManagementRepository {
      * @param roleId 目标角色的唯一标识
      * @return 数据库当前角色关系中去重的动作权限集合；没有动作时为空集合
      */
-    public Set<String> actions(UUID roleId) { return new HashSet<>(roles.actions(roleId)); }
+    public Set<String> actions(EntityId roleId) { return new HashSet<>(roles.actions(roleId)); }
     /**
      * 完整替换用户角色关系，由调用方事务保证删除和新增原子性。
      *
      * @param userId 目标用户的唯一标识
      * @param roleIds 用户应持有的完整角色标识集合
      */
-    public void replaceUserRoles(UUID userId, Set<UUID> roleIds) {
+    public void replaceUserRoles(EntityId userId, Set<EntityId> roleIds) {
         roles.removeUserRoles(userId);
-        for (UUID roleId : roleIds) roles.assignUserRole(userId, roleId);
+        for (EntityId roleId : roleIds) roles.assignUserRole(userId, roleId);
     }
     /**
      * 替换角色动作集合，并推进所有角色成员的权限版本。
@@ -95,7 +104,7 @@ public class IdentityManagementRepository {
      * @param roleId 目标角色的唯一标识
      * @param actions 角色应持有的完整动作权限集合
      */
-    public void replaceActions(UUID roleId, Set<String> actions) {
+    public void replaceActions(EntityId roleId, Set<String> actions) {
         roles.removeActions(roleId);
         for (String action : actions) roles.assignAction(roleId, action);
         users.advanceRoleMemberPermissions(roleId);
@@ -119,7 +128,7 @@ public class IdentityManagementRepository {
      * 为初始化账户分配现有内置管理员角色。
      * @param userId 首次管理员账户
      */
-    public void assignAdministrator(UUID userId) { roles.assignAdministrator(userId); }
+    public void assignAdministrator(EntityId userId) { roles.assignAdministrator(userId); }
 
     /**
      * 返回身份对象不存在的统一错误。
@@ -142,7 +151,7 @@ public class IdentityManagementRepository {
      * @param passwordHash 已派生密码摘要
      * @param generation 当前恢复代际
      */
-    public void insertUser(UUID id, String username, String passwordHash, String generation) {
+    public void insertUser(EntityId id, String username, String passwordHash, String generation) {
         users.insert(new IdentityUserEntity(id, username, passwordHash, null, null, null, generation,
                 null, null, null, null, null));
     }
@@ -152,7 +161,7 @@ public class IdentityManagementRepository {
      * @param userId 目标账户
      * @param enabled 目标启用状态
      */
-    public void updateUser(UUID userId, boolean enabled) {
+    public void updateUser(EntityId userId, boolean enabled) {
         users.updateEnabled(userId, enabled);
     }
 
@@ -161,7 +170,7 @@ public class IdentityManagementRepository {
      * @param userId 目标账户
      * @param passwordHash 已派生密码摘要
      */
-    public void resetPassword(UUID userId, String passwordHash) {
+    public void resetPassword(EntityId userId, String passwordHash) {
         users.resetPassword(userId, passwordHash);
     }
 
@@ -169,7 +178,7 @@ public class IdentityManagementRepository {
      * 按原逻辑删除账户并使现有会话版本失效。
      * @param userId 目标账户
      */
-    public void deleteUser(UUID userId) {
+    public void deleteUser(EntityId userId) {
         users.softDelete(userId);
     }
 
@@ -179,7 +188,7 @@ public class IdentityManagementRepository {
      * @param code 角色编码
      * @param name 角色名称
      */
-    public void insertRole(UUID id, String code, String name) {
+    public void insertRole(EntityId id, String code, String name) {
         roles.insert(new IdentityRoleEntity(id, code, name, null, null, null));
     }
 
@@ -188,7 +197,7 @@ public class IdentityManagementRepository {
      * @param roleId 目标角色
      * @param name 目标名称
      */
-    public void renameRole(UUID roleId, String name) {
+    public void renameRole(EntityId roleId, String name) {
         roles.rename(roleId, name);
     }
 
@@ -197,15 +206,16 @@ public class IdentityManagementRepository {
      * @param roleId 目标角色
      * @return 原 SQL 返回的引用总数；数据库返回空值时为 null
      */
-    public Long roleAssignments(UUID roleId) {
+    public Long roleAssignments(EntityId roleId) {
         return roles.assignments(roleId);
     }
 
     /**
-     * 删除已通过引用检查的角色。
+     * 显式清理角色动作再删除已通过引用检查的角色，由调用方事务保证原子性。
      * @param roleId 目标角色
      */
-    public void deleteRole(UUID roleId) {
+    public void deleteRole(EntityId roleId) {
+        roles.removeActions(roleId);
         roles.deleteById(roleId);
     }
 }

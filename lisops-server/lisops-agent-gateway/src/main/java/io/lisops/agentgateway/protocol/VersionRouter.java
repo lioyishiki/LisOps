@@ -42,6 +42,7 @@ public final class VersionRouter {
         if (Set.of("HEARTBEAT", "METRICS_BATCH", "METRICS_DISCARD").contains(type) && correlation != null
                 || Set.of("PROBE_RESPONSE", "EVIDENCE_RESPONSE").contains(type) && correlation == null)
             throw new ProtocolFailure("INVALID_CORRELATION");
+        MetricPayloadGuard.entityId(envelope.path("agentId"));
         return new AgentEnvelope(1, identifier(envelope, "messageId"), identifier(envelope, "agentId"),
                 positiveInteger(envelope, "connectionEpoch"), positiveInteger(envelope, "sequence"),
                 correlation, type, timestamp(envelope, "sentAt"), envelope.get("payload"));

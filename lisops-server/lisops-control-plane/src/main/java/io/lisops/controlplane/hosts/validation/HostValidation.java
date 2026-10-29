@@ -15,10 +15,10 @@ public final class HostValidation {
     private HostValidation() {}
 
     /**
-     * 校验分页和排序白名单，并以主机 UUID 作为稳定的同值排序条件。
+     * 校验分页和排序白名单，并以主机 EntityId 作为稳定的同值排序条件。
      *
      * @param filter 包含分页、排序与分组、名称、注册状态的组合条件
-     * @return 通过白名单校验且附有同方向 UUID 次排序的 SQL 排序片段
+     * @return 通过白名单校验且附有同方向 EntityId 次排序的 SQL 排序片段
      * @throws ApiException 排序字段或方向没有命中允许的白名单
      */
     public static String sort(HostTypes.HostFilter filter) {

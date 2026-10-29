@@ -1,5 +1,6 @@
 package io.lisops.controlplane.audit.integration;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.audit.dto.AuditTypes;
 import io.lisops.controlplane.audit.service.HostOperationChangeWriter;
 import jakarta.servlet.FilterChain;
@@ -8,7 +9,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.Set;
-import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.Ordered;
@@ -57,11 +57,11 @@ public final class HostOperationFailureFilter extends OncePerRequestFilter {
      * @param status 最终HTTP错误状态
      */
     private void recordFailure(ContentCachingRequestWrapper request,int status) {
-        if (!(request.getAttribute("lisops.auditActor") instanceof UUID actor)) return;
+        if (!(request.getAttribute("lisops.auditActor") instanceof EntityId actor)) return;
         try {
             var target=targets.target(request);
             String outcome=Set.of(401,403).contains(status)?"DENIED":"FAILURE";
-            for (UUID host:target.hosts()) changes.failed(new AuditTypes.FailedChange(actor,host,target.action(),outcome));
+            for (EntityId host:target.hosts()) changes.failed(new AuditTypes.FailedChange(actor,host,target.action(),outcome));
         } catch (DataAccessException | IOException unavailable) {
             // 原请求已失败，二次审计故障不能覆盖其状态，也不能写出可能含秘密的异常原文。
             LOG.error("event=host_change_failure_audit_unavailable actorId={}",actor);

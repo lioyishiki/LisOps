@@ -1,10 +1,12 @@
 package io.lisops.controlplane.identity.repository;
 
-import io.lisops.foundation.security.BrowserSessions;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.identity.entity.IdentitySessionEntity;
 import io.lisops.controlplane.identity.entity.IdentityUserEntity;
 import io.lisops.controlplane.identity.mapper.IdentitySessionMapper;
 import io.lisops.controlplane.identity.mapper.IdentityUserMapper;
+import io.lisops.foundation.persistence.id.SnowflakeIds;
+import io.lisops.foundation.security.BrowserSessions;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.Set;
@@ -14,6 +16,7 @@ import org.springframework.stereotype.Repository;
 /** 读取登录与授权所需的数据库权威状态，持久化会话和失败锁定信息。 */
 @Repository
 public class IdentityRepository {
+    private final SnowflakeIds ids;
     private final IdentityUserMapper users;
     private final IdentitySessionMapper sessions;
     /**
@@ -21,8 +24,10 @@ public class IdentityRepository {
      *
      * @param users 账户及权限映射
      * @param sessions 数据库会话映射
+     * @param ids 使用共享数据库租约的雪花实体发号组件
      */
-    public IdentityRepository(IdentityUserMapper users, IdentitySessionMapper sessions) { this.users = users; this.sessions = sessions; }
+    public IdentityRepository(IdentityUserMapper users, IdentitySessionMapper sessions, SnowflakeIds ids) {
+        this.ids = ids; this.users = users; this.sessions = sessions; }
     /**
      * 承载认证使用的内部账户状态，文本输出不包含密码摘要。
      *
@@ -36,7 +41,7 @@ public class IdentityRepository {
      * @param failures 账户已累计的失败登录次数
      * @param lockedUntil 账户锁定截止时刻；未锁定时为 null
      */
-    public record Account(UUID id, String username, String passwordHash, boolean enabled, long permissionVersion,
+    public record Account(EntityId id, String username, String passwordHash, boolean enabled, long permissionVersion,
                           long authenticationVersion, String generation, int failures, Instant lockedUntil) {
         /**
          * 仅输出安全标识与脱敏占位，避免秘密被默认日志或调试文本泄露。
@@ -52,7 +57,7 @@ public class IdentityRepository {
      * @param id 目标用户的唯一标识
      * @return 指定未删除账户的内部快照；按标识查询未命中时为 null
      */
-    public Account account(UUID id) {
+    public Account account(EntityId id) {
         return account(users.findActive(id));
     }
     /**
@@ -70,7 +75,7 @@ public class IdentityRepository {
      * @param userId 目标用户的唯一标识
      * @return 数据库当前角色关系中去重的动作权限集合；没有动作时为空集合
      */
-    public Set<String> permissions(UUID userId) {
+    public Set<String> permissions(EntityId userId) {
         return new HashSet<>(users.permissions(userId));
     }
     /**
@@ -80,7 +85,7 @@ public class IdentityRepository {
      * @param generation 目标身份或证明绑定的恢复代际
      * @return 当前用户在当前恢复代际被显式授权的有效主机标识集合；没有授权时为空集合
      */
-    public Set<UUID> visibleHosts(UUID userId, String generation) {
+    public Set<EntityId> visibleHosts(EntityId userId, String generation) {
         return new HashSet<>(users.visibleHosts(userId, generation));
     }
     /**
@@ -101,7 +106,7 @@ public class IdentityRepository {
      * @param now 平台用于时限判断与持久化的当前时刻
      */
     public void createSession(BrowserSessions.Issued issued, Account account, Instant now) {
-        sessions.insert(new IdentitySessionEntity(issued.sessionId(), account.id(), account.generation(),
+        sessions.insert(new IdentitySessionEntity(new EntityId(ids.generate()), issued.sessionId(), account.id(), account.generation(),
                 account.authenticationVersion(), now, now.plusSeconds(28800), null));
     }
     /**
@@ -119,7 +124,7 @@ public class IdentityRepository {
      *
      * @param userId 目标用户的唯一标识
      */
-    public void clearLoginFailures(UUID userId) {
+    public void clearLoginFailures(EntityId userId) {
         users.clearLoginFailures(userId);
     }
     /**
@@ -127,7 +132,7 @@ public class IdentityRepository {
      *
      * @param userId 目标用户的唯一标识
      */
-    public void resetExpiredLock(UUID userId) { clearLoginFailures(userId); }
+    public void resetExpiredLock(EntityId userId) { clearLoginFailures(userId); }
     /**
      * 撤销指定用户拥有且尚未撤销的会话，审计由调用方事务协调。
      *
@@ -135,7 +140,7 @@ public class IdentityRepository {
      * @param userId 会话所属用户
      * @param now 服务端撤销时间
      */
-    public void revokeSession(UUID sessionId, UUID userId, Instant now) { sessions.revoke(sessionId, userId, now); }
+    public void revokeSession(UUID sessionId, EntityId userId, Instant now) { sessions.revoke(sessionId, userId, now); }
 
     /**
      * 将持久化实体投影为现有认证合同，未找到时保留统一凭据失败语义。

@@ -9,9 +9,9 @@ import (
 
 // testIdentity 构造可区分秘密但标识与代际固定的合法测试身份。
 func testIdentity(secret string) Identity {
-	agentID := "00000000-0000-4000-8000-000000000001"
+	agentID := "240000000000000001"
 	generation := strings.Repeat("A", 43)
-	return Identity{AgentID: agentID, Credential: "lisagent1." + generation + "." + agentID + "." + strings.Repeat(secret, 43), RecoveryGeneration: generation}
+	return Identity{AgentID: agentID, Credential: "lisagent2." + generation + "." + agentID + "." + strings.Repeat(secret, 43), RecoveryGeneration: generation}
 }
 
 // TestAtomicProtectedIdentityRoundTripAndInterruptedPreparation 验证受保护身份读写、原子更新及准备中断或无效更新不破坏旧身份。
@@ -52,8 +52,25 @@ func TestAtomicProtectedIdentityRoundTripAndInterruptedPreparation(t *testing.T)
 // TestIdentityContextMustMatchCredential 验证身份标识与凭据内嵌标识不一致时拒绝使用。
 func TestIdentityContextMustMatchCredential(t *testing.T) {
 	identity := testIdentity("A")
-	identity.AgentID = "00000000-0000-4000-8000-000000000002"
+	identity.AgentID = "240000000000000002"
 	if identity.Validate() == nil {
 		t.Fatal("identity mismatching credential accepted")
+	}
+}
+
+// TestVersionTwoCredentialRejectsOldOrNoncanonicalEntities 保证新凭据版本不会接受旧身份或数字别名。
+func TestVersionTwoCredentialRejectsOldOrNoncanonicalEntities(t *testing.T) {
+	valid := testIdentity("A")
+	for _, agentID := range []string{"0", "01", "9223372036854775808", "00000000-0000-4000-8000-000000000001"} {
+		candidate := valid
+		candidate.AgentID = agentID
+		candidate.Credential = strings.Replace(valid.Credential, valid.AgentID, agentID, 1)
+		if candidate.Validate() == nil {
+			t.Fatalf("invalid credential identity accepted: %q", agentID)
+		}
+	}
+	valid.Credential = strings.Replace(valid.Credential, "lisagent2.", "lisagent1.", 1)
+	if valid.Validate() == nil {
+		t.Fatal("old credential version accepted")
 	}
 }

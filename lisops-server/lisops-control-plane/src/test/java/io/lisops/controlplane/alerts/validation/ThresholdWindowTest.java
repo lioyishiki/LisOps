@@ -1,5 +1,6 @@
 package io.lisops.controlplane.alerts.validation;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.alerts.dto.AlertTypes;
 import io.lisops.controlplane.alerts.entity.AlertEvaluationState;
 import io.lisops.controlplane.alerts.repository.AlertStateRepository;
@@ -8,8 +9,8 @@ import io.lisops.foundation.metrics.MetricTypes;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
 import static org.assertj.core.api.Assertions.*;
 
 /** 验证持续窗口、首可查时效、水位与规则版本隔离的精确边界。 */
@@ -52,14 +53,14 @@ class ThresholdWindowTest {
     /** 规则变更丢弃旧窗口而保留水位和活动周期。 */
     @Test void versionFenceResetsWindowsWithoutRewinding() {
         var state=new AlertEvaluationState(); state.ruleVersion=1; state.watermark=123;
-        state.latestEligible=123; state.trigger=new ThresholdWindow(1,12); state.recovery=new ThresholdWindow(1,8); state.activeAlertId=UUID.randomUUID();
-        new AlertStateRepository(null,null).fence(state,2);
+        state.latestEligible=123; state.trigger=new ThresholdWindow(1,12); state.recovery=new ThresholdWindow(1,8); state.activeAlertId=nextId();
+        new AlertStateRepository(null,null,null).fence(state,2);
         assertThat(state.ruleVersion).isEqualTo(2); assertThat(state.watermark).isEqualTo(123);
         assertThat(state.trigger.points()).isZero(); assertThat(state.recovery.points()).isZero(); assertThat(state.activeAlertId).isNotNull();
     }
     /** 指纹与维度顺序无关，但规则版本、主机及类型必须隔离。 */
     @Test void fingerprintsAreCanonicalAndVersionScoped() {
-        UUID id=UUID.randomUUID(),host=UUID.randomUUID(),agent=UUID.randomUUID();
+        EntityId id=nextId(),host=nextId(),agent=nextId();
         var first=rule(id,host,agent,0); var second=rule(id,host,agent,1);
         assertThat(AlertFingerprint.of(first,AlertTypes.Kind.THRESHOLD)).hasSize(64).isEqualTo(AlertFingerprint.of(first,AlertTypes.Kind.THRESHOLD));
         assertThat(AlertFingerprint.of(first,AlertTypes.Kind.THRESHOLD)).isNotEqualTo(AlertFingerprint.of(second,AlertTypes.Kind.THRESHOLD));
@@ -85,7 +86,7 @@ class ThresholdWindowTest {
      * @param version 规则版本
      * @return 测试规则
      */
-    private AlertTypes.Rule rule(UUID id,UUID host,UUID agent,long version) {
+    private AlertTypes.Rule rule(EntityId id,EntityId host,EntityId agent,long version) {
         return new AlertTypes.Rule(id,new AlertTypes.RuleRequest(host,agent,"cpu","lisops_host_cpu_utilization_percent_v1",Map.of(),AlertTypes.Operator.GT,80,
                 AlertTypes.Operator.LT,60,AlertTypes.Severity.WARNING,true,version),base,base);
     }

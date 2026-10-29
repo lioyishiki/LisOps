@@ -3,8 +3,8 @@ package io.lisops.controlplane.hosts.entity;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import io.lisops.contracts.EntityId;
 import java.time.Instant;
-import java.util.UUID;
 
 /**
  * 映射绑定恢复代际的显式主机授权，创建时刻统一由数据库生成。
@@ -18,5 +18,5 @@ import java.util.UUID;
  * @param createdAt 数据库生成的授权创建时间
  */
 @TableName("host_grants")
-public record HostGrantEntity(@TableId(type = IdType.INPUT) UUID id, UUID hostId, UUID userId, UUID roleId,
-        String recoveryGeneration, UUID createdBy, Instant createdAt) {}
+public record HostGrantEntity(@TableId(type = IdType.INPUT) EntityId id, EntityId hostId, EntityId userId, EntityId roleId,
+        String recoveryGeneration, EntityId createdBy, Instant createdAt) {}

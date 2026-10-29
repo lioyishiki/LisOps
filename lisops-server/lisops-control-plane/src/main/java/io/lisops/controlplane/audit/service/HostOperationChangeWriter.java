@@ -1,8 +1,8 @@
 package io.lisops.controlplane.audit.service;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.audit.dto.AuditTypes.FailedChange;
 import java.util.Map;
-import java.util.UUID;
 
 /** 定义真实主机变更审计的调用合同，具体执行与事务由实现承担。 */
 public interface HostOperationChangeWriter {
@@ -19,7 +19,7 @@ public interface HostOperationChangeWriter {
      * @throws IllegalStateException 允许字段无法编码为 JSON
      * @throws org.springframework.transaction.IllegalTransactionStateException 通过事务代理调用时没有可加入的既有业务事务
      */
-    void record(UUID hostId,String action,UUID target,Map<String,Object> safeFields);
+    void record(EntityId hostId,String action,EntityId target,Map<String,Object> safeFields);
 
     /**
      * 请求失败后仍保留真实主体和目标，独立事务不能被已回滚业务抹除。

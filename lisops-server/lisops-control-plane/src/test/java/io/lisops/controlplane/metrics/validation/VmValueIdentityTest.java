@@ -3,8 +3,8 @@ package io.lisops.controlplane.metrics.validation;
 import io.lisops.controlplane.metrics.validation.MetricPointIdentity;
 import io.lisops.foundation.metrics.MetricTypes;
 import java.util.Map;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -31,7 +31,7 @@ class VmValueIdentityTest {
 
     /** 同一存储表示不能抹去两个原始 IEEE 数值之间的内容冲突。 */
     @Test void originalHashRetainsDifferencesEvenWhenVmEncodingCollapsesThem() {
-        var series=MetricPointIdentity.series(UUID.randomUUID(),UUID.randomUUID(),new MetricTypes.Series("lisops_host_cpu_utilization_percent_v1",Map.of()));
+        var series=MetricPointIdentity.series(nextId(),nextId(),new MetricTypes.Series("lisops_host_cpu_utilization_percent_v1",Map.of()));
         var point=MetricPointIdentity.point(series,1760000000000L);
         double original=7.202400800266756,changed=Math.nextUp(original);
         assertThat(MetricPointIdentity.contentHash(point,original)).isNotEqualTo(MetricPointIdentity.contentHash(point,changed));

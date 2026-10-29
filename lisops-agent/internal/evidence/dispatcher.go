@@ -104,11 +104,11 @@ func decodeRequest(envelope protocol.Envelope, binding Binding, now time.Time) (
 	if strictjson.Decode(envelope.Payload, &request) != nil {
 		return request, errors.New("EVIDENCE_REQUEST_INVALID")
 	}
-	if envelope.Type != "EVIDENCE_REQUEST" || envelope.CorrelationID != nil || request.CorrelationID != envelope.MessageID || request.HostID != binding.HostID || request.AgentID != binding.AgentID || request.ConnectionEpoch != binding.Epoch || envelope.ConnectionEpoch != binding.Epoch {
+	if !validRequestBinding(envelope, request, binding) {
 		return request, errors.New("EVIDENCE_BINDING_MISMATCH")
 	}
 	authorization := request.Authorization
-	if !protocol.ValidID(authorization.UserID) || authorization.HostID != binding.HostID || authorization.Action != "evidence:read" || authorization.PolicyVersion != "evidence-v1" || authorization.RecoveryGeneration != binding.RecoveryGeneration || !validPermissionVersion(envelope.Payload, authorization.PermissionVersion) {
+	if !protocol.ValidEntityID(authorization.UserID) || authorization.HostID != binding.HostID || authorization.Action != "evidence:read" || authorization.PolicyVersion != "evidence-v1" || authorization.RecoveryGeneration != binding.RecoveryGeneration || !validPermissionVersion(envelope.Payload, authorization.PermissionVersion) {
 		return request, errors.New("EVIDENCE_AUTHORIZATION_REJECTED")
 	}
 	deadline, err := time.Parse(time.RFC3339Nano, request.Deadline)
@@ -119,6 +119,15 @@ func decodeRequest(envelope protocol.Envelope, binding Binding, now time.Time) (
 		return request, err
 	}
 	return request, validateParameters(request)
+}
+
+// validRequestBinding 同时核对实体十进制身份、随机请求关联与本地可信连接，远端不能改绑。
+func validRequestBinding(envelope protocol.Envelope, request Request, binding Binding) bool {
+	return envelope.Type == "EVIDENCE_REQUEST" && envelope.CorrelationID == nil &&
+		protocol.ValidUUID(request.CorrelationID) && request.CorrelationID == envelope.MessageID &&
+		protocol.ValidEntityID(request.HostID) && request.HostID == binding.HostID &&
+		protocol.ValidEntityID(request.AgentID) && request.AgentID == binding.AgentID &&
+		request.ConnectionEpoch == binding.Epoch && envelope.ConnectionEpoch == binding.Epoch
 }
 
 // validPermissionVersion 保留数据库初始版本零，并拒绝缺失、null 和跨语言不安全整数。

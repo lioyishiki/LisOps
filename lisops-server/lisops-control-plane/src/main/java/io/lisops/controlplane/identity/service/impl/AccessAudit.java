@@ -1,8 +1,8 @@
 package io.lisops.controlplane.identity.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.audit.service.AuditWriter;
 import io.lisops.controlplane.identity.validation.IdentityActions;
-import java.util.UUID;
 import org.springframework.stereotype.Component;
 
 /** 将权限拒绝映射为固定安全动作标识并独立记录审计。 */
@@ -22,7 +22,7 @@ public class AccessAudit {
      * @param action 需要校验或记录的固定动作权限标识
      * @param target 审计目标的固定资源标识，不包含任意业务文本
      */
-    public void denied(UUID userId, String action, String target) {
+    public void denied(EntityId userId, String action, String target) {
         String safeAction = IdentityActions.ALL.contains(action) || "host:access".equals(action) ? action : "action:undeclared";
         audit.denied(userId.toString(), safeAction, target, "DENIED");
     }

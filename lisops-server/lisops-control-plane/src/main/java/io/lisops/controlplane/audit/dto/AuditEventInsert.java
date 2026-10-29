@@ -1,7 +1,7 @@
 package io.lisops.controlplane.audit.dto;
 
+import io.lisops.contracts.EntityId;
 import java.time.Instant;
-import java.util.UUID;
 
 /**
  * 持久化完整审计事件，哈希字段永不进入公开查询投影。
@@ -16,4 +16,4 @@ import java.util.UUID;
  * @param requestId 请求关联标识
  * @param eventHash 原规范顺序内容的SHA256摘要
  */
-public record AuditEventInsert(UUID id, Instant occurredAt, String actorId, String action, String target, String outcome, String traceId, String requestId, String eventHash) {}
+public record AuditEventInsert(EntityId id, Instant occurredAt, String actorId, String action, String target, String outcome, String traceId, String requestId, String eventHash) {}

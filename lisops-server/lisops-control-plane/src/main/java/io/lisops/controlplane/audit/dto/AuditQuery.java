@@ -1,9 +1,9 @@
 package io.lisops.controlplane.audit.dto;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.foundation.http.ApiException;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 import org.springframework.http.HttpStatus;
 
 /**
@@ -16,7 +16,7 @@ import org.springframework.http.HttpStatus;
  * @param outcome 固定审计结果，限定为 SUCCESS、DENIED 或 FAILURE
  * @param actorId 审计事件的操作主体标识
  */
-public record AuditQuery(int page, int size, String traceId, String action, String outcome, UUID actorId) {
+public record AuditQuery(int page, int size, String traceId, String action, String outcome, EntityId actorId) {
     /**
      * 限制页码、每页数量和过滤值格式，防止非法条件进入数据库查询。
      *
@@ -49,7 +49,7 @@ public record AuditQuery(int page, int size, String traceId, String action, Stri
             return new AuditQuery(Integer.parseInt(filters.getOrDefault("page", "1")),
                     Integer.parseInt(filters.getOrDefault("size", "20")), filters.get("traceId"),
                     filters.get("action"), filters.get("outcome"),
-                    filters.containsKey("actorId") ? UUID.fromString(filters.get("actorId")) : null);
+                    filters.containsKey("actorId") ? EntityId.parse(filters.get("actorId")) : null);
         } catch (IllegalArgumentException malformed) {
             throw new ApiException("INVALID_ARGUMENT", "审计查询条件不符合约束", HttpStatus.BAD_REQUEST);
         }

@@ -1,5 +1,6 @@
 package io.lisops.controlplane.identity.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.identity.repository.IdentityRepository;
 import io.lisops.controlplane.identity.service.SecurityAccess;
 import io.lisops.controlplane.identity.validation.IdentityActions;
@@ -7,13 +8,13 @@ import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.security.BrowserSessions;
 import io.lisops.foundation.security.TrustedRecovery;
 import java.util.Set;
-import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -23,7 +24,7 @@ class SecurityAccessTest {
     private final IdentityRepository identities = mock(IdentityRepository.class);
     private final TrustedRecovery recovery = mock(TrustedRecovery.class);
     private final AccessAudit audit = mock(AccessAudit.class);
-    private final UUID userId = UUID.randomUUID();
+    private final EntityId userId = nextId();
     private final SecurityAccess access = new SecurityAccessImpl(sessions, identities, recovery, audit, java.time.Clock.systemUTC());
 
     /** 绑定测试请求，配置当前代际、有效数据库会话及基础权限。 */
@@ -47,7 +48,7 @@ class SecurityAccessTest {
     }
     /** 验证管理员也需显式主机授权，混合资源批次整体拒绝。 */
     @Test void administratorStillRequiresExplicitHostGrantAndMixedBatchIsRejected() {
-        UUID allowed = UUID.randomUUID(); UUID denied = UUID.randomUUID();
+        EntityId allowed = nextId(); EntityId denied = nextId();
         when(identities.permissions(userId)).thenReturn(IdentityActions.ALL);
         when(identities.visibleHosts(userId, "current")).thenReturn(Set.of(allowed));
         assertDoesNotThrow(() -> access.requireHost(allowed));

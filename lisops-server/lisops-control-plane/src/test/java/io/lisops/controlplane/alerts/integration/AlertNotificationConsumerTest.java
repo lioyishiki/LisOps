@@ -2,9 +2,9 @@ package io.lisops.controlplane.alerts.integration;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.Channel;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.alerts.repository.AlertNotificationRepository;
 import java.nio.charset.StandardCharsets;
-import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -15,13 +15,14 @@ import org.springframework.amqp.rabbit.listener.api.ChannelAwareMessageListener;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 /** 验证业务提交、持久失败意图和手动消息确认的先后关系。 */
 class AlertNotificationConsumerTest {
-    private final UUID id = UUID.randomUUID();
+    private final EntityId id = nextId();
     private final AlertNotificationRepository repository = mock(AlertNotificationRepository.class);
     private final PlatformTransactionManager manager = mock(PlatformTransactionManager.class);
     private final SimpleMessageListenerContainer container = mock(SimpleMessageListenerContainer.class);
@@ -35,7 +36,7 @@ class AlertNotificationConsumerTest {
         when(broker.queue()).thenReturn("lisops.test.alerts");
         when(manager.getTransaction(any())).thenAnswer(call -> new SimpleTransactionStatus());
         when(repository.countEvent(id)).thenReturn(1L);
-        consumer = new AlertNotificationConsumer(broker, repository, new ObjectMapper(), manager, container);
+        consumer = new AlertNotificationConsumer(broker, repository, new ObjectMapper().registerModule(new io.lisops.foundation.http.EntityIdJsonModule()), manager, container);
         var capture = ArgumentCaptor.forClass(org.springframework.amqp.core.MessageListener.class);
         verify(container).setMessageListener(capture.capture());
         listener = (ChannelAwareMessageListener) capture.getValue();
@@ -86,6 +87,16 @@ class AlertNotificationConsumerTest {
         verify(channel).basicReject(7, false);
         verify(repository, never()).notifyEvent(any());
         verify(manager, never()).commit(any());
+    }
+
+    /** 消息正文的实体身份必须为十进制字符串，JSON 数字不能绕过字符串精度合同。 */
+    @Test void numericEventIdentityIsRejectedBeforeAuthorityLookup() throws Exception {
+        var properties=message().getMessageProperties();
+        var numeric=new Message(("{\"eventId\":"+id+"}").getBytes(StandardCharsets.UTF_8),properties);
+        listener.onMessage(numeric,channel);
+        verify(channel).basicReject(7,false);
+        verify(repository,never()).countEvent(any());
+        verify(repository,never()).notifyEvent(any());
     }
 
     /** 到期重试仍受每轮十六个事件的预算约束。 */

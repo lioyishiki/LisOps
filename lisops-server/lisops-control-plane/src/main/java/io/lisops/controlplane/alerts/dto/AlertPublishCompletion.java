@@ -1,6 +1,6 @@
 package io.lisops.controlplane.alerts.dto;
 
-import java.util.UUID;
+import io.lisops.contracts.EntityId;
 
 /**
  * 只允许截止前成功仲裁将待发意图标记完成。
@@ -11,4 +11,4 @@ import java.util.UUID;
  * @param reason 联合仲裁原因
  * @param published 是否确认路由成功
  */
-public record AlertPublishCompletion(UUID attemptId, boolean returned, boolean confirmed, String reason, boolean published) {}
+public record AlertPublishCompletion(EntityId attemptId, boolean returned, boolean confirmed, String reason, boolean published) {}

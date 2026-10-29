@@ -1,5 +1,6 @@
 package io.lisops.foundation.metrics;
 
+import io.lisops.contracts.EntityId;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -57,7 +58,7 @@ public final class MetricTypes {
      * @param recoveryGeneration 当前恢复代际
      * @param samples 最多 200 个观测
      */
-    public record Ingest(@NotNull UUID hostId, @NotNull UUID agentId, @Min(1) long connectionEpoch,
+    public record Ingest(@NotNull EntityId hostId, @NotNull EntityId agentId, @Min(1) long connectionEpoch,
                          @NotBlank @Size(max=128) String gatewayId, @NotBlank @Size(max=128) String connectionId,
                          @Min(1) long credentialVersion, @NotBlank @Size(max=64) String recoveryGeneration,
                          @NotNull @Size(min=1,max=200) List<@Valid Sample> samples) {}
@@ -111,7 +112,7 @@ public final class MetricTypes {
      * @param recoveryGeneration 当前恢复代际
      * @param summary 有界丢弃摘要
      */
-    public record DiscardIngest(@NotNull UUID hostId,@NotNull UUID agentId,@Min(1) long connectionEpoch,
+    public record DiscardIngest(@NotNull EntityId hostId,@NotNull EntityId agentId,@Min(1) long connectionEpoch,
                                 @NotBlank String gatewayId,@NotBlank String connectionId,@Min(1) long credentialVersion,
                                 @NotBlank String recoveryGeneration,@NotNull @Valid LossSummary summary) {}
 
@@ -138,7 +139,7 @@ public final class MetricTypes {
      * @param stepSeconds 15 秒至一小时的步长
      * @param aggregation 固定聚合类型
      */
-    public record Query(@NotNull UUID agentId, @NotNull @Size(min=1,max=20) List<@Valid Series> series,
+    public record Query(@NotNull EntityId agentId, @NotNull @Size(min=1,max=20) List<@Valid Series> series,
                         @NotNull Instant from, @NotNull Instant to, @Min(15) @Max(3600) int stepSeconds,
                         @NotNull Aggregation aggregation) {}
 

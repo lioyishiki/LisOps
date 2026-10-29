@@ -3,15 +3,16 @@ package io.lisops.controlplane.alerts.repository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.alerts.dto.AlertRuleRow;
 import io.lisops.controlplane.alerts.dto.AlertTypes;
 import io.lisops.controlplane.alerts.mapper.AlertRuleMapper;
 import io.lisops.foundation.http.ApiException;
+import io.lisops.foundation.persistence.id.SnowflakeIds;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.UUID;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
@@ -20,14 +21,22 @@ import org.springframework.stereotype.Repository;
 /** 持久化规则和乐观锁；查询始终接收明确的授权主机集合。 */
 @Repository
 public class AlertRuleRepository {
+    private final SnowflakeIds ids;
     private final AlertRuleMapper mapper;
     private final ObjectMapper json;
     /**
      * 绑定参数化数据库与规则维度编码器。
      * @param mapper 当前事务数据库
      * @param json JSON编码器
+     * @param ids 官方协调的实体雪花发号器
      */
-    public AlertRuleRepository(AlertRuleMapper mapper,ObjectMapper json) { this.mapper=mapper; this.json=json; }
+    public AlertRuleRepository(AlertRuleMapper mapper,ObjectMapper json,SnowflakeIds ids) { this.ids=ids; this.mapper=mapper; this.json=json; }
+
+    /**
+     * 为本仓储的新实体申请官方协调雪花身份，算法与节点租约由 CosId 负责。
+     * @return 正 long 范围的雪花实体身份
+     */
+    public EntityId newIdentity() { return new EntityId(ids.generate()); }
 
     /**
      * 只返回授权范围中的有效规则。
@@ -36,7 +45,7 @@ public class AlertRuleRepository {
      * @throws DataAccessException 规则或历史版本的数据库读取、写入失败
      * @throws IllegalStateException 持久化规则维度不是有效的 JSON 映射
      */
-    public List<AlertTypes.Rule> list(Set<UUID> visibleHosts) {
+    public List<AlertTypes.Rule> list(Set<EntityId> visibleHosts) {
         if (visibleHosts.isEmpty()) return List.of();
         return mapper.visible(visibleHosts).stream().map(this::rule).toList();
     }
@@ -48,7 +57,7 @@ public class AlertRuleRepository {
      * @throws ApiException 指定规则不存在或已被逻辑删除
      * @throws IllegalStateException 持久化规则维度不是有效的 JSON 映射
      */
-    public AlertTypes.Rule find(UUID id) {
+    public AlertTypes.Rule find(EntityId id) {
         var matches=mapper.find(id);
         if (matches.isEmpty()) throw missing();
         return rule(matches.getFirst());
@@ -61,7 +70,7 @@ public class AlertRuleRepository {
      * @throws ApiException 写入后读取的规则已不存在
      * @throws IllegalStateException 规则维度或历史快照无法编码为 JSON
      */
-    public void insert(UUID id,AlertTypes.RuleRequest request) {
+    public void insert(EntityId id,AlertTypes.RuleRequest request) {
         mapper.insert(id,request,encode(request.dimensions()));
         mapper.initializeState(id);
         snapshot(find(id));
@@ -74,7 +83,7 @@ public class AlertRuleRepository {
      * @throws ApiException 规则版本冲突、规则不存在或已被逻辑删除
      * @throws IllegalStateException 规则维度或历史快照无法编码为 JSON
      */
-    public void update(UUID id,AlertTypes.RuleRequest request) {
+    public void update(EntityId id,AlertTypes.RuleRequest request) {
         int count=mapper.update(id,request);
         if (count!=1) throw conflict();
         snapshot(find(id));
@@ -86,7 +95,7 @@ public class AlertRuleRepository {
      * @throws DataAccessException 规则或历史版本的数据库读取、写入失败
      * @throws ApiException 规则版本冲突、规则不存在或已被逻辑删除
      */
-    public void delete(UUID id,long version) {
+    public void delete(EntityId id,long version) {
         if (mapper.delete(id,version)!=1)
             throw conflict();
     }
@@ -107,7 +116,7 @@ public class AlertRuleRepository {
      * @throws DataAccessException 规则或历史版本的数据库读取、写入失败
      * @throws IllegalStateException 持久化规则历史快照无法解码
      */
-    public AlertTypes.Rule revision(UUID id,long version) {
+    public AlertTypes.Rule revision(EntityId id,long version) {
         String encoded=mapper.revision(id,version);
         if (encoded==null) throw new EmptyResultDataAccessException(1);
         try { return json.readValue(encoded,AlertTypes.Rule.class); }

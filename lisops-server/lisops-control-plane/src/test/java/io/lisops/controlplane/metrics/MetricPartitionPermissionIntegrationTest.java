@@ -1,10 +1,10 @@
 package io.lisops.controlplane.metrics;
 
-import io.lisops.controlplane.metrics.repository.MetricReceiptRepository;
 import io.lisops.controlplane.metrics.mapper.MetricReceiptMapper;
-import io.lisops.controlplane.support.MybatisPersistenceTestSupport;
+import io.lisops.controlplane.metrics.repository.MetricReceiptRepository;
 import io.lisops.controlplane.metrics.service.MetricDimensionRegistry;
 import io.lisops.controlplane.metrics.service.impl.MetricIdentityGuard;
+import io.lisops.controlplane.support.MybatisPersistenceTestSupport;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.persistence.SchemaMigrator;
 import java.sql.Connection;
@@ -50,7 +50,7 @@ class MetricPartitionPermissionIntegrationTest {
      */
     @BeforeEach void prepareRolesAndSchema() throws Exception {
         String url=System.getenv("LISOPS_METRIC_PARTITION_TEST_JDBC_URL");
-        admin=new JdbcTemplate(new DriverManagerDataSource(url,
+        admin=MybatisPersistenceTestSupport.jdbc(new DriverManagerDataSource(url,
                 System.getenv("LISOPS_METRIC_PARTITION_TEST_ADMIN_USER"),
                 System.getenv("LISOPS_METRIC_PARTITION_TEST_ADMIN_PASSWORD")));
         for (String role: new String[]{migrationRole,runtimeRole,observerRole}) {
@@ -67,10 +67,10 @@ class MetricPartitionPermissionIntegrationTest {
         var migrationSource=new DriverManagerDataSource(scopedUrl,migrationRole,rolePassword);
         new SchemaMigrator(new RuntimeProperties.Database(true,true,url,runtimeRole,rolePassword,migrationRole,rolePassword,
                 schema,4,Duration.ofSeconds(2),Duration.ofSeconds(2))).migrate(migrationSource);
-        migration=new JdbcTemplate(migrationSource);
+        migration=MybatisPersistenceTestSupport.jdbc(migrationSource);
         runtimeSource=new DriverManagerDataSource(scopedUrl,runtimeRole,rolePassword);
-        runtime=new JdbcTemplate(runtimeSource);
-        observer=new JdbcTemplate(new DriverManagerDataSource(scopedUrl,observerRole,rolePassword));
+        runtime=MybatisPersistenceTestSupport.jdbc(runtimeSource);
+        observer=MybatisPersistenceTestSupport.jdbc(new DriverManagerDataSource(scopedUrl,observerRole,rolePassword));
         var sql=MybatisPersistenceTestSupport.sqlSession(runtimeSource,MetricReceiptMapper.class);
         receipts=new MetricReceiptRepository(sql.getMapper(MetricReceiptMapper.class),new TransactionTemplate(new DataSourceTransactionManager(runtimeSource)),
                 mock(MetricDimensionRegistry.class),mock(MetricIdentityGuard.class));

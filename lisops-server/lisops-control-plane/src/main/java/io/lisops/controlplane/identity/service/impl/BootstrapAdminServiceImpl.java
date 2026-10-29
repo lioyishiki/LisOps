@@ -1,17 +1,19 @@
 package io.lisops.controlplane.identity.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.audit.service.AuditWriter;
-import io.lisops.controlplane.identity.service.BootstrapAdminService;
 import io.lisops.controlplane.identity.repository.IdentityManagementRepository;
+import io.lisops.controlplane.identity.service.BootstrapAdminService;
 import io.lisops.controlplane.identity.validation.PasswordHasher;
+import io.lisops.foundation.persistence.id.SnowflakeIds;
 import io.lisops.foundation.security.TrustedRecovery;
-import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /** 在数据库锁内仅为尚无账户的平台创建首位管理员。 */
 @Service("bootstrapAdminService")
 public class BootstrapAdminServiceImpl implements BootstrapAdminService {
+    private final SnowflakeIds ids;
     private final IdentityManagementRepository identities;
     private final PasswordHasher passwords;
     private final TrustedRecovery recovery;
@@ -23,8 +25,10 @@ public class BootstrapAdminServiceImpl implements BootstrapAdminService {
      * @param passwords 执行密码校验、随机盐派生和摘要生成的组件
      * @param recovery 提供已验证签名清单与当前代际的恢复权威
      * @param audit 写入固定标识符事件的事务审计服务
+     * @param ids 使用共享数据库租约的雪花实体发号组件
      */
-    public BootstrapAdminServiceImpl(IdentityManagementRepository identities, PasswordHasher passwords, TrustedRecovery recovery, AuditWriter audit) {
+    public BootstrapAdminServiceImpl(IdentityManagementRepository identities, PasswordHasher passwords, TrustedRecovery recovery, AuditWriter audit, SnowflakeIds ids) {
+        this.ids = ids;
         this.identities = identities; this.passwords = passwords; this.recovery = recovery; this.audit = audit;
     }
     /**
@@ -46,7 +50,7 @@ public class BootstrapAdminServiceImpl implements BootstrapAdminService {
         identities.lockChanges();
         if (!requiresInitialization()) return false;
         if (username == null || !username.matches("[a-z0-9][a-z0-9_.-]{2,63}")) throw new IllegalArgumentException("bootstrap username invalid");
-        UUID userId = UUID.randomUUID();
+        EntityId userId = new EntityId(ids.generate());
         String generation = recovery.current().generation();
         identities.insertUser(userId, username, passwords.hash(password), generation);
         identities.assignAdministrator(userId);

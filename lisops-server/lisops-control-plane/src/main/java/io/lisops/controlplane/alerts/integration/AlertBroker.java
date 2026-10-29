@@ -1,7 +1,8 @@
 package io.lisops.controlplane.alerts.integration;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.lisops.controlplane.alerts.repository.AlertOutboxRepository;
+import io.lisops.controlplane.alerts.dto.AlertPublishCoordinates;
+import io.lisops.controlplane.alerts.dto.AlertPublishLease;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.http.BoundedHttpTransport;
 import io.lisops.foundation.integration.DependencyProperties;
@@ -69,14 +70,6 @@ public class AlertBroker {
     }
 
     /**
-     * 发送前保存的实际通道坐标；序号零只表示尚未获得可发送通道。
-     *
-     * @param generation 独占发布通道的本次生命周期标识
-     * @param sequence 原生通道实际下一发布序号
-     */
-    public record Coordinates(UUID generation, long sequence) {}
-
-    /**
      * Broker 路由确认，不代表下游通知事务已经提交。
      *
      * @param published 是否收到未退回的明确 ACK
@@ -105,8 +98,8 @@ public class AlertBroker {
      * @throws org.springframework.dao.DataAccessException 持久化发布历史失败
      * @throws IllegalStateException 数据库发布租约已被替换或尝试已经完成
      */
-    public Outcome publish(AlertOutboxRepository.Pending pending, Consumer<Coordinates> persistCoordinates) {
-        persistCoordinates.accept(new Coordinates(UUID.randomUUID(), 0));
+    public Outcome publish(AlertPublishLease pending, Consumer<AlertPublishCoordinates> persistCoordinates) {
+        persistCoordinates.accept(new AlertPublishCoordinates(UUID.randomUUID(), 0));
         try {
             // 首次连接由 RabbitAdmin 声明拓扑；逐次发布不能自动修复被人为移除的绑定。
             template.execute(channel -> channel.isOpen());
@@ -125,12 +118,12 @@ public class AlertBroker {
      * @param persistCoordinates 坐标持久化回调
      * @return 当前发送的联合结果
      */
-    private Outcome publishOnChannel(RabbitOperations operations, AlertOutboxRepository.Pending pending,
-            Consumer<Coordinates> persistCoordinates) {
-        Coordinates coordinates = operations.execute(channel -> {
+    private Outcome publishOnChannel(RabbitOperations operations, AlertPublishLease pending,
+            Consumer<AlertPublishCoordinates> persistCoordinates) {
+        AlertPublishCoordinates coordinates = operations.execute(channel -> {
             // 每个尝试结束后由框架物理关闭通道，代际不会随着缓存通道被再次使用。
             RabbitUtils.setPhysicalCloseRequired(channel, true);
-            return new Coordinates(UUID.randomUUID(), channel.getNextPublishSeqNo());
+            return new AlertPublishCoordinates(UUID.randomUUID(), channel.getNextPublishSeqNo());
         });
         if (coordinates == null || coordinates.sequence() <= 0)
             return new Outcome(false, false, null, "CONFIRM_ASSOCIATION_UNKNOWN");

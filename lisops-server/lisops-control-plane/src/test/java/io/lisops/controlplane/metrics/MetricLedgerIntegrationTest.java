@@ -2,17 +2,17 @@ package io.lisops.controlplane.metrics;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zaxxer.hikari.HikariDataSource;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.agents.service.AgentRouteVerifier;
 import io.lisops.controlplane.audit.service.HostOperationChangeWriter;
 import io.lisops.controlplane.metrics.dto.MetricQueryTypes;
 import io.lisops.controlplane.metrics.dto.MetricRegistrationTypes;
 import io.lisops.controlplane.metrics.integration.VmMetricsClient;
-import io.lisops.controlplane.metrics.repository.MetricReceiptRepository;
-import io.lisops.controlplane.metrics.mapper.MetricIdentityMapper;
 import io.lisops.controlplane.metrics.mapper.MetricDimensionMapper;
-import io.lisops.controlplane.metrics.mapper.MetricReceiptMapper;
 import io.lisops.controlplane.metrics.mapper.MetricDiscardMapper;
-import io.lisops.controlplane.support.MybatisPersistenceTestSupport;
+import io.lisops.controlplane.metrics.mapper.MetricIdentityMapper;
+import io.lisops.controlplane.metrics.mapper.MetricReceiptMapper;
+import io.lisops.controlplane.metrics.repository.MetricReceiptRepository;
 import io.lisops.controlplane.metrics.service.MetricDimensionRegistry;
 import io.lisops.controlplane.metrics.service.MetricDiscardService;
 import io.lisops.controlplane.metrics.service.MetricIngestionService;
@@ -23,6 +23,7 @@ import io.lisops.controlplane.metrics.service.impl.MetricIngestionServiceImpl;
 import io.lisops.controlplane.metrics.service.impl.MetricOriginVerifier;
 import io.lisops.controlplane.metrics.service.impl.MetricQualityJoiner;
 import io.lisops.controlplane.metrics.validation.MetricPointIdentity;
+import io.lisops.controlplane.support.MybatisPersistenceTestSupport;
 import io.lisops.foundation.integration.DependencyProperties;
 import io.lisops.foundation.metrics.MetricCatalog;
 import io.lisops.foundation.metrics.MetricTypes;
@@ -50,6 +51,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -73,9 +75,9 @@ class MetricLedgerIntegrationTest {
     private MetricOriginVerifier origins;
     private MetricIngestionService ingestion;
     private MetricDiscardService discards;
-    private UUID host;
-    private UUID agent;
-    private UUID binding;
+    private EntityId host;
+    private EntityId agent;
+    private EntityId binding;
 
     /**
      * 在随机独立 schema 中应用全部正式迁移，网络地址与凭据仅从显式测试环境注入。
@@ -84,13 +86,13 @@ class MetricLedgerIntegrationTest {
     @BeforeAll void initialize() throws Exception {
         String url=System.getenv("LISOPS_METRICS_TEST_JDBC_URL");
         String username=System.getenv("LISOPS_METRICS_TEST_USER"); String password=System.getenv("LISOPS_METRICS_TEST_PASSWORD");
-        admin=new JdbcTemplate(new DriverManagerDataSource(url,username,password));
+        admin=MybatisPersistenceTestSupport.jdbc(new DriverManagerDataSource(url,username,password));
         admin.execute("CREATE SCHEMA "+schema);
         source=new HikariDataSource();
         source.setJdbcUrl(url+(url.contains("?") ? "&" : "?")+"currentSchema="+schema);
         source.setUsername(username); source.setPassword(password); source.setMaximumPoolSize(8); source.setMinimumIdle(0);
         Flyway.configure().dataSource(source).schemas(schema).locations("classpath:db/migration").load().migrate();
-        jdbc=new JdbcTemplate(source);
+        jdbc=MybatisPersistenceTestSupport.jdbc(source);
         var sql=MybatisPersistenceTestSupport.sqlSession(source,MetricIdentityMapper.class,MetricDimensionMapper.class,
                 MetricReceiptMapper.class,MetricDiscardMapper.class);
         var recovery=mock(TrustedRecovery.class); when(recovery.current()).thenReturn(new TrustedRecovery.Current(generation,1));
@@ -100,15 +102,15 @@ class MetricLedgerIntegrationTest {
         registry=new MetricDimensionRegistryImpl(sql.getMapper(MetricDimensionMapper.class),transactions,identities,mock(HostOperationChangeWriter.class));
         receipts=new MetricReceiptRepository(sql.getMapper(MetricReceiptMapper.class),transactions,registry,identities);
         var dependencies=new DependencyProperties(null,null,null,null,new DependencyProperties.Metrics(URI.create(System.getenv("LISOPS_METRICS_TEST_VM_ENDPOINT")),Duration.ofSeconds(2)),null);
-        vm=new VmMetricsClient(dependencies,new ObjectMapper()); origins=new MetricOriginVerifier(vm);
+        vm=new VmMetricsClient(dependencies,new ObjectMapper().registerModule(new io.lisops.foundation.http.EntityIdJsonModule())); origins=new MetricOriginVerifier(vm);
         ingestion=new MetricIngestionServiceImpl(identities,receipts,vm,origins);
-        discards=new MetricDiscardServiceImpl(sql.getMapper(MetricDiscardMapper.class),transactions,identities,new ObjectMapper());
+        discards=new MetricDiscardServiceImpl(sql.getMapper(MetricDiscardMapper.class),transactions,identities,new ObjectMapper().registerModule(new io.lisops.foundation.http.EntityIdJsonModule()));
     }
 
     /** 每例使用不同真实数据库身份；签名清单和 Redis 路由仅作为明确的外部权威 fixture。 */
     @BeforeEach void seedIdentity() {
-        host=UUID.randomUUID(); agent=UUID.randomUUID(); binding=UUID.randomUUID();
-        UUID actor=UUID.randomUUID(); UUID credential=UUID.randomUUID();
+        host=nextId(); agent=nextId(); binding=nextId();
+        EntityId actor=nextId(); EntityId credential=nextId();
         jdbc.update("INSERT INTO iam_users(id,username,password_hash,recovery_generation) VALUES (?,?,?,?)",actor,"fixture_"+actor.toString().replace("-",""),"$argon2id$v=19$fixture",generation);
         jdbc.update("INSERT INTO hosts(id,identifier,name,address,platform) VALUES (?,?,?,'fixture.invalid','LINUX')",host,"fixture_"+host,"fixture");
         jdbc.update("""
@@ -415,10 +417,34 @@ class MetricLedgerIntegrationTest {
     @Test void terminalCleanupLeavesValueFreeAudit() {
         Instant first=receipts.databaseNow().minusSeconds(605401);
         var receipt=historical(first,"CONFIRMED",60);
+        jdbc.update("INSERT INTO metric_sample_associations(agent_id,sample_id,point_key) VALUES (?,?,?)",agent,UUID.randomUUID(),receipt.point().key());
         assertThat(receipts.cleanupBatch()).isGreaterThanOrEqualTo(1);
         assertThat(receipts.find(receipt.point().key())).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM metric_receipts WHERE point_key=?",Long.class,receipt.point().key())).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM metric_sample_associations WHERE point_key=?",Long.class,receipt.point().key())).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM metric_terminal_audits WHERE agent_id=?",Long.class,agent)).isEqualTo(1);
         assertThatThrownBy(()->MetricReceiptRepository.validateTimestamp(receipt.point().collectedAt(),receipts.databaseNow())).isInstanceOf(io.lisops.foundation.http.ApiException.class);
+    }
+
+    /** 无物理外键时显式清理过期摘要/系列的子记录，未过期摘要和损失点保持有效。 */
+    @Test void auxiliaryCleanupRemovesDependentsWithoutDatabaseCascades() {
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pg_constraint WHERE contype='f' AND connamespace=?::regnamespace",Long.class,schema)).isZero();
+        long timestamp=receipts.databaseNow().minusSeconds(1).toEpochMilli();
+        var unavailable=new MetricTypes.Sample(UUID.randomUUID(),series.metric(),Map.of(),timestamp,null,1000,MetricTypes.Availability.UNAVAILABLE,"COLLECTOR_TIMEOUT");
+        assertThat(ingestion.ingest(request(unavailable)).points().getFirst().status()).isEqualTo(MetricTypes.AckStatus.UNAVAILABLE);
+        UUID spool=UUID.randomUUID();
+        for (int sequence=1;sequence<=2;sequence++) {
+            var summary=new MetricTypes.LossSummary(spool,sequence,List.of(new MetricTypes.LostPoint(UUID.randomUUID(),"e".repeat(64))),1,"TTL_EXPIRED",timestamp,timestamp,false,0);
+            assertThat(discards.receive(discardRequest(summary)).received()).isTrue();
+        }
+        jdbc.update("UPDATE metric_discard_summaries SET expires_at=clock_timestamp()-interval '1 second' WHERE agent_id=? AND loss_seq=1",agent);
+        jdbc.update("UPDATE metric_series_registry SET retain_until=clock_timestamp()-interval '1 second' WHERE agent_id=?",agent);
+        assertThat(receipts.cleanupAuxiliary()).isGreaterThanOrEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM metric_availability WHERE series_key=?",Long.class,MetricPointIdentity.series(host,agent,series).key())).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM metric_series_registry WHERE agent_id=?",Long.class,agent)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM metric_discard_summaries WHERE agent_id=?",Long.class,agent)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM metric_discard_points WHERE agent_id=? AND loss_seq=1",Long.class,agent)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM metric_discard_points WHERE agent_id=? AND loss_seq=2",Long.class,agent)).isEqualTo(1);
     }
 
     /** 不可用原因有持久来源且不创建值点，恢复确认后不再显示旧原因。 */

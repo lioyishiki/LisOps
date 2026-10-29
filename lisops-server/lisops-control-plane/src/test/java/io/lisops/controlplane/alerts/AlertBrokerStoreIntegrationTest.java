@@ -2,17 +2,12 @@ package io.lisops.controlplane.alerts;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.Channel;
+import io.lisops.controlplane.alerts.dto.AlertPublishLease;
 import io.lisops.controlplane.alerts.integration.AlertBroker;
-import io.lisops.controlplane.alerts.repository.AlertOutboxRepository;
 import io.lisops.controlplane.evidence.integration.EvidenceObjectStore;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.integration.DependencyProperties;
 import io.lisops.foundation.integration.RabbitInfrastructureConfiguration;
-import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
-import org.springframework.amqp.rabbit.core.RabbitAdmin;
-import org.springframework.amqp.core.Binding;
-import org.springframework.amqp.core.DirectExchange;
-import org.springframework.amqp.core.Queue;
 import io.minio.BucketExistsArgs;
 import io.minio.DeleteBucketPolicyArgs;
 import io.minio.MinioClient;
@@ -30,6 +25,12 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.amqp.core.Binding;
+import org.springframework.amqp.core.DirectExchange;
+import org.springframework.amqp.core.Queue;
+import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
+import org.springframework.amqp.rabbit.core.RabbitAdmin;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
@@ -61,7 +62,7 @@ class AlertBrokerStoreIntegrationTest {
         admin.declareExchange(new DirectExchange(queue,true,false));
         admin.declareQueue(new Queue(queue,true,false,false));
         admin.declareBinding(new Binding(queue,Binding.DestinationType.QUEUE,queue,"alert",java.util.Map.of()));
-        broker=new AlertBroker(runtime,dependencies,new ObjectMapper(),template,"http://127.0.0.1:"+required("LISOPS_TEST_ALERT_MQ_MANAGEMENT_PORT"));
+        broker=new AlertBroker(runtime,dependencies,new ObjectMapper().registerModule(new io.lisops.foundation.http.EntityIdJsonModule()),template,"http://127.0.0.1:"+required("LISOPS_TEST_ALERT_MQ_MANAGEMENT_PORT"));
         objects=new EvidenceObjectStore(runtime,dependencies);
         minio=MinioClient.builder().endpoint(storeEndpoint).credentials(required("LISOPS_TEST_EVIDENCE_STORE_ACCESS_KEY"),required("LISOPS_TEST_EVIDENCE_STORE_SECRET_KEY")).build();
     }
@@ -119,7 +120,7 @@ class AlertBrokerStoreIntegrationTest {
      * 创建明确合成的稳定事件与独立attempt。
      * @return 合成发送租约
      */
-    private static AlertOutboxRepository.Pending pending() { return new AlertOutboxRepository.Pending(UUID.randomUUID(),UUID.randomUUID(),1,"{}"); }
+    private static AlertPublishLease pending() { return new AlertPublishLease(nextId(),nextId(),1,"{}"); }
 
     /**
      * 只读取必要的环境变量，不输出值。

@@ -1,11 +1,13 @@
 package io.lisops.controlplane.agents.repository;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.agents.dto.AgentTypes;
 import io.lisops.controlplane.agents.entity.AgentEpochEntity;
 import io.lisops.controlplane.agents.entity.AgentPresenceEntity;
 import io.lisops.controlplane.agents.mapper.AgentEpochMapper;
 import io.lisops.controlplane.agents.mapper.AgentMapper;
 import io.lisops.controlplane.agents.mapper.AgentPresenceMapper;
+import io.lisops.foundation.persistence.id.SnowflakeIds;
 import java.time.Instant;
 import java.util.UUID;
 import org.springframework.stereotype.Repository;
@@ -13,6 +15,7 @@ import org.springframework.stereotype.Repository;
 /** 持久化连接分配与在线事务事件，事务和可信下界校验由服务负责。 */
 @Repository
 public class AgentConnectionRepository {
+    private final SnowflakeIds ids;
     private final AgentEpochMapper epochs;
     private final AgentMapper agents;
     private final AgentPresenceMapper presence;
@@ -22,8 +25,9 @@ public class AgentConnectionRepository {
      * @param epochs 连接分配映射
      * @param agents 探针身份映射
      * @param presence 在线事件映射
+     * @param ids 官方协调的实体雪花发号器
      */
-    public AgentConnectionRepository(AgentEpochMapper epochs, AgentMapper agents, AgentPresenceMapper presence) {
+    public AgentConnectionRepository(AgentEpochMapper epochs, AgentMapper agents, AgentPresenceMapper presence,SnowflakeIds ids) { this.ids=ids;
         this.epochs=epochs; this.agents=agents; this.presence=presence;
     }
     /**
@@ -61,13 +65,13 @@ public class AgentConnectionRepository {
      * @param agentId 探针标识
      * @return 当前连接代际
      */
-    public Long connectionEpoch(UUID agentId) { return agents.connectionEpoch(agentId); }
+    public Long connectionEpoch(EntityId agentId) { return agents.connectionEpoch(agentId); }
     /**
      * 读取替换前在线状态。
      * @param agentId 探针标识
      * @return 原状态
      */
-    public String status(UUID agentId) { return agents.status(agentId); }
+    public String status(EntityId agentId) { return agents.status(agentId); }
     /**
      * 保存新连接并先转离线。
      * @param request 已认证请求
@@ -79,7 +83,7 @@ public class AgentConnectionRepository {
      * @param agentId 探针标识
      * @param epoch 替换后连接代际
      */
-    public void replacementEvent(UUID agentId, long epoch) { presence.insertReplacement(UUID.randomUUID(),agentId,epoch); }
+    public void replacementEvent(EntityId agentId, long epoch) { presence.insertReplacement(new EntityId(ids.generate()),agentId,epoch); }
     /**
      * 在业务事务中复用框架写入状态事件。
      * @param connection 连接栅栏
@@ -88,6 +92,6 @@ public class AgentConnectionRepository {
      * @param now 服务端事件时间
      */
     public void insertPresence(AgentTypes.Connection connection, String status, String reason, Instant now) {
-        presence.insert(new AgentPresenceEntity(UUID.randomUUID(),connection.agentId(),connection.connectionEpoch(),status,reason,now,null));
+        presence.insert(new AgentPresenceEntity(new EntityId(ids.generate()),connection.agentId(),connection.connectionEpoch(),status,reason,now,null));
     }
 }

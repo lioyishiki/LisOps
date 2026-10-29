@@ -1,7 +1,7 @@
 package io.lisops.controlplane.alerts.dto;
 
+import io.lisops.contracts.EntityId;
 import java.time.Instant;
-import java.util.UUID;
 
 /**
  * 生命周期事件持久化参数，不携带指标原值。
@@ -12,4 +12,4 @@ import java.util.UUID;
  * @param eventType 生命周期类型
  * @param occurredAt 原始业务时刻
  */
-public record AlertLifecycleInsert(UUID eventId, UUID alertId, UUID hostId, String eventType, Instant occurredAt) {}
+public record AlertLifecycleInsert(EntityId eventId, EntityId alertId, EntityId hostId, String eventType, Instant occurredAt) {}

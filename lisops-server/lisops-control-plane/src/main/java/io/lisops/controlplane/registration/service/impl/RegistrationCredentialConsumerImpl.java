@@ -1,5 +1,6 @@
 package io.lisops.controlplane.registration.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.audit.service.AuditWriter;
 import io.lisops.controlplane.registration.dto.RegistrationTypes.Binding;
 import io.lisops.controlplane.registration.repository.RegistrationCredentialRepository;
@@ -7,7 +8,6 @@ import io.lisops.controlplane.registration.service.RegistrationCredentialConsume
 import io.lisops.controlplane.registration.validation.RegistrationCredentialParser;
 import io.lisops.foundation.security.SecuritySecrets;
 import io.lisops.foundation.security.TrustedRecovery;
-import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -40,7 +40,7 @@ public class RegistrationCredentialConsumerImpl implements RegistrationCredentia
      * @throws io.lisops.foundation.http.ApiException 凭证不是当前代际、摘要不匹配、已失效或本次原子消费未成功
      */
     @Transactional
-    public Binding consume(UUID hostId, String submittedCredential) {
+    public Binding consume(EntityId hostId, String submittedCredential) {
         String generation = recovery.current().generation();
         var parsed = RegistrationCredentialParser.parse(submittedCredential);
         if (!SecuritySecrets.equal(generation, parsed.recoveryGeneration())) throw RegistrationCredentialParser.invalid();
@@ -49,7 +49,7 @@ public class RegistrationCredentialConsumerImpl implements RegistrationCredentia
         if (!SecuritySecrets.equal(credentials.digest(parsed.id(), hostId), submittedDigest)) throw RegistrationCredentialParser.invalid();
         var consumption = new RegistrationCredentialRepository.Consumption(parsed.id(), hostId, generation, submittedDigest);
         if (!credentials.consume(consumption)) throw RegistrationCredentialParser.invalid();
-        UUID bindingId = credentials.bind(parsed.id(), hostId, generation);
+        EntityId bindingId = credentials.bind(parsed.id(), hostId, generation);
         audit.event("agent-bootstrap", "credential:consume", parsed.id().toString(), "SUCCESS");
         return new Binding(bindingId, hostId, generation);
     }

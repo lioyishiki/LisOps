@@ -3,6 +3,7 @@ package io.lisops.controlplane.metrics.validation;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.metrics.dto.MetricPointTypes.PointKey;
 import io.lisops.controlplane.metrics.dto.MetricPointTypes.SeriesKey;
 import io.lisops.foundation.metrics.MetricCatalog;
@@ -14,7 +15,6 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.UUID;
 
 /** 将目录、可信身份和采样毫秒编码为稳定点键，传输关联不影响点身份。 */
 public final class MetricPointIdentity {
@@ -30,7 +30,7 @@ public final class MetricPointIdentity {
      * @param series 已登记的目录系列
      * @return 不可伪造额外标签的规范系列
      */
-    public static SeriesKey series(UUID hostId,UUID agentId,MetricTypes.Series series) {
+    public static SeriesKey series(EntityId hostId,EntityId agentId,MetricTypes.Series series) {
         MetricCatalog.validate(series);
         TreeMap<String,String> labels = new TreeMap<>();
         labels.put("__name__",series.metric()); labels.put("host_id",hostId.toString()); labels.put("agent_id",agentId.toString());

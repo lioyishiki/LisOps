@@ -1,11 +1,11 @@
 package io.lisops.controlplane.metrics.dto;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.foundation.metrics.MetricTypes;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
 
 /** 保存指标读取窗口和确认原点的数据合同。 */
 public final class MetricQueryTypes {
@@ -20,7 +20,7 @@ public final class MetricQueryTypes {
      * @param from 包含起点
      * @param to 不包含终点
      */
-    public record ReadWindow(UUID hostId,UUID agentId,List<MetricTypes.Series> series,Instant from,Instant to) {}
+    public record ReadWindow(EntityId hostId,EntityId agentId,List<MetricTypes.Series> series,Instant from,Instant to) {}
 
     /**
      * VM 读回并经 PG CONFIRMED 过滤的逻辑点，不持久化数值副本。

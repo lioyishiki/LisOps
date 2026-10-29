@@ -13,13 +13,13 @@ import (
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/config"
 )
 
-const testHostID = "00000000-0000-4000-8000-0000000000ab"
-const testAgentID = "00000000-0000-4000-8000-0000000000cd"
+const testHostID = "240000000000000171"
+const testAgentID = "240000000000000205"
 
-// TestCanonicalPointAndUnavailable 验证冻结键序、稳定 UUID 和缺值不伪造零。
+// TestCanonicalPointAndUnavailable 验证十进制实体标签、稳定随机样本身份和缺值不伪造零。
 func TestCanonicalPointAndUnavailable(t *testing.T) {
 	point := testPoint(t, 1700000000000)
-	expected := `{"__name__":"lisops_host_cpu_utilization_percent_v1","agent_id":"00000000-0000-4000-8000-0000000000cd","host_id":"00000000-0000-4000-8000-0000000000ab"}` + "\n1700000000000"
+	expected := `{"__name__":"lisops_host_cpu_utilization_percent_v1","agent_id":"240000000000000205","host_id":"240000000000000171"}` + "\n1700000000000"
 	if point.Key() != expected || len(point.SampleID) != 36 {
 		t.Fatalf("wrong canonical identity: %s", point.Key())
 	}
@@ -41,14 +41,14 @@ func TestCanonicalPointAndUnavailable(t *testing.T) {
 	}
 }
 
-// TestCanonicalUUIDBoundaries 验证大小写和非 UUID 输入均不能改变持久指标点的规范身份。
-func TestCanonicalUUIDBoundaries(t *testing.T) {
+// TestCanonicalEntityIDBoundaries 验证非规范十进制输入不能改变持久指标点的身份。
+func TestCanonicalEntityIDBoundaries(t *testing.T) {
 	spool, err := OpenSpool(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 分别覆盖空值、普通协议 ID、无连字符及大写 UUID；合法小写仍须保留原字节。
-	for _, invalid := range []string{"", "host-1", strings.ReplaceAll(testHostID, "-", ""), strings.ToUpper(testHostID)} {
+	// 空值、旧 UUID、零、前导零、符号和溢出不能形成另一个持久身份。
+	for _, invalid := range []string{"", "host-1", "00000000-0000-4000-8000-000000000001", "0", "0" + testHostID, "+1", "9223372036854775808"} {
 		for _, labels := range []map[string]string{{"host_id": invalid, "agent_id": testAgentID}, {"host_id": testHostID, "agent_id": invalid}} {
 			if _, err := Bind(Gauge("cpu_utilization_percent", 10), labels, 1700000000000); err == nil {
 				t.Fatal("noncanonical point identity accepted")
@@ -69,13 +69,30 @@ func TestCanonicalUUIDBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	invalidPoint := point
-	invalidPoint.HostID = strings.ToUpper(testHostID)
+	invalidPoint.HostID = "0" + testHostID
 	if err := spool.Enqueue([]Point{invalidPoint}, time.Now()); err == nil {
 		t.Fatal("spool accepted noncanonical point identity")
 	}
 	reopened, err := OpenSpool(spool.directory)
 	if err != nil || reopened.points[point.SampleID].Point.Key() != point.Key() {
 		t.Fatal("canonical persisted point identity changed", err)
+	}
+}
+
+// TestSpoolRejectsNoncanonicalPersistedBinding 验证空队列也不会接受磁盘中的旧实体编码或半绑定状态。
+func TestSpoolRejectsNoncanonicalPersistedBinding(t *testing.T) {
+	for _, hostID := range []string{"00000000-0000-4000-8000-000000000001", "01", ""} {
+		spool, err := OpenSpool(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		spool.state.HostID, spool.state.AgentID = hostID, testAgentID
+		if err := spool.persistState(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := OpenSpool(spool.directory); err == nil {
+			t.Fatalf("noncanonical persisted binding accepted: %q", hostID)
+		}
 	}
 }
 
@@ -184,7 +201,7 @@ func TestSpoolCapacityAndConflict(t *testing.T) {
 	if err := spool.Bind(testHostID, testAgentID); err != nil {
 		t.Fatal(err)
 	}
-	if err := spool.Bind("00000000-0000-4000-8000-000000000002", "00000000-0000-4000-8000-000000000003"); err == nil {
+	if err := spool.Bind("240000000000000002", "240000000000000003"); err == nil {
 		t.Fatal("buffer rebound to another identity")
 	}
 }

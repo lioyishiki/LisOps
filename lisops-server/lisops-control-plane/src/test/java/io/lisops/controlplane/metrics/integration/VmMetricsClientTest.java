@@ -14,10 +14,10 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -26,9 +26,9 @@ class VmMetricsClientTest {
     /** 精确原点保留物理重复，错误标签、浮点时间和错配数组明确失败。 */
     @Test void rawExportRequiresExactLabelsAndIntegralMilliseconds() throws Exception {
         var configuration=new DependencyProperties(null,null,null,null,new DependencyProperties.Metrics(URI.create("http://metrics.invalid"),Duration.ofSeconds(2)),null);
-        var client=new VmMetricsClient(configuration,new ObjectMapper());
+        var client=new VmMetricsClient(configuration,new ObjectMapper().registerModule(new io.lisops.foundation.http.EntityIdJsonModule()));
         try {
-            var series=MetricPointIdentity.series(UUID.randomUUID(),UUID.randomUUID(),new MetricTypes.Series("lisops_host_cpu_load1_v1",Map.of()));
+            var series=MetricPointIdentity.series(nextId(),nextId(),new MetricTypes.Series("lisops_host_cpu_load1_v1",Map.of()));
             var read=new VmMetricsClient.Read(List.of(series),1000,1002);
             String encoded="{\"metric\":"+series.labels()+",\"values\":[1,1],\"timestamps\":[1000,1000]}";
             assertThat(client.parse(bytes(encoded),read)).hasSize(2);
@@ -51,10 +51,10 @@ class VmMetricsClientTest {
         });
         server.start();
         var configuration=new DependencyProperties(null,null,null,null,new DependencyProperties.Metrics(URI.create("http://127.0.0.1:"+server.getAddress().getPort()),Duration.ofSeconds(2)),null);
-        var client=new VmMetricsClient(configuration,new ObjectMapper());
+        var client=new VmMetricsClient(configuration,new ObjectMapper().registerModule(new io.lisops.foundation.http.EntityIdJsonModule()));
         try {
             List<MetricPointTypes.SeriesKey> series=new ArrayList<>();
-            for (int index=0;index<200;index++) series.add(MetricPointIdentity.series(UUID.randomUUID(),UUID.randomUUID(),new MetricTypes.Series("lisops_host_cpu_load1_v1",Map.of())));
+            for (int index=0;index<200;index++) series.add(MetricPointIdentity.series(nextId(),nextId(),new MetricTypes.Series("lisops_host_cpu_load1_v1",Map.of())));
             var read=new VmMetricsClient.Read(series,1000,1002);
             assertThat(client.readForVerification(read)).isEmpty();
             assertThat(calls.get()).isEqualTo(1);

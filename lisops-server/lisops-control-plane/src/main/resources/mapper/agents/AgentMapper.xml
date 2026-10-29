@@ -3,8 +3,8 @@
 <mapper namespace="io.lisops.controlplane.agents.mapper.AgentMapper">
     <resultMap id="agent" type="io.lisops.controlplane.agents.entity.AgentEntity">
         <constructor>
-            <idArg column="id" javaType="java.util.UUID"/>
-            <arg column="host_id" javaType="java.util.UUID"/>
+            <idArg column="id" javaType="io.lisops.contracts.EntityId"/>
+            <arg column="host_id" javaType="io.lisops.contracts.EntityId"/>
             <arg column="name" javaType="java.lang.String"/>
             <arg column="platform" javaType="io.lisops.controlplane.agents.dto.AgentTypes$Platform"/>
             <arg column="capabilities" javaType="[Ljava.lang.String;" typeHandler="org.apache.ibatis.type.ArrayTypeHandler"/>
@@ -26,7 +26,13 @@
         INSERT INTO agents(id,host_id,binding_id,name,platform,capabilities,declared_capabilities,secret_digest,recovery_generation)
         SELECT #{agent.id},#{agent.hostId},#{agent.bindingId},#{agent.name},
             #{agent.platform},string_to_array(#{agent.capabilities},','),string_to_array(#{agent.declaredCapabilities},','),#{agent.secretDigest},#{agent.recoveryGeneration}
-        WHERE EXISTS (SELECT 1 FROM hosts WHERE id=#{agent.hostId} AND platform=#{agent.platform} AND deleted_at IS NULL)
+        WHERE EXISTS (
+            SELECT 1 FROM hosts h JOIN registration_bindings b ON b.host_id=h.id
+            JOIN registration_credentials c ON c.id=b.credential_id AND c.host_id=h.id
+            WHERE h.id=#{agent.hostId} AND h.platform=#{agent.platform} AND h.deleted_at IS NULL
+                AND b.id=#{agent.bindingId} AND b.recovery_generation=#{agent.recoveryGeneration}
+                AND c.status='CONSUMED' AND c.recovery_generation=#{agent.recoveryGeneration}
+        )
     </insert>
     <update id="markHostRegistered">UPDATE hosts SET registration_status='REGISTERED',updated_at=clock_timestamp() WHERE id=#{hostId}</update>
     <select id="lockActive" resultMap="agent">

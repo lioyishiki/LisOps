@@ -1,5 +1,6 @@
 package io.lisops.controlplane.hosts.controller;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.hosts.dto.HostQuery;
 import io.lisops.controlplane.hosts.dto.HostTypes;
 import io.lisops.controlplane.hosts.service.HostService;
@@ -7,7 +8,6 @@ import io.lisops.foundation.http.ApiResponse;
 import io.lisops.foundation.security.RequiresAction;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
-import java.util.UUID;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
@@ -52,7 +52,7 @@ public class HostController {
      */
     @GetMapping("/{id}")
     @RequiresAction("host:read")
-    public ApiResponse<HostTypes.Host> find(@PathVariable UUID id) { return ApiResponse.success(service.find(id)); }
+    public ApiResponse<HostTypes.Host> find(@PathVariable EntityId id) { return ApiResponse.success(service.find(id)); }
 
     /**
      * 校验请求并创建主机资产与创建者显式授权。
@@ -75,7 +75,7 @@ public class HostController {
      */
     @PutMapping("/{id}")
     @RequiresAction("host:write")
-    public ApiResponse<HostTypes.Host> update(@PathVariable UUID id, @Valid @RequestBody HostTypes.HostUpdate request) {
+    public ApiResponse<HostTypes.Host> update(@PathVariable EntityId id, @Valid @RequestBody HostTypes.HostUpdate request) {
         return ApiResponse.success(service.update(id, request));
     }
 
@@ -88,7 +88,7 @@ public class HostController {
      */
     @DeleteMapping("/{id}")
     @RequiresAction("host:write")
-    public ApiResponse<Void> delete(@PathVariable UUID id, @RequestParam @Min(0) long version) {
+    public ApiResponse<Void> delete(@PathVariable EntityId id, @RequestParam @Min(0) long version) {
         service.delete(id, version);
         return ApiResponse.success(null);
     }

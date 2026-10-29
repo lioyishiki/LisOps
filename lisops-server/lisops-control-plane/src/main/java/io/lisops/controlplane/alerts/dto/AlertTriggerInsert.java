@@ -1,9 +1,9 @@
 package io.lisops.controlplane.alerts.dto;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.alerts.dto.AlertTypes.Kind;
 import io.lisops.controlplane.alerts.dto.AlertTypes.Rule;
 import java.time.Instant;
-import java.util.UUID;
 
 /**
  * 封装同事务写入的告警生命周期字段。
@@ -15,4 +15,4 @@ import java.util.UUID;
  * @param fingerprint 稳定series指纹
  * @param reason 原始触发原因码
  */
-public record AlertTriggerInsert(UUID id, Rule rule, Kind kind, Instant occurredAt, String fingerprint, String reason) {}
+public record AlertTriggerInsert(EntityId id, Rule rule, Kind kind, Instant occurredAt, String fingerprint, String reason) {}

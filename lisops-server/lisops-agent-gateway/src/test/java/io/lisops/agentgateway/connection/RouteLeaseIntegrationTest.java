@@ -23,7 +23,7 @@ class RouteLeaseIntegrationTest {
      */
     @Test void twoGatewayCompetitionAndOldHeartbeatCloseCannotChangeNewEpoch() throws Exception {
         String environment = "agent-route-" + UUID.randomUUID().toString().replace("-", "");
-        String agentId = UUID.randomUUID().toString();
+        String agentId = "9007199254740993";
         var first = repository(environment, port()); var second = repository(environment, port());
         var cleanup = cleanup(environment);
         try (var competitors = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -47,7 +47,7 @@ class RouteLeaseIntegrationTest {
     /** 验证最大安全整数附近代次精确比较，路由删除后旧心跳不能重建。 */
     @Test void decimalEpochComparisonDoesNotRoundAndDeletedRedisStateCannotBeRebuiltByOldHeartbeat() {
         String environment = "agent-route-" + UUID.randomUUID().toString().replace("-", "");
-        String agentId = UUID.randomUUID().toString();
+        String agentId = "9007199254740993";
         var routes = repository(environment, port()); var cleanup = cleanup(environment);
         try {
             AgentRoute beforeMaximum = route(agentId, "gateway-a", 9007199254740990L);
@@ -71,7 +71,7 @@ class RouteLeaseIntegrationTest {
         try (var reserved = new ServerSocket(0)) { unused = reserved.getLocalPort(); }
         var disconnected = repository(environment, unused);
         try {
-            var failure = assertThrows(ApiException.class, () -> disconnected.register(route(UUID.randomUUID().toString(), "gateway-a", 1)));
+            var failure = assertThrows(ApiException.class, () -> disconnected.register(route("9007199254740993", "gateway-a", 1)));
             assertEquals("AGENT_ROUTE_UNAVAILABLE", failure.code());
         } finally { closeTestConnections(); }
     }

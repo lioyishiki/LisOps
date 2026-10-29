@@ -1,7 +1,7 @@
 package io.lisops.controlplane.audit.dto;
 
+import io.lisops.contracts.EntityId;
 import java.time.Instant;
-import java.util.UUID;
 
 /**
  * 仅向调用者公开审计事件标识和追踪字段，不包含数据库内部摘要。
@@ -15,5 +15,5 @@ import java.util.UUID;
  * @param traceId 用于关联同一调用链的追踪标识
  * @param requestId 关联此次审计事件的请求标识
  */
-public record AuditEvent(UUID id, Instant occurredAt, String actorId, String action, String target,
+public record AuditEvent(EntityId id, Instant occurredAt, String actorId, String action, String target,
                          String outcome, String traceId, String requestId) {}

@@ -1,8 +1,8 @@
 package io.lisops.controlplane.metrics.dto;
 
+import io.lisops.contracts.EntityId;
 import java.time.Instant;
 import java.util.Set;
-import java.util.UUID;
 
 /** 为指标条件 SQL 提供不可变参数，映射层不依赖业务仓储的内部类型。 */
 public final class MetricPersistenceCommands {
@@ -37,5 +37,5 @@ public final class MetricPersistenceCommands {
      * @param storageOutcome 有界存储结果
      * @param digest 点键和内容摘要的合成摘要
      */
-    public record TerminalAudit(UUID agentId,Instant minute,String reason,String status,String storageOutcome,String digest) {}
+    public record TerminalAudit(EntityId agentId,Instant minute,String reason,String status,String storageOutcome,String digest) {}
 }

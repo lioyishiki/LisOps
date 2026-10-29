@@ -1,11 +1,11 @@
 package io.lisops.controlplane.evidence.service.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.evidence.dto.DiagnosticSource;
 import io.lisops.controlplane.evidence.dto.EvidenceTypes;
 import io.lisops.controlplane.evidence.validation.EvidenceResponsePolicy;
 import io.lisops.controlplane.metrics.service.MetricQueryService;
-import java.util.UUID;
 import org.springframework.stereotype.Component;
 
 /** 诊断指标仅从已授权VM查询读取，快照不成为图表或告警的平行事实源。 */
@@ -30,7 +30,7 @@ public class DiagnosticMetricSource {
      * @throws org.springframework.dao.DataAccessException 读取当前指标授权或已登记序列失败
      * @throws IllegalArgumentException 真实指标结果无法转换为 JSON 快照
      */
-    DiagnosticSource read(UUID hostId,EvidenceTypes.Query query) {
+    DiagnosticSource read(EntityId hostId,EvidenceTypes.Query query) {
         if (query.metrics()==null || query.collection()!=null || query.from()!=null || query.to()!=null) throw DiagnosticQueryServiceImpl.invalid();
         var response=metrics.queryForHost(hostId,query.metrics());
         if (response.series().stream().allMatch(series->series.points().isEmpty())) throw EvidenceResponsePolicy.unavailable("METRIC_EVIDENCE_INSUFFICIENT");

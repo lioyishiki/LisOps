@@ -1,7 +1,7 @@
 package io.lisops.controlplane.registration.service;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.registration.dto.RegistrationTypes.IssuedCredential;
-import java.util.UUID;
 
 /** 定义主机授权范围内的一次性凭证签发的调用合同，执行与事务由实现承担。 */
 public interface RegistrationCredentialIssuer {
@@ -12,5 +12,5 @@ public interface RegistrationCredentialIssuer {
      * @param hostId 目标主机资产的唯一标识
      * @return 含生命周期元数据及本次唯一公开明文的签发响应
      */
-    IssuedCredential issue(UUID hostId);
+    IssuedCredential issue(EntityId hostId);
 }

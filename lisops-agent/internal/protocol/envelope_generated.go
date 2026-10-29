@@ -3,7 +3,7 @@ package protocol
 
 import "encoding/json"
 
-const SchemaSHA256 = "0e3fa5f3a4f1ebd0b7c4ba74ee627f017a844ef64f405c7aaddbc63b570196a7"
+const SchemaSHA256 = "b7d528ffe84108934163b858751314e5595e75bb6fb199c8858e13f401b6ca14"
 const Version = 1
 
 // Envelope is a wire model; decoding does not authorize or validate a message.

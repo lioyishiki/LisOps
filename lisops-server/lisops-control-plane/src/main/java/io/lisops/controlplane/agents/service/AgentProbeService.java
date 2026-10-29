@@ -1,7 +1,7 @@
 package io.lisops.controlplane.agents.service;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.agents.dto.AgentTypes;
-import java.util.UUID;
 
 /** 定义有界探测与交付前身份复核的用例合同。 */
 public interface AgentProbeService {
@@ -11,5 +11,5 @@ public interface AgentProbeService {
      * @return 通过随机挑战与当前连接复核的基础信息
      * @throws io.lisops.foundation.http.ApiException 探针离线、授权失效或连接已经变化
      */
-    AgentTypes.Probe probe(UUID id);
+    AgentTypes.Probe probe(EntityId id);
 }

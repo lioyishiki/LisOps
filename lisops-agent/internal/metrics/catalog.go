@@ -135,7 +135,7 @@ func (point Point) Validate() error {
 	if !known || point.CollectedAt <= 0 || point.SampleAgeMs < 0 || point.SampleAgeMs > 86400000 {
 		return errors.New("METRIC_INVALID")
 	}
-	if !protocol.ValidUUID(point.HostID) || !protocol.ValidUUID(point.AgentID) || (point.SampleID != "" && !protocol.ValidUUID(point.SampleID)) {
+	if !protocol.ValidEntityID(point.HostID) || !protocol.ValidEntityID(point.AgentID) || (point.SampleID != "" && !protocol.ValidUUID(point.SampleID)) {
 		return errors.New("METRIC_IDENTITY_INVALID")
 	}
 	if point.Availability == "AVAILABLE" {

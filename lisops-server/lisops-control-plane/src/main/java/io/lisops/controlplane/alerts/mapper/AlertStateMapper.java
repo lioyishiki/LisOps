@@ -1,12 +1,13 @@
 package io.lisops.controlplane.alerts.mapper;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.alerts.dto.AlertEvaluationRow;
 import io.lisops.controlplane.alerts.dto.AlertLifecycleInsert;
 import io.lisops.controlplane.alerts.dto.AlertOutboxCapacity;
 import io.lisops.controlplane.alerts.dto.AlertTriggerInsert;
 import io.lisops.controlplane.alerts.entity.AlertEvaluationState;
+import io.lisops.foundation.persistence.id.EntityIdTypeHandler;
 import java.time.Instant;
-import java.util.UUID;
 import org.apache.ibatis.annotations.Arg;
 import org.apache.ibatis.annotations.ConstructorArgs;
 import org.apache.ibatis.annotations.Insert;
@@ -14,7 +15,6 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
-import org.apache.ibatis.type.ObjectTypeHandler;
 
 /** 以 MyBatis 参数绑定执行原业务 SQL，锁与条件写入参与调用方事务。 */
 @Mapper
@@ -28,7 +28,7 @@ public interface AlertStateMapper {
     @Select("""
             SELECT id FROM alert_rules WHERE id=#{ruleId} FOR UPDATE
             """)
-    UUID lockRule(@Param("ruleId") UUID ruleId);
+    EntityId lockRule(@Param("ruleId") EntityId ruleId);
 
     /**
      * 读取并锁定真实窗口权威。
@@ -44,14 +44,14 @@ public interface AlertStateMapper {
         @Arg(column="trigger_count", javaType=int.class),
         @Arg(column="recovery_start", javaType=long.class),
         @Arg(column="recovery_count", javaType=int.class),
-        @Arg(column="active_alert_id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
-        @Arg(column="no_data_alert_id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
+        @Arg(column="active_alert_id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
+        @Arg(column="no_data_alert_id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
         @Arg(column="created_at", javaType=Instant.class)
     })
     @Select("""
             SELECT * FROM alert_evaluation_state WHERE rule_id=#{ruleId} FOR UPDATE
             """)
-    AlertEvaluationRow lockState(@Param("ruleId") UUID ruleId);
+    AlertEvaluationRow lockState(@Param("ruleId") EntityId ruleId);
 
     /**
      * 窗口与告警及outbox由外层事务一起提交。
@@ -64,7 +64,7 @@ public interface AlertStateMapper {
             UPDATE alert_evaluation_state SET rule_version=#{state.ruleVersion},watermark=#{state.watermark},latest_eligible=#{state.latestEligible},trigger_start=#{state.trigger.startedAt},trigger_count=#{state.trigger.points},
             recovery_start=#{state.recovery.startedAt},recovery_count=#{state.recovery.points},active_alert_id=#{state.activeAlertId},no_data_alert_id=#{state.noDataAlertId} WHERE rule_id=#{ruleId}
             """)
-    int save(@Param("ruleId") UUID ruleId, @Param("state") AlertEvaluationState state);
+    int save(@Param("ruleId") EntityId ruleId, @Param("state") AlertEvaluationState state);
 
     /**
      * 建立新周期并保留原规则版本、来源及原因。
@@ -88,7 +88,7 @@ public interface AlertStateMapper {
     @Update("""
             UPDATE alerts SET status='RESOLVED',resolved_at=#{occurredAt},reason='RECOVERED' WHERE id=#{alertId} AND status<>'RESOLVED'
             """)
-    int recover(@Param("alertId") UUID alertId, @Param("occurredAt") Instant occurredAt);
+    int recover(@Param("alertId") EntityId alertId, @Param("occurredAt") Instant occurredAt);
 
     /**
      * 以原事务级 advisory lock 互斥容量裁决。
@@ -146,5 +146,5 @@ public interface AlertStateMapper {
     @Insert("""
             INSERT INTO alert_outbox(event_id,payload) VALUES (#{eventId},#{payload})
             """)
-    int insertOutbox(@Param("eventId") UUID eventId, @Param("payload") String payload);
+    int insertOutbox(@Param("eventId") EntityId eventId, @Param("payload") String payload);
 }

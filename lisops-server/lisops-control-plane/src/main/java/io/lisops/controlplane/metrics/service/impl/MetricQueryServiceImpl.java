@@ -1,5 +1,6 @@
 package io.lisops.controlplane.metrics.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.identity.service.SecurityAccess;
 import io.lisops.controlplane.metrics.dto.MetricQueryTypes.ConfirmedPoint;
 import io.lisops.controlplane.metrics.dto.MetricQueryTypes.ReadWindow;
@@ -12,7 +13,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.UUID;
 import org.springframework.stereotype.Service;
 
 /** 提供重新授权的图表入口及内部告警只读接口，数值始终来自 VM 原点。 */
@@ -38,7 +38,7 @@ public class MetricQueryServiceImpl implements MetricQueryService {
      * @param query 类型化受控查询
      * @return 先确认过滤、再去重、最后聚合的图表
      */
-    public MetricTypes.QueryResult queryForHost(UUID hostId,MetricTypes.Query query) {
+    public MetricTypes.QueryResult queryForHost(EntityId hostId,MetricTypes.Query query) {
         authorize(hostId);
         MetricTypes.Query effective=policy.validate(hostId,query);
         ReadWindow window=new ReadWindow(hostId,effective.agentId(),effective.series(),effective.from(),effective.to());
@@ -76,7 +76,7 @@ public class MetricQueryServiceImpl implements MetricQueryService {
      * @param agentId 明确探针
      * @param series 固定目录系列
      */
-    public void validateSeries(UUID hostId,UUID agentId,MetricTypes.Series series) { policy.validateSeries(hostId,agentId,series); }
+    public void validateSeries(EntityId hostId,EntityId agentId,MetricTypes.Series series) { policy.validateSeries(hostId,agentId,series); }
 
     /**
      * 只对非空逻辑桶聚合，不把物理重传计入均值、计数或和。
@@ -128,5 +128,5 @@ public class MetricQueryServiceImpl implements MetricQueryService {
      * 读前及交付前都实时检查，阻止撤权后利用慢 VM 响应取回数据。
      * @param hostId 明确目标主机
      */
-    private void authorize(UUID hostId) { access.requireAction("metric:read"); access.requireHost(hostId); }
+    private void authorize(EntityId hostId) { access.requireAction("metric:read"); access.requireHost(hostId); }
 }

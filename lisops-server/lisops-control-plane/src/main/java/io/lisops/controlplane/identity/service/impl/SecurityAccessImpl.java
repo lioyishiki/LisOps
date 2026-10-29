@@ -1,5 +1,6 @@
 package io.lisops.controlplane.identity.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.identity.dto.IdentityDtos.Principal;
 import io.lisops.controlplane.identity.repository.IdentityRepository;
 import io.lisops.controlplane.identity.service.SecurityAccess;
@@ -10,7 +11,6 @@ import io.lisops.foundation.security.TrustedRecovery;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Collection;
 import java.util.Set;
-import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
@@ -58,12 +58,12 @@ public class SecurityAccessImpl implements SecurityAccess {
     /**
      * 取得本请求已认证的用户标识，防止身份变更后丢失审计主体。
      *
-     * @return 本请求先前已通过权威认证的用户 UUID
+     * @return 本请求先前已通过权威认证的用户 实体 ID
      * @throws IllegalStateException 当前请求尚未记录经过认证的审计主体
      */
-    public UUID auditActor() {
+    public EntityId auditActor() {
         Object actor = request().getAttribute("lisops.auditActor");
-        if (!(actor instanceof UUID id)) throw new IllegalStateException("Audit requires an authenticated request actor");
+        if (!(actor instanceof EntityId id)) throw new IllegalStateException("Audit requires an authenticated request actor");
         return id;
     }
     /**
@@ -80,23 +80,23 @@ public class SecurityAccessImpl implements SecurityAccess {
      *
      * @param hostId 目标主机资产的唯一标识
      */
-    public void requireHost(UUID hostId) { requireHosts(Set.of(hostId)); }
+    public void requireHost(EntityId hostId) { requireHosts(Set.of(hostId)); }
     /**
      * 完整检查目标主机集合，任一越权都拒绝整批请求。
      *
      * @param hostIds 本次操作必须完整验证的主机标识集合
      */
-    public void requireHosts(Collection<UUID> hostIds) {
+    public void requireHosts(Collection<EntityId> hostIds) {
         Principal principal = current();
-        Set<UUID> allowed = identities.visibleHosts(principal.userId(), principal.recoveryGeneration());
-        for (UUID hostId : hostIds) if (!allowed.contains(hostId)) denied(principal, "host:access", hostId.toString());
+        Set<EntityId> allowed = identities.visibleHosts(principal.userId(), principal.recoveryGeneration());
+        for (EntityId hostId : hostIds) if (!allowed.contains(hostId)) denied(principal, "host:access", hostId.toString());
     }
     /**
      * 返回当前认证主体在当前恢复代际中的显式主机授权集合。
      *
      * @return 当前用户在当前恢复代际被显式授权的有效主机标识集合；没有授权时为空集合
      */
-    public Set<UUID> visibleHostIds() {
+    public Set<EntityId> visibleHostIds() {
         Principal principal = current();
         return Set.copyOf(identities.visibleHosts(principal.userId(), principal.recoveryGeneration()));
     }

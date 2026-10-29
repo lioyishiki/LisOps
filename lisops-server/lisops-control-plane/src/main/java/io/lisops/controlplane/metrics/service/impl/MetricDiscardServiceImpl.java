@@ -2,18 +2,19 @@ package io.lisops.controlplane.metrics.service.impl;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.lisops.contracts.EntityId;
+import io.lisops.controlplane.metrics.dto.MetricPersistenceRows.GenerationRow;
+import io.lisops.controlplane.metrics.mapper.MetricDiscardMapper;
 import io.lisops.controlplane.metrics.service.MetricDiscardService;
 import io.lisops.controlplane.metrics.validation.MetricPointIdentity;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.metrics.MetricTypes;
 import java.time.Instant;
-import io.lisops.controlplane.metrics.dto.MetricPersistenceRows.GenerationRow;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
-import io.lisops.controlplane.metrics.mapper.MetricDiscardMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -48,7 +49,8 @@ public class MetricDiscardServiceImpl implements MetricDiscardService {
         String digest=digest(request.summary());
         MetricTypes.DiscardAck acknowledgement=transactions.execute(status->{
             mapper.setLockTimeout();
-            mapper.lockAgent(request.agentId());
+            if (mapper.lockAgent(request.agentId()).isEmpty()) throw rejected("AGENT_IDENTITY_INVALID");
+            identities.requireCurrent(context);
             return commit(request,digest);
         });
         identities.requireCurrent(context);
@@ -79,7 +81,7 @@ public class MetricDiscardServiceImpl implements MetricDiscardService {
      * @param agentId 当前可信探针
      * @param summary 当前无值摘要
      */
-    private void checkGeneration(UUID agentId,MetricTypes.LossSummary summary) {
+    private void checkGeneration(EntityId agentId,MetricTypes.LossSummary summary) {
         var current=mapper.lockGeneration(agentId);
         if (current!=null) {
             GenerationRow previous=current;
@@ -101,7 +103,7 @@ public class MetricDiscardServiceImpl implements MetricDiscardService {
      * @param agentId 当前可信探针
      * @param point 无值丢弃关联
      */
-    private void checkPoint(UUID agentId,MetricTypes.LostPoint point) {
+    private void checkPoint(EntityId agentId,MetricTypes.LostPoint point) {
         var keys=mapper.associationKeys(agentId,point.sampleId());
         if (!keys.isEmpty() && !point.pointKeyHash().equals(keys.getFirst())) throw rejected("SUMMARY_POINT_MISMATCH");
         var owners=mapper.pointOwners(point.pointKeyHash());

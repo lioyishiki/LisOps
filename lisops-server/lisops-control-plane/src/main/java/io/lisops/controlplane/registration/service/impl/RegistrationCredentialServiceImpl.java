@@ -1,5 +1,6 @@
 package io.lisops.controlplane.registration.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.audit.service.AuditWriter;
 import io.lisops.controlplane.identity.service.SecurityAccess;
 import io.lisops.controlplane.registration.dto.CredentialMetadata;
@@ -7,7 +8,6 @@ import io.lisops.controlplane.registration.dto.RegistrationTypes;
 import io.lisops.controlplane.registration.repository.RegistrationCredentialRepository;
 import io.lisops.controlplane.registration.service.RegistrationCredentialService;
 import io.lisops.foundation.http.ApiException;
-import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -43,7 +43,7 @@ public class RegistrationCredentialServiceImpl implements RegistrationCredential
      * @throws ApiException 页码或每页数量超出注册凭证查询允许范围
      */
     @Transactional(isolation = Isolation.REPEATABLE_READ)
-    public RegistrationTypes.CredentialPage list(UUID hostId, int page, int size) {
+    public RegistrationTypes.CredentialPage list(EntityId hostId, int page, int size) {
         authorize(hostId, "credential:read");
         if (page < 1 || page > 100000 || size < 1 || size > 100) {
             throw new ApiException("INVALID_ARGUMENT", "分页参数不符合约束", HttpStatus.BAD_REQUEST);
@@ -60,7 +60,7 @@ public class RegistrationCredentialServiceImpl implements RegistrationCredential
      * @return 不含凭据秘密和摘要的生命周期元数据
      */
     @Transactional
-    public CredentialMetadata detail(UUID hostId, UUID id) {
+    public CredentialMetadata detail(EntityId hostId, EntityId id) {
         authorize(hostId, "credential:read");
         credentials.expire(hostId);
         return credentials.metadata(id, hostId);
@@ -75,7 +75,7 @@ public class RegistrationCredentialServiceImpl implements RegistrationCredential
      * @throws ApiException 凭证已经不能撤销，或并发变化使本次撤销未生效
      */
     @Transactional
-    public CredentialMetadata revoke(UUID hostId, UUID id) {
+    public CredentialMetadata revoke(EntityId hostId, EntityId id) {
         authorize(hostId, "credential:revoke");
         credentials.expire(hostId);
         CredentialMetadata before = credentials.metadata(id, hostId);
@@ -94,7 +94,7 @@ public class RegistrationCredentialServiceImpl implements RegistrationCredential
      * @param hostId 目标主机资产的唯一标识
      * @param action 需要校验或记录的固定动作权限标识
      */
-    private void authorize(UUID hostId, String action) {
+    private void authorize(EntityId hostId, String action) {
         access.requireAction(action);
         credentials.requireActiveHost(hostId);
         access.requireHost(hostId);

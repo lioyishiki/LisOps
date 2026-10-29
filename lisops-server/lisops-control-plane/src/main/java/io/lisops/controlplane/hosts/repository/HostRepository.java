@@ -1,5 +1,6 @@
 package io.lisops.controlplane.hosts.repository;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.hosts.dto.HostTypes;
 import io.lisops.controlplane.hosts.entity.HostEntity;
 import io.lisops.controlplane.hosts.mapper.HostMapper;
@@ -7,7 +8,6 @@ import io.lisops.controlplane.hosts.validation.HostValidation;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
 import org.springframework.stereotype.Repository;
 
 /** 在显式可见主机范围内查询资产，将 Mapper 行数裁决转换为业务错误。 */
@@ -29,19 +29,19 @@ public class HostRepository {
      * @return 未删除主机的公开资料及当前版本
      * @throws io.lisops.foundation.http.ApiException 主机不存在或已经删除
      */
-    public HostTypes.Host find(UUID hostId) {
+    public HostTypes.Host find(EntityId hostId) {
         HostEntity host = mapper.findActive(hostId);
         if (host == null) throw HostValidation.missing();
         return view(host);
     }
 
     /**
-     * 按 UUID 稳定顺序锁行，减少批量请求交错时的死锁风险。
+     * 按 实体 ID 稳定顺序锁行，减少批量请求交错时的死锁风险。
      *
      * @param hostIds 本次操作必须验证的主机标识集合
-     * @return 按 UUID 顺序锁定的有效主机，不包含已删除或不存在的主机
+     * @return 按 实体 ID 顺序锁定的有效主机，不包含已删除或不存在的主机
      */
-    public List<HostTypes.Host> lock(Collection<UUID> hostIds) {
+    public List<HostTypes.Host> lock(Collection<EntityId> hostIds) {
         return mapper.lockActive(hostIds).stream().map(HostRepository::view).toList();
     }
 
@@ -52,7 +52,7 @@ public class HostRepository {
      * @param visibleHosts 当前用户被显式授权的主机集合
      * @return 授权范围内的当前页资产及过滤总数
      */
-    public HostTypes.Page<HostTypes.Host> page(HostTypes.HostFilter filter, Set<UUID> visibleHosts) {
+    public HostTypes.Page<HostTypes.Host> page(HostTypes.HostFilter filter, Set<EntityId> visibleHosts) {
         String sorting = HostValidation.sort(filter);
         long total = mapper.countVisible(filter, visibleHosts);
         List<HostTypes.Host> hosts = mapper.pageVisible(filter, visibleHosts, sorting, (filter.page() - 1) * filter.size())
@@ -66,7 +66,7 @@ public class HostRepository {
      * @param hostId 新主机标识
      * @param request 待创建的资产资料
      */
-    public void insert(UUID hostId, HostTypes.HostCreate request) {
+    public void insert(EntityId hostId, HostTypes.HostCreate request) {
         mapper.insert(fields(hostId, request, null));
     }
 
@@ -77,7 +77,7 @@ public class HostRepository {
      * @param request 完整资产资料及调用方预期版本
      * @throws io.lisops.foundation.http.ApiException 主机不存在、已删除或版本已经变化
      */
-    public void update(UUID hostId, HostTypes.HostUpdate request) {
+    public void update(EntityId hostId, HostTypes.HostUpdate request) {
         if (mapper.updateVersioned(fields(hostId, request.fields(), request.version())) != 1) throw HostValidation.conflict();
     }
 
@@ -88,7 +88,7 @@ public class HostRepository {
      * @param version 调用方读取到的预期版本
      * @throws io.lisops.foundation.http.ApiException 主机不存在、已删除或版本已经变化
      */
-    public void delete(UUID hostId, long version) {
+    public void delete(EntityId hostId, long version) {
         if (mapper.deleteVersioned(hostId, version) != 1) throw HostValidation.conflict();
     }
 
@@ -99,7 +99,7 @@ public class HostRepository {
      * @param groupId 新分组，null 表示解除分组
      * @throws io.lisops.foundation.http.ApiException 主机不存在、已删除或版本已经变化
      */
-    public void assignGroup(HostTypes.HostVersion host, UUID groupId) {
+    public void assignGroup(HostTypes.HostVersion host, EntityId groupId) {
         if (mapper.assignGroupVersioned(host, groupId) != 1) throw HostValidation.conflict();
     }
 
@@ -111,7 +111,7 @@ public class HostRepository {
      * @param version 更新时的预期版本；插入时为 null
      * @return 仅包含本次操作所需字段的持久化实体
      */
-    private static HostEntity fields(UUID hostId, HostTypes.HostCreate request, Long version) {
+    private static HostEntity fields(EntityId hostId, HostTypes.HostCreate request, Long version) {
         return new HostEntity(hostId, request.identifier(), request.name().strip(), request.address(),
                 request.description() == null ? "" : request.description(), request.platform(), null,
                 request.groupId(), version, null, null);

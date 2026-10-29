@@ -6,6 +6,7 @@ import cn.dev33.satoken.dao.SaTokenDao;
 import cn.dev33.satoken.stp.StpLogic;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lisops.foundation.config.RuntimeProperties;
+import io.lisops.contracts.EntityId;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.integration.DependencyProperties;
 import java.net.ServerSocket;
@@ -32,7 +33,7 @@ class BrowserSessionsIntegrationTest {
         try {
             var sessionsA = sessions(first, clock);
             var sessionsB = sessions(second, clock);
-            UUID userId = UUID.randomUUID();
+            EntityId userId = new EntityId(9007199254740993L);
             var issued = sessionsA.issue(userId, SecuritySecrets.randomToken(), 7);
             assertEquals(userId, sessionsB.subject(issued.token()).userId());
             assertEquals(issued.csrfToken(), sessionsB.csrfToken(issued.token()));
@@ -64,7 +65,7 @@ class BrowserSessionsIntegrationTest {
         try (var reserve = new ServerSocket(0)) { unavailablePort = reserve.getLocalPort(); }
         var disconnected = redis(environment, unavailablePort);
         try {
-            var active = sessions(connected, clock).issue(UUID.randomUUID(), SecuritySecrets.randomToken(), 0);
+            var active = sessions(connected, clock).issue(new EntityId(9007199254740993L), SecuritySecrets.randomToken(), 0);
             var rejected = assertThrows(ApiException.class, () -> sessions(disconnected, clock).subject(active.token()));
             assertEquals("AUTH_UNAVAILABLE", rejected.code());
             assertEquals(503, rejected.status().value());

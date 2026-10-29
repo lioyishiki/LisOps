@@ -3,12 +3,12 @@
 <mapper namespace="io.lisops.controlplane.hosts.mapper.HostGrantMapper">
     <resultMap id="grantRow" type="io.lisops.controlplane.hosts.entity.HostGrantEntity">
         <constructor>
-            <idArg column="id" javaType="java.util.UUID" typeHandler="org.apache.ibatis.type.ObjectTypeHandler"/>
-            <arg column="host_id" javaType="java.util.UUID" typeHandler="org.apache.ibatis.type.ObjectTypeHandler"/>
-            <arg column="user_id" javaType="java.util.UUID" typeHandler="org.apache.ibatis.type.ObjectTypeHandler"/>
-            <arg column="role_id" javaType="java.util.UUID" typeHandler="org.apache.ibatis.type.ObjectTypeHandler"/>
+            <idArg column="id" javaType="io.lisops.contracts.EntityId" typeHandler="io.lisops.foundation.persistence.id.EntityIdTypeHandler"/>
+            <arg column="host_id" javaType="io.lisops.contracts.EntityId" typeHandler="io.lisops.foundation.persistence.id.EntityIdTypeHandler"/>
+            <arg column="user_id" javaType="io.lisops.contracts.EntityId" typeHandler="io.lisops.foundation.persistence.id.EntityIdTypeHandler"/>
+            <arg column="role_id" javaType="io.lisops.contracts.EntityId" typeHandler="io.lisops.foundation.persistence.id.EntityIdTypeHandler"/>
             <arg column="recovery_generation" javaType="java.lang.String"/>
-            <arg column="created_by" javaType="java.util.UUID" typeHandler="org.apache.ibatis.type.ObjectTypeHandler"/>
+            <arg column="created_by" javaType="io.lisops.contracts.EntityId" typeHandler="io.lisops.foundation.persistence.id.EntityIdTypeHandler"/>
             <arg column="created_at" javaType="java.time.Instant"/>
         </constructor>
     </resultMap>
@@ -22,11 +22,12 @@
         DELETE FROM host_grants WHERE id=#{grantId} AND recovery_generation=#{generation}
     </delete>
 
-    <select id="countEnabledUser" resultType="long">
-        SELECT COUNT(*) FROM iam_users WHERE id=#{userId} AND enabled=TRUE AND recovery_generation=#{generation}
+    <select id="lockEnabledUser" resultType="io.lisops.contracts.EntityId">
+        SELECT id FROM iam_users WHERE id=#{userId} AND enabled=TRUE AND deleted_at IS NULL
+        AND recovery_generation=#{generation} FOR UPDATE
     </select>
 
-    <select id="countRole" resultType="long">SELECT COUNT(*) FROM iam_roles WHERE id=#{roleId}</select>
+    <select id="lockRole" resultType="io.lisops.contracts.EntityId">SELECT id FROM iam_roles WHERE id=#{roleId} FOR SHARE</select>
 
     <update id="advanceUserPermissions">
         UPDATE iam_users SET permission_version=permission_version+1,updated_at=CURRENT_TIMESTAMP WHERE id=#{userId}

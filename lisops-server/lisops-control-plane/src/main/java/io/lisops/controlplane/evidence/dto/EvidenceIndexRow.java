@@ -1,5 +1,6 @@
 package io.lisops.controlplane.evidence.dto;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.evidence.dto.EvidenceTypes.Type;
 import java.time.Instant;
 import java.util.UUID;
@@ -25,4 +26,4 @@ import java.util.UUID;
  * @param quality 质量标志
  * @param objectKey 内部对象键
  */
-public record EvidenceIndexRow(UUID id, UUID hostId, UUID agentId, long connectionEpoch, UUID correlationId, Type evidenceType, String source, String sha256, int objectSize, Instant collectedAt, Instant receivedAt, Instant expiresAt, Instant windowStart, Instant windowEnd, boolean truncated, String[] quality, String objectKey) {}
+public record EvidenceIndexRow(EntityId id, EntityId hostId, EntityId agentId, long connectionEpoch, UUID correlationId, Type evidenceType, String source, String sha256, int objectSize, Instant collectedAt, Instant receivedAt, Instant expiresAt, Instant windowStart, Instant windowEnd, boolean truncated, String[] quality, String objectKey) {}

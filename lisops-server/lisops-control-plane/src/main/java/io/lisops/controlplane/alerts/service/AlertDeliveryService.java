@@ -1,7 +1,7 @@
 package io.lisops.controlplane.alerts.service;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.alerts.dto.AlertTypes.RetryResult;
-import java.util.UUID;
 
 /** 定义告警投递失败的授权重试的调用合同，执行与事务由实现承担。 */
 public interface AlertDeliveryService {
@@ -13,5 +13,5 @@ public interface AlertDeliveryService {
      * @throws io.lisops.foundation.http.ApiException 当前告警写动作或主机授权无效，或指定告警不存在
      * @throws org.springframework.dao.DataAccessException 人工恢复投递或处置审计的数据库操作失败
      */
-    RetryResult retry(UUID alertId);
+    RetryResult retry(EntityId alertId);
 }

@@ -3,6 +3,8 @@ package io.lisops.foundation.persistence;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import io.lisops.foundation.http.ApiException;
+import io.lisops.contracts.EntityId;
+import io.lisops.foundation.persistence.id.SnowflakeIds;
 import java.util.List;
 import java.util.Map;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -16,13 +18,15 @@ import org.springframework.transaction.annotation.Transactional;
 public class FoundationRecordService {
     private static final Map<String, String> SORT_COLUMNS = Map.of("id", "id", "label", "label");
     private final FoundationRecordMapper mapper;
+    private final SnowflakeIds ids;
 
     /**
      * 绑定基础记录映射器，复用项目统一参数化持久化能力。
      *
      * @param mapper 执行参数化基础记录 CRUD 的 MyBatis 映射器
+     * @param ids 由数据库租约协调的统一实体雪花发号器
      */
-    public FoundationRecordService(FoundationRecordMapper mapper) { this.mapper = mapper; }
+    public FoundationRecordService(FoundationRecordMapper mapper, SnowflakeIds ids) { this.mapper = mapper; this.ids = ids; }
 
     /**
      * 只允许白名单排序与最多一百条分页，同值排序追加标识以保持稳定顺序。
@@ -44,13 +48,14 @@ public class FoundationRecordService {
     }
 
     /**
-     * 初始化版本为零并保存记录，返回数据库回填后的实体。
+     * 分配雪花主键并初始化版本为零，保存后返回实体。
      *
      * @param label 需要持久化的基础记录标签
-     * @return 数据库写入后回填标识的记录，初始版本为零
+     * @return 写入前已分配雪花标识的记录，初始版本为零
      */
     public FoundationRecord insert(String label) {
         FoundationRecord record = new FoundationRecord();
+        record.setId(new EntityId(ids.generate()));
         record.setLabel(label);
         record.setVersion(0);
         mapper.insert(record);
@@ -117,5 +122,5 @@ public class FoundationRecordService {
      * @param label 需要持久化的基础记录标签
      * @param version 需要与数据库当前值匹配的乐观锁版本
      */
-    public record UpdateRequest(Long id, String label, Integer version) {}
+    public record UpdateRequest(EntityId id, String label, Integer version) {}
 }

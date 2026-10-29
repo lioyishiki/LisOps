@@ -1,6 +1,7 @@
 package io.lisops.agentgateway.auth;
 
 import io.lisops.agentgateway.connection.AgentRoute;
+import io.lisops.contracts.EntityId;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.http.ApiException;
 import java.time.Instant;
@@ -32,8 +33,10 @@ public final class AgentCredentialVerifier {
      * @throws ApiException 凭据头格式、控制面身份或分配代次不符合当前身份契约
      */
     public AuthenticatedConnection authenticate(String agentId, String authorization) {
-        if (agentId == null || !agentId.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}") || authorization == null
-                || !authorization.matches("Bearer lisagent1\\.[A-Za-z0-9_-]{43}\\.[a-f0-9-]{36}\\.[A-Za-z0-9_-]{43}")) throw rejected();
+        try { EntityId.parse(agentId); }
+        catch (IllegalArgumentException invalid) { throw rejected(); }
+        if (authorization == null
+                || !authorization.matches("Bearer lisagent2\\.[A-Za-z0-9_-]{43}\\.[1-9][0-9]{0,18}\\.[A-Za-z0-9_-]{43}")) throw rejected();
         String credential = authorization.substring(7);
         var identity = control.authenticate(agentId, credential);
         String generation = identity.path("recoveryGeneration").asText("");

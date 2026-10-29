@@ -1,10 +1,10 @@
 package io.lisops.controlplane.agents.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.agents.dto.AgentTypes;
 import io.lisops.controlplane.agents.integration.AgentProbeClient;
 import io.lisops.controlplane.agents.service.AgentManagementService;
 import io.lisops.controlplane.agents.service.AgentProbeService;
-import java.util.UUID;
 import org.springframework.stereotype.Service;
 
 /** 协调探测前后的权限和连接复核，远程挑战由现有网关客户端承担。 */
@@ -22,7 +22,7 @@ public class AgentProbeServiceImpl implements AgentProbeService {
     }
     /** {@inheritDoc} */
     @Override
-    public AgentTypes.Probe probe(UUID id) {
+    public AgentTypes.Probe probe(EntityId id) {
         var agent=agents.find(id);
         if (agent.status()!=AgentTypes.Status.ONLINE) throw new io.lisops.foundation.http.ApiException("AGENT_OFFLINE","探针当前离线",org.springframework.http.HttpStatus.CONFLICT);
         var probe=probes.probe(id);

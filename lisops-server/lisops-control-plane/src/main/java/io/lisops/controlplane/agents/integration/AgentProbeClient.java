@@ -1,6 +1,7 @@
 package io.lisops.controlplane.agents.integration;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.agents.dto.AgentTypes;
 import io.lisops.foundation.http.ApiException;
 import java.io.IOException;
@@ -31,7 +32,7 @@ public class AgentProbeClient {
      * @return 与当前连接代际关联且通过随机挑战校验的基础信息探测响应
      * @throws ApiException 没有可用目标网关、远程请求失败，或响应的挑战与连接身份不匹配
      */
-    public AgentTypes.Probe probe(UUID agentId) {
+    public AgentTypes.Probe probe(EntityId agentId) {
         try {
             String nonce=UUID.randomUUID().toString();
             var reply = gateway.probe(Map.of("agentId", agentId, "nonce", nonce));
@@ -49,7 +50,7 @@ public class AgentProbeClient {
      * @throws IOException 网关返回的 JSON 无法解析或映射为探测响应
      * @throws ApiException 网关未成功返回，或响应的挑战、身份与连接代际不匹配
      */
-    private AgentTypes.Probe response(UUID agentId,String nonce,com.fasterxml.jackson.databind.JsonNode node) throws IOException {
+    private AgentTypes.Probe response(EntityId agentId,String nonce,com.fasterxml.jackson.databind.JsonNode node) throws IOException {
         if (node==null || !node.isObject() || !nonce.equals(node.path("nonce").asText())) throw unavailable();
         ((com.fasterxml.jackson.databind.node.ObjectNode)node).remove("nonce");
         var probe=json.treeToValue(node,AgentTypes.Probe.class);

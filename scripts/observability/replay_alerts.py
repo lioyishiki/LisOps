@@ -12,7 +12,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fixture_support import FixtureError, api_payload, digest, docker_fixture, exchange_request, fixture_endpoint, isolated_config, json_exchange, loopback_endpoint
+from fixture_support import FixtureError, api_payload, digest, docker_fixture, exchange_request, fixture_endpoint, isolated_config, json_exchange, loopback_endpoint, valid_entity_id
 from load_metric_fixture import read_originals
 
 METRIC = "lisops_host_cpu_utilization_percent_v1"
@@ -253,6 +253,9 @@ def replay(configuration: dict, case: str) -> dict:
     Raises:
         FixtureError: 上传、查询、原点或预期事件不符合合同。
     """
+    for field in ("hostId", "agentId"):
+        if not valid_entity_id(configuration["identity"][field]):
+            raise FixtureError("FIXTURE_ENTITY_ID_INVALID")
     api = BrowserApi(configuration)
     rule = create_rule(api, configuration["identity"], case)
     started = time.monotonic()

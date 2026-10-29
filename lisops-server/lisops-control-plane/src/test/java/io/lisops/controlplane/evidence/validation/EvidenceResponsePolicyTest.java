@@ -2,6 +2,7 @@ package io.lisops.controlplane.evidence.validation;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.evidence.dto.EvidenceTypes;
 import io.lisops.foundation.http.ApiException;
 import java.time.Instant;
@@ -9,13 +10,15 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
 import static org.assertj.core.api.Assertions.*;
 
 /** 验证证据只读白名单、关联、截止与缺失状态，不运行真实OS采集。 */
 class EvidenceResponsePolicyTest {
-    private final ObjectMapper json=new ObjectMapper();
+    private final ObjectMapper json=new ObjectMapper().registerModule(new io.lisops.foundation.http.EntityIdJsonModule());
     private final Instant now=Instant.parse("2026-10-27T00:00:00Z");
-    private final UUID host=UUID.randomUUID(),agent=UUID.randomUUID(),correlation=UUID.randomUUID();
+    private final EntityId host=nextId(),agent=nextId();
+    private final UUID correlation=UUID.randomUUID();
     /** 合法七字段进程内容可归档，CPU缺失保持null。 */
     @Test void approvesOnlyDeclaredProcessFields() {
         var response=response(processContent());
@@ -63,7 +66,7 @@ class EvidenceResponsePolicyTest {
      * @return 测试可信请求
      */
     private EvidenceTypes.Request request() {
-        var authorization=new EvidenceTypes.Authorization(UUID.randomUUID(),host,"evidence:read","test-generation",1,"evidence-v1");
+        var authorization=new EvidenceTypes.Authorization(nextId(),host,"evidence:read","test-generation",1,"evidence-v1");
         return new EvidenceTypes.Request(host,agent,3,correlation,EvidenceTypes.Type.PROCESS_SNAPSHOT,now.plusSeconds(10),authorization,Map.of("limit",1,"sampleWindowMs",500));
     }
     /**

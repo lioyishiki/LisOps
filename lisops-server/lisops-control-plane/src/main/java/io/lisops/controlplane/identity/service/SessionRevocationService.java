@@ -1,5 +1,6 @@
 package io.lisops.controlplane.identity.service;
 
+import io.lisops.contracts.EntityId;
 import java.util.UUID;
 
 /** 定义数据库会话退出与同事务审计的调用合同，执行与事务由实现承担。 */
@@ -11,5 +12,5 @@ public interface SessionRevocationService {
      * @param sessionId 需要撤销且必须属于当前用户的数据库会话标识
      * @param userId 目标用户的唯一标识
      */
-    void revoke(UUID sessionId, UUID userId);
+    void revoke(UUID sessionId, EntityId userId);
 }

@@ -1,12 +1,12 @@
 package io.lisops.controlplane.registration.controller;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.registration.dto.CredentialMetadata;
 import io.lisops.controlplane.registration.dto.RegistrationTypes;
 import io.lisops.controlplane.registration.service.RegistrationCredentialIssuer;
 import io.lisops.controlplane.registration.service.RegistrationCredentialService;
 import io.lisops.foundation.http.ApiResponse;
 import io.lisops.foundation.security.RequiresAction;
-import java.util.UUID;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -45,7 +45,7 @@ public class RegistrationCredentialController {
      */
     @PostMapping
     @RequiresAction("credential:issue")
-    public ResponseEntity<ApiResponse<RegistrationTypes.IssuedCredential>> issue(@PathVariable UUID hostId,
+    public ResponseEntity<ApiResponse<RegistrationTypes.IssuedCredential>> issue(@PathVariable EntityId hostId,
             @RequestBody(required = false) IssueRequest request) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.success(issuer.issue(hostId)));
     }
@@ -63,7 +63,7 @@ public class RegistrationCredentialController {
      */
     @GetMapping
     @RequiresAction("credential:read")
-    public ApiResponse<RegistrationTypes.CredentialPage> list(@PathVariable UUID hostId,
+    public ApiResponse<RegistrationTypes.CredentialPage> list(@PathVariable EntityId hostId,
             @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int size) {
         return ApiResponse.success(credentials.list(hostId, page, size));
     }
@@ -77,7 +77,7 @@ public class RegistrationCredentialController {
      */
     @GetMapping("/{credentialId}")
     @RequiresAction("credential:read")
-    public ApiResponse<CredentialMetadata> detail(@PathVariable UUID hostId, @PathVariable UUID credentialId) {
+    public ApiResponse<CredentialMetadata> detail(@PathVariable EntityId hostId, @PathVariable EntityId credentialId) {
         return ApiResponse.success(credentials.detail(hostId, credentialId));
     }
 
@@ -90,7 +90,7 @@ public class RegistrationCredentialController {
      */
     @DeleteMapping("/{credentialId}")
     @RequiresAction("credential:revoke")
-    public ApiResponse<CredentialMetadata> revoke(@PathVariable UUID hostId, @PathVariable UUID credentialId) {
+    public ApiResponse<CredentialMetadata> revoke(@PathVariable EntityId hostId, @PathVariable EntityId credentialId) {
         return ApiResponse.success(credentials.revoke(hostId, credentialId));
     }
 }

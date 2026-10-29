@@ -1,21 +1,21 @@
 package io.lisops.controlplane.metrics.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.audit.service.HostOperationChangeWriter;
+import io.lisops.controlplane.metrics.dto.MetricPersistenceRows.BudgetRow;
 import io.lisops.controlplane.metrics.dto.MetricPointTypes;
 import io.lisops.controlplane.metrics.dto.MetricRegistrationTypes.Budget;
 import io.lisops.controlplane.metrics.dto.MetricRegistrationTypes.Register;
 import io.lisops.controlplane.metrics.dto.MetricRegistrationTypes.Registration;
+import io.lisops.controlplane.metrics.mapper.MetricDimensionMapper;
 import io.lisops.controlplane.metrics.service.MetricDimensionRegistry;
 import io.lisops.controlplane.metrics.validation.MetricPointIdentity;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.metrics.MetricCatalog;
 import io.lisops.foundation.metrics.MetricTypes;
 import java.util.List;
-import io.lisops.controlplane.metrics.dto.MetricPersistenceRows.BudgetRow;
 import java.util.Map;
-import java.util.UUID;
 import org.springframework.http.HttpStatus;
-import io.lisops.controlplane.metrics.mapper.MetricDimensionMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -44,7 +44,7 @@ public class MetricDimensionRegistryImpl implements MetricDimensionRegistry {
      * @param agentId 当前探针
      * @return 已批准映射，空表示尚未允许维度采集
      */
-    public List<Registration> registrations(UUID hostId,UUID agentId) {
+    public List<Registration> registrations(EntityId hostId,EntityId agentId) {
         identities.requireActive(hostId,agentId);
         return mapper.registrations(hostId,agentId);
     }
@@ -55,7 +55,7 @@ public class MetricDimensionRegistryImpl implements MetricDimensionRegistry {
      * @param agentId 明确探针
      * @param series 固定指标和维度
      */
-    public void requireRegistered(UUID hostId,UUID agentId,MetricTypes.Series series) {
+    public void requireRegistered(EntityId hostId,EntityId agentId,MetricTypes.Series series) {
         MetricCatalog.validate(series); identities.requireActive(hostId,agentId);
         for (var dimension:series.dimensions().entrySet()) {
             Integer count=mapper.countRegistration(hostId,agentId,dimension.getKey(),dimension.getValue());
@@ -69,10 +69,11 @@ public class MetricDimensionRegistryImpl implements MetricDimensionRegistry {
      * @param request 经过边界约束的登记
      * @return 新建或相同内容重放的映射
      */
-    public Registration register(UUID hostId,Register request) {
-        validate(request); identities.requireActive(hostId,request.agentId());
+    public Registration register(EntityId hostId,Register request) {
+        validate(request);
         return transactions.execute(status->{
             lockBudget();
+            identities.requireActive(hostId,request.agentId());
             List<Registration> existing=registrations(hostId,request.agentId()).stream()
                     .filter(registration->registration.dimension().equals(request.dimension()) && registration.alias().equals(request.alias())).toList();
             if (!existing.isEmpty()) { verifySame(existing.getFirst(),request); return existing.getFirst(); }
@@ -93,7 +94,7 @@ public class MetricDimensionRegistryImpl implements MetricDimensionRegistry {
      * @param series 目录固定系列
      * @return 规范系列键
      */
-    public MetricPointTypes.SeriesKey reserveSeries(UUID hostId,UUID agentId,MetricTypes.Series series) {
+    public MetricPointTypes.SeriesKey reserveSeries(EntityId hostId,EntityId agentId,MetricTypes.Series series) {
         MetricPointTypes.SeriesKey canonical=MetricPointIdentity.series(hostId,agentId,series);
         List<String> existing=mapper.seriesLabels(canonical.key());
         if (!existing.isEmpty() && !existing.getFirst().equals(canonical.labels())) throw rejected("METRIC_IDENTITY_COLLISION");
@@ -112,7 +113,7 @@ public class MetricDimensionRegistryImpl implements MetricDimensionRegistry {
      * @param agentId 明确探针
      * @return 预算快照
      */
-    public Budget budget(UUID hostId,UUID agentId) {
+    public Budget budget(EntityId hostId,EntityId agentId) {
         return budgetFrom(mapper.budget(agentId));
     }
 

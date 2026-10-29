@@ -21,7 +21,7 @@ import (
 
 // TestStrictConfigAndTLSEndpoints 验证严格配置拒绝明文端点、重复字段、查询参数与不支持的安全开关。
 func TestStrictConfigAndTLSEndpoints(t *testing.T) {
-	valid := `{"registrationUrl":"https://control.example/agent/v1/register","gatewayUrl":"wss://gateway.example/agent/v1/connect","hostId":"00000000-0000-4000-8000-0000000000ab","name":"node","identityFile":"identity.json","bootstrapTokenFile":"bootstrap.token","caFile":"ca.pem"}`
+	valid := `{"registrationUrl":"https://control.example/agent/v1/register","gatewayUrl":"wss://gateway.example/agent/v1/connect","hostId":"240000000000000171","name":"node","identityFile":"identity.json","bootstrapTokenFile":"bootstrap.token","caFile":"ca.pem"}`
 	path := filepath.Join(t.TempDir(), "agent.json")
 	if err := os.WriteFile(path, []byte(valid), 0600); err != nil {
 		t.Fatal(err)
@@ -33,9 +33,9 @@ func TestStrictConfigAndTLSEndpoints(t *testing.T) {
 	for _, malformed := range []string{
 		strings.Replace(valid, "https://", "http://", 1),
 		strings.Replace(valid, "wss://", "ws://", 1),
-		strings.Replace(valid, "00000000-0000-4000-8000-0000000000ab", "00000000-0000-4000-8000-0000000000AB", 1),
-		strings.Replace(valid, "00000000-0000-4000-8000-0000000000ab", "host-1", 1),
-		strings.Replace(valid, "00000000-0000-4000-8000-0000000000ab", "000000000000400080000000000000ab", 1),
+		strings.Replace(valid, "240000000000000171", "00000000-0000-4000-8000-0000000000AB", 1),
+		strings.Replace(valid, "240000000000000171", "host-1", 1),
+		strings.Replace(valid, "240000000000000171", "000000000000400080000000000000ab", 1),
 		strings.Replace(valid, `"identityFile":"identity.json"`, `"identityFile":""`, 1),
 		strings.Replace(valid, `"name":"node"`, `"name":"node","name":"other"`, 1),
 		strings.Replace(valid, `"name":"node"`, `"insecureSkipVerify":true,"name":"node"`, 1),

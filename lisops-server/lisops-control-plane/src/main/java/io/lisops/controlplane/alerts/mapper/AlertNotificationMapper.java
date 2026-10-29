@@ -1,9 +1,10 @@
 package io.lisops.controlplane.alerts.mapper;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.alerts.dto.AlertNotificationEvent;
+import io.lisops.foundation.persistence.id.EntityIdTypeHandler;
 import java.time.Instant;
 import java.util.List;
-import java.util.UUID;
 import org.apache.ibatis.annotations.Arg;
 import org.apache.ibatis.annotations.ConstructorArgs;
 import org.apache.ibatis.annotations.Delete;
@@ -12,7 +13,6 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
-import org.apache.ibatis.type.ObjectTypeHandler;
 
 /** 以 MyBatis 参数绑定执行原业务 SQL，锁与条件写入参与调用方事务。 */
 @Mapper
@@ -26,7 +26,7 @@ public interface AlertNotificationMapper {
     @Select("""
             SELECT EXISTS(SELECT 1 FROM alert_consume_failures WHERE event_id=#{eventId})
             """)
-    boolean hasFailure(@Param("eventId") UUID eventId);
+    boolean hasFailure(@Param("eventId") EntityId eventId);
 
     /**
      * 核验事件是否存在于权威表。
@@ -37,7 +37,7 @@ public interface AlertNotificationMapper {
     @Select("""
             SELECT count(*) FROM alert_events WHERE id=#{eventId}
             """)
-    long countEvent(@Param("eventId") UUID eventId);
+    long countEvent(@Param("eventId") EntityId eventId);
 
     /**
      * 仅在通知事务成功后删除重试意图。
@@ -48,7 +48,7 @@ public interface AlertNotificationMapper {
     @Delete("""
             DELETE FROM alert_consume_failures WHERE event_id=#{eventId}
             """)
-    int deleteFailure(@Param("eventId") UUID eventId);
+    int deleteFailure(@Param("eventId") EntityId eventId);
 
     /**
      * 有界标记耗尽自动尝试的事件。
@@ -68,7 +68,7 @@ public interface AlertNotificationMapper {
     @Select("""
             SELECT event_id FROM alert_consume_failures WHERE NOT manual_review AND attempts<5 AND next_attempt_at<=CURRENT_TIMESTAMP ORDER BY next_attempt_at FOR UPDATE SKIP LOCKED LIMIT 1
             """)
-    List<UUID> retryCandidates();
+    List<EntityId> retryCandidates();
 
     /**
      * 业务执行前持久计次，崩溃后仍受尝试预算约束。
@@ -79,7 +79,7 @@ public interface AlertNotificationMapper {
     @Update("""
             UPDATE alert_consume_failures SET attempts=attempts+1,next_attempt_at=CURRENT_TIMESTAMP+interval '30 seconds',updated_at=CURRENT_TIMESTAMP WHERE event_id=#{eventId}
             """)
-    int leaseRetry(@Param("eventId") UUID eventId);
+    int leaseRetry(@Param("eventId") EntityId eventId);
 
     /**
      * 锁定并读取本次失败的累计尝试。
@@ -90,7 +90,7 @@ public interface AlertNotificationMapper {
     @Select("""
             SELECT attempts FROM alert_consume_failures WHERE event_id=#{eventId} FOR UPDATE
             """)
-    Integer retryAttempts(@Param("eventId") UUID eventId);
+    Integer retryAttempts(@Param("eventId") EntityId eventId);
 
     /**
      * 持久化下一次到期时刻及人工处置状态。
@@ -103,7 +103,7 @@ public interface AlertNotificationMapper {
     @Update("""
             UPDATE alert_consume_failures SET next_attempt_at=CURRENT_TIMESTAMP+(#{delay} * interval '1 second'),manual_review=#{manualReview},updated_at=CURRENT_TIMESTAMP WHERE event_id=#{eventId}
             """)
-    int postponeRetry(@Param("eventId") UUID eventId, @Param("delay") int delay, @Param("manualReview") boolean manualReview);
+    int postponeRetry(@Param("eventId") EntityId eventId, @Param("delay") int delay, @Param("manualReview") boolean manualReview);
 
     /**
      * 站内通知与 inbox 去重必须共享外层事务。
@@ -114,7 +114,7 @@ public interface AlertNotificationMapper {
     @Insert("""
             INSERT INTO alert_consumer_inbox(consumer_name,event_id) SELECT 'site-notifications',id FROM alert_events WHERE id=#{eventId} ON CONFLICT DO NOTHING
             """)
-    int insertInbox(@Param("eventId") UUID eventId);
+    int insertInbox(@Param("eventId") EntityId eventId);
 
     /**
      * 重读权威事件，不采用消息自报的主机和用户。
@@ -123,16 +123,16 @@ public interface AlertNotificationMapper {
      * @return 查询字段或投影；无匹配时为空
      */
     @ConstructorArgs({
-        @Arg(column="id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
-        @Arg(column="host_id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
-        @Arg(column="alert_id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
+        @Arg(column="id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
+        @Arg(column="host_id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
+        @Arg(column="alert_id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
         @Arg(column="event_type", javaType=String.class),
         @Arg(column="occurred_at", javaType=Instant.class)
     })
     @Select("""
             SELECT * FROM alert_events WHERE id=#{eventId}
             """)
-    AlertNotificationEvent event(@Param("eventId") UUID eventId);
+    AlertNotificationEvent event(@Param("eventId") EntityId eventId);
 
     /**
      * 以实时动作和主机授权确定站内通知接收者。
@@ -147,7 +147,7 @@ public interface AlertNotificationMapper {
               SELECT 1 FROM host_grants g WHERE g.host_id=#{hostId} AND g.recovery_generation=u.recovery_generation
               AND (g.user_id=u.id OR g.role_id IN (SELECT role_id FROM iam_user_roles WHERE user_id=u.id)))
             """)
-    List<UUID> authorizedUsers(@Param("hostId") UUID hostId);
+    List<EntityId> authorizedUsers(@Param("hostId") EntityId hostId);
 
     /**
      * 同一事件与用户只建立一个站内通知。
@@ -160,7 +160,7 @@ public interface AlertNotificationMapper {
     @Insert("""
             INSERT INTO alert_notifications(id,event_id,user_id,host_id,alert_id,event_type,occurred_at) VALUES (#{id},#{event.eventId},#{userId},#{event.hostId},#{event.alertId},#{event.eventType},#{event.occurredAt}) ON CONFLICT(event_id,user_id) DO NOTHING
             """)
-    int insertNotification(@Param("id") UUID id, @Param("userId") UUID userId, @Param("event") AlertNotificationEvent event);
+    int insertNotification(@Param("id") EntityId id, @Param("userId") EntityId userId, @Param("event") AlertNotificationEvent event);
 
     /**
      * 首次失败只保存一个持久重试意图。
@@ -172,5 +172,5 @@ public interface AlertNotificationMapper {
             INSERT INTO alert_consume_failures(event_id,attempts,next_attempt_at,reason) VALUES (#{eventId},1,CURRENT_TIMESTAMP+interval '5 seconds','BUSINESS_TRANSACTION_FAILED')
             ON CONFLICT(event_id) DO NOTHING
             """)
-    int defer(@Param("eventId") UUID eventId);
+    int defer(@Param("eventId") EntityId eventId);
 }

@@ -1,7 +1,7 @@
 package io.lisops.controlplane.alerts.dto;
 
+import io.lisops.contracts.EntityId;
 import java.time.Instant;
-import java.util.UUID;
 
 /**
  * 站内通知只使用权威事件表中的来源字段。
@@ -12,4 +12,4 @@ import java.util.UUID;
  * @param eventType 生命周期类型
  * @param occurredAt 原始业务时刻
  */
-public record AlertNotificationEvent(UUID eventId, UUID hostId, UUID alertId, String eventType, Instant occurredAt) {}
+public record AlertNotificationEvent(EntityId eventId, EntityId hostId, EntityId alertId, String eventType, Instant occurredAt) {}

@@ -6,19 +6,19 @@ import cn.dev33.satoken.stp.StpLogic;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
-import io.lisops.controlplane.audit.service.impl.AuditWriterImpl;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.audit.mapper.AuditMapper;
 import io.lisops.controlplane.audit.repository.AuditRepository;
+import io.lisops.controlplane.audit.service.impl.AuditWriterImpl;
 import io.lisops.controlplane.identity.dto.AuthenticationTypes;
 import io.lisops.controlplane.identity.dto.IdentityDtos;
 import io.lisops.controlplane.identity.integration.BootstrapAdminRunner;
 import io.lisops.controlplane.identity.integration.LoginRateLimiter;
-import io.lisops.controlplane.identity.repository.IdentityManagementRepository;
-import io.lisops.controlplane.identity.repository.IdentityRepository;
-import io.lisops.controlplane.identity.mapper.IdentityUserMapper;
 import io.lisops.controlplane.identity.mapper.IdentityRoleMapper;
 import io.lisops.controlplane.identity.mapper.IdentitySessionMapper;
-import io.lisops.controlplane.support.MybatisPersistenceTestSupport;
+import io.lisops.controlplane.identity.mapper.IdentityUserMapper;
+import io.lisops.controlplane.identity.repository.IdentityManagementRepository;
+import io.lisops.controlplane.identity.repository.IdentityRepository;
 import io.lisops.controlplane.identity.service.AuthenticationService;
 import io.lisops.controlplane.identity.service.BootstrapAdminService;
 import io.lisops.controlplane.identity.service.IdentityManagementService;
@@ -31,9 +31,11 @@ import io.lisops.controlplane.identity.service.impl.LoginDependencies;
 import io.lisops.controlplane.identity.service.impl.SecurityAccessImpl;
 import io.lisops.controlplane.identity.validation.LoginRejected;
 import io.lisops.controlplane.identity.validation.PasswordHasher;
+import io.lisops.controlplane.support.MybatisPersistenceTestSupport;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.integration.DependencyProperties;
+import io.lisops.foundation.persistence.id.SnowflakeIds;
 import io.lisops.foundation.security.BrowserSecurityProperties;
 import io.lisops.foundation.security.BrowserSessions;
 import io.lisops.foundation.security.SaTokenRedisDao;
@@ -71,6 +73,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
@@ -78,9 +81,9 @@ import static org.mockito.Mockito.*;
 /** 通过真实数据库与 Redis 验证身份初始化、锁定、权限变更和会话权威。 */
 class IdentityPersistenceIntegrationTest {
     private static final String PASSWORD = "SYNTHETIC-password-1234";
-    private static final UUID ADMIN_ROLE = UUID.fromString("00000000-0000-0000-0000-000000000001");
-    private static final UUID OPERATOR_ROLE = UUID.fromString("00000000-0000-0000-0000-000000000002");
-    private static final UUID VIEWER_ROLE = UUID.fromString("00000000-0000-0000-0000-000000000003");
+    private EntityId adminRole;
+    private EntityId operatorRole;
+    private EntityId viewerRole;
     private final String generation = SecuritySecrets.randomToken();
     private final String redisEnvironment = "identity-" + UUID.randomUUID().toString().replace("-", "");
     private final AdjustableClock clock = new AdjustableClock(Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS));
@@ -108,7 +111,10 @@ class IdentityPersistenceIntegrationTest {
         Flyway.configure().dataSource(required("LISOPS_TEST_DB_URL"), required("LISOPS_TEST_DB_MIGRATION_USERNAME"),
                 required("LISOPS_TEST_DB_MIGRATION_PASSWORD")).schemas(schema).defaultSchema(schema).load().migrate();
         runtime = runtimePool();
-        jdbc = new JdbcTemplate(runtime);
+        jdbc = io.lisops.controlplane.support.MybatisPersistenceTestSupport.jdbc(runtime);
+        adminRole = roleId("ADMIN");
+        operatorRole = roleId("OPERATOR");
+        viewerRole = roleId("VIEWER");
         configureContext();
     }
 
@@ -142,14 +148,14 @@ class IdentityPersistenceIntegrationTest {
         assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM iam_users", Long.class));
         assertEquals(original, jdbc.queryForObject("SELECT password_hash FROM iam_users", String.class));
         assertTrue(context.getBean(PasswordHasher.class).matches(PASSWORD, original));
-        assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM iam_user_roles WHERE role_id=?", Long.class, ADMIN_ROLE));
+        assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM iam_user_roles WHERE role_id=?", Long.class, adminRole));
         assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM audit_events WHERE action='identity:bootstrap'", Long.class));
     }
 
     /** 验证同一事务内的身份查询仍读取数据库变化，不复用框架的旧账户快照。 */
     @Test void authorityQueriesRefreshWithinTheSameTransaction() {
         bootstrap();
-        UUID userId = jdbc.queryForObject("SELECT id FROM iam_users WHERE username='admin'", UUID.class);
+        EntityId userId = jdbc.queryForObject("SELECT id FROM iam_users WHERE username='admin'", (rs, row) -> new EntityId(rs.getLong(1)));
         var identities = context.getBean(IdentityRepository.class);
         var transactions = new org.springframework.transaction.support.TransactionTemplate(context.getBean(PlatformTransactionManager.class));
         transactions.executeWithoutResult(status -> {
@@ -169,7 +175,11 @@ class IdentityPersistenceIntegrationTest {
         assertFalse(identities.sessionActive(subject, clock.instant().plusSeconds(28800)));
         var revocations = context.getBean(io.lisops.controlplane.identity.service.SessionRevocationService.class);
         UUID sessionId = UUID.fromString(subject.sessionId());
-        revocations.revoke(sessionId, UUID.randomUUID());
+        long entityId = jdbc.queryForObject("SELECT id FROM iam_sessions WHERE session_id=?", Long.class, sessionId);
+        assertTrue(entityId > 9007199254740991L);
+        assertNotEquals(sessionId.toString(), Long.toString(entityId));
+        assertEquals("bigint", jdbc.queryForObject("SELECT pg_typeof(id)::text FROM iam_sessions WHERE session_id=?", String.class, sessionId));
+        revocations.revoke(sessionId, nextId());
         assertTrue(identities.sessionActive(subject, clock.instant()));
         revocations.revoke(sessionId, subject.userId());
         assertFalse(identities.sessionActive(subject, clock.instant()));
@@ -249,11 +259,11 @@ class IdentityPersistenceIntegrationTest {
         var administrator = login("admin");
         attach(administrator.session().token());
         var management = context.getBean(IdentityManagementService.class);
-        var user = management.createUser(new IdentityDtos.CreateUser("reader", PASSWORD, Set.of(VIEWER_ROLE)));
+        var user = management.createUser(new IdentityDtos.CreateUser("reader", PASSWORD, Set.of(viewerRole)));
         var reader = login("reader");
         attach(reader.session().token());
         var first = context.getBean(SecurityAccess.class);
-        var second = new SecurityAccessImpl(sessions, new IdentityRepository(context.getBean(IdentityUserMapper.class), context.getBean(IdentitySessionMapper.class)), recovery, context.getBean(AccessAudit.class), clock);
+        var second = new SecurityAccessImpl(sessions, new IdentityRepository(context.getBean(IdentityUserMapper.class), context.getBean(IdentitySessionMapper.class), context.getBean(SnowflakeIds.class)), recovery, context.getBean(AccessAudit.class), clock);
         assertDoesNotThrow(() -> first.requireAction("host:read"));
         assertDoesNotThrow(() -> second.requireAction("host:read"));
         attach(administrator.session().token());
@@ -262,11 +272,11 @@ class IdentityPersistenceIntegrationTest {
         assertEquals(403, assertThrows(ApiException.class, () -> first.requireAction("host:read")).status().value());
         assertEquals(403, assertThrows(ApiException.class, () -> second.requireAction("host:read")).status().value());
         attach(administrator.session().token());
-        management.updateUser(user.id(), new IdentityDtos.UpdateUser(false, Set.of(OPERATOR_ROLE)));
+        management.updateUser(user.id(), new IdentityDtos.UpdateUser(false, Set.of(operatorRole)));
         attach(reader.session().token());
         assertEquals(401, assertThrows(ApiException.class, second::current).status().value());
         attach(administrator.session().token());
-        management.updateUser(user.id(), new IdentityDtos.UpdateUser(true, Set.of(OPERATOR_ROLE)));
+        management.updateUser(user.id(), new IdentityDtos.UpdateUser(true, Set.of(operatorRole)));
         attach(reader.session().token());
         assertEquals(401, assertThrows(ApiException.class, first::current).status().value());
         attach(login("reader").session().token());
@@ -278,10 +288,10 @@ class IdentityPersistenceIntegrationTest {
         bootstrap();
         var administrator = login("admin");
         attach(administrator.session().token());
-        UUID userId = administrator.principal().userId();
+        EntityId userId = administrator.principal().userId();
         var management = context.getBean(IdentityManagementService.class);
         assertEquals(409, assertThrows(ApiException.class, () -> management.updateUser(userId,
-                new IdentityDtos.UpdateUser(false, Set.of(ADMIN_ROLE)))).status().value());
+                new IdentityDtos.UpdateUser(false, Set.of(adminRole)))).status().value());
         assertEquals(409, assertThrows(ApiException.class, () -> management.deleteUser(userId)).status().value());
         assertTrue(jdbc.queryForObject("SELECT enabled FROM iam_users WHERE id=?", Boolean.class, userId));
         assertNull(jdbc.queryForObject("SELECT deleted_at FROM iam_users WHERE id=?", java.sql.Timestamp.class, userId));
@@ -292,7 +302,7 @@ class IdentityPersistenceIntegrationTest {
     /** 验证未知账户、错误密码和禁用账户具有相同公开失败且不登记会话。 */
     @Test void unknownWrongAndDisabledCredentialsHaveIdenticalPublicFailureAndNoSession() {
         bootstrap();
-        UUID disabled = UUID.randomUUID();
+        EntityId disabled = nextId();
         jdbc.update("INSERT INTO iam_users(id,username,password_hash,recovery_generation,enabled) VALUES (?,?,?,?,false)",
                 disabled, "disabled", context.getBean(PasswordHasher.class).hash(PASSWORD), generation);
         var authentication = context.getBean(AuthenticationService.class);
@@ -339,6 +349,11 @@ class IdentityPersistenceIntegrationTest {
         context.registerBean(IdentityRoleMapper.class, () -> sql.getMapper(IdentityRoleMapper.class));
         context.registerBean(IdentitySessionMapper.class, () -> sql.getMapper(IdentitySessionMapper.class));
         context.registerBean(AuditMapper.class, () -> sql.getMapper(AuditMapper.class));
+        context.registerBean(SnowflakeIds.class, () -> {
+            SnowflakeIds generator = mock(SnowflakeIds.class);
+            when(generator.generate()).thenAnswer(invocation -> nextId().value());
+            return generator;
+        });
         context.registerBean(Clock.class, () -> clock);
         recovery = mock(TrustedRecovery.class);
         when(recovery.current()).thenReturn(new TrustedRecovery.Current(generation, 1));
@@ -388,6 +403,15 @@ class IdentityPersistenceIntegrationTest {
     }
     /** 通过实际初始化服务建立当前测试管理员。 */
     private void bootstrap() { assertTrue(context.getBean(BootstrapAdminService.class).initialize("admin", PASSWORD)); }
+    /**
+     * 按稳定角色编码读取新库生成的实体身份，夹具不依赖种子主键常量。
+     * @param code 既有内置角色的稳定编码
+     * @return 迁移后该角色的实际雪花实体身份
+     */
+    private EntityId roleId(String code) {
+        return jdbc.queryForObject("SELECT id FROM iam_roles WHERE code=?", (rs, row) -> new EntityId(rs.getLong(1)), code);
+    }
+
     /**
      * 使用固定合成密码和指定用户名执行真实认证服务。
      *

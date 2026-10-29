@@ -43,9 +43,9 @@ class AgentConnectionsTest {
         }).when(socket).sendMessage(any());
         try {
             connections.open(socket, authentication);
-            var batch = new AgentEnvelope(1,"batch","agent-1",1,1,null,"METRICS_BATCH",Instant.now().toString(),json.createObjectNode());
+            var batch = new AgentEnvelope(1,"batch","9007199254740993",1,1,null,"METRICS_BATCH",Instant.now().toString(),json.createObjectNode());
             connections.receive("metrics",batch,json.writeValueAsString(batch)); assertTrue(entered.await(2,TimeUnit.SECONDS));
-            var heartbeat = new AgentEnvelope(1,"heartbeat","agent-1",1,2,null,"HEARTBEAT",Instant.now().toString(),json.createObjectNode());
+            var heartbeat = new AgentEnvelope(1,"heartbeat","9007199254740993",1,2,null,"HEARTBEAT",Instant.now().toString(),json.createObjectNode());
             assertTimeoutPreemptively(Duration.ofSeconds(1), () -> connections.receive("metrics",heartbeat,json.writeValueAsString(heartbeat)));
             assertEquals(0,heartbeatAck.getCount()); assertEquals(1,metricAck.getCount());
             release.countDown(); assertTrue(metricAck.await(2,TimeUnit.SECONDS));
@@ -121,7 +121,7 @@ class AgentConnectionsTest {
             var payload = json.createObjectNode().put("nonce", "probe-nonce").put("platform", "windows-amd64")
                     .put("hostname", "host").put("agentVersion", "0.1.0");
             payload.putArray("capabilities").add("BASIC_INFO").add("HEARTBEAT");
-            var response = new AgentEnvelope(1, "response-1", "agent-1", 1, 1, outgoing.path("messageId").asText(),
+            var response = new AgentEnvelope(1, "response-1", "9007199254740993", 1, 1, outgoing.path("messageId").asText(),
                     "PROBE_RESPONSE", Instant.now().toString(), payload);
             connections.receive("pending-probe", response, json.writeValueAsString(response));
             return null;
@@ -149,7 +149,7 @@ class AgentConnectionsTest {
      * @return 使用指定代次和随机连接标识的已认证上下文夹具
      */
     private static AuthenticatedConnection authentication(long epoch) {
-        return new AuthenticatedConnection(new AgentRoute("agent-1", "gateway-a", UUID.randomUUID().toString(),
+        return new AuthenticatedConnection(new AgentRoute("9007199254740993", "gateway-a", UUID.randomUUID().toString(),
                 Long.toString(epoch), Instant.now().plusSeconds(30).toString(), "A".repeat(43)), "credential");
     }
     /**

@@ -1,12 +1,12 @@
 package io.lisops.controlplane.agents.mapper;
 
-import io.lisops.controlplane.agents.dto.AgentTypes;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.agents.dto.AgentRegistrationInsert;
+import io.lisops.controlplane.agents.dto.AgentTypes;
 import io.lisops.controlplane.agents.entity.AgentEntity;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -24,26 +24,26 @@ public interface AgentMapper {
      * @param hostId 所属主机
      * @return 实际变更行数
      */
-    int markHostRegistered(@Param("hostId") UUID hostId);
+    int markHostRegistered(@Param("hostId") EntityId hostId);
     /**
      * 锁定有效主机下的探针身份，串行化连接和凭据变更。
      * @param agentId 探针标识
      * @return 身份实体，未找到时为 null
      */
-    AgentEntity lockActive(@Param("agentId") UUID agentId);
+    AgentEntity lockActive(@Param("agentId") EntityId agentId);
     /**
      * 查询有效主机下的探针。
      * @param agentId 探针标识
      * @return 身份实体，未找到时为 null
      */
-    AgentEntity findActive(@Param("agentId") UUID agentId);
+    AgentEntity findActive(@Param("agentId") EntityId agentId);
     /**
      * 统计明确授权主机范围内的探针。
      * @param filter 状态和分页过滤
      * @param hosts 明确授权主机
      * @return 过滤总数
      */
-    long countVisible(@Param("filter") AgentTypes.Filter filter, @Param("hosts") Set<UUID> hosts);
+    long countVisible(@Param("filter") AgentTypes.Filter filter, @Param("hosts") Set<EntityId> hosts);
     /**
      * 按白名单排序和标识次排序读取探针页。
      * @param filter 已验证过滤
@@ -52,7 +52,7 @@ public interface AgentMapper {
      * @param offset 分页偏移
      * @return 当前页身份实体
      */
-    List<AgentEntity> pageVisible(@Param("filter") AgentTypes.Filter filter, @Param("hosts") Set<UUID> hosts,
+    List<AgentEntity> pageVisible(@Param("filter") AgentTypes.Filter filter, @Param("hosts") Set<EntityId> hosts,
             @Param("sorting") String sorting, @Param("offset") long offset);
     /**
      * 更新显示名称，时间取数据库时钟。
@@ -60,21 +60,21 @@ public interface AgentMapper {
      * @param name 已规范化名称
      * @return 实际变更行数
      */
-    int rename(@Param("agentId") UUID agentId, @Param("name") String name);
+    int rename(@Param("agentId") EntityId agentId, @Param("name") String name);
     /**
      * 轮换未撤销凭据并推进版本，使旧连接离线。
      * @param agentId 探针标识
      * @param digest 新凭据摘要
      * @return 实际变更行数
      */
-    int rotate(@Param("agentId") UUID agentId, @Param("digest") String digest);
+    int rotate(@Param("agentId") EntityId agentId, @Param("digest") String digest);
     /**
      * 不可逆撤销尚未撤销的身份。
      * @param agentId 探针标识
      * @param now 服务端撤销时间
      * @return 实际变更行数
      */
-    int revoke(@Param("agentId") UUID agentId, @Param("now") Instant now);
+    int revoke(@Param("agentId") EntityId agentId, @Param("now") Instant now);
     /**
      * 读取持久化在线快照供条件归并。
      * @return 当前在线身份实体
@@ -85,13 +85,13 @@ public interface AgentMapper {
      * @param agentId 探针标识
      * @return 当前连接代际
      */
-    Long connectionEpoch(@Param("agentId") UUID agentId);
+    Long connectionEpoch(@Param("agentId") EntityId agentId);
     /**
      * 读取连接替换前状态。
      * @param agentId 探针标识
      * @return 当前生命周期状态
      */
-    String status(@Param("agentId") UUID agentId);
+    String status(@Param("agentId") EntityId agentId);
     /**
      * 保存新连接栅栏并先置为离线，等待有效心跳。
      * @param request 已认证分配请求

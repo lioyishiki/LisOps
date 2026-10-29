@@ -3,7 +3,7 @@
 <mapper namespace="io.lisops.controlplane.hosts.mapper.HostGroupMapper">
     <resultMap id="groupRow" type="io.lisops.controlplane.hosts.entity.HostGroupEntity">
         <constructor>
-            <idArg column="id" javaType="java.util.UUID" typeHandler="org.apache.ibatis.type.ObjectTypeHandler"/>
+            <idArg column="id" javaType="io.lisops.contracts.EntityId" typeHandler="io.lisops.foundation.persistence.id.EntityIdTypeHandler"/>
             <arg column="name" javaType="java.lang.String"/>
             <arg column="member_count" javaType="java.lang.Long"/>
             <arg column="version" javaType="java.lang.Long"/>

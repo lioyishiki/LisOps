@@ -3,6 +3,7 @@ package io.lisops.controlplane.audit;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.audit.controller.AuditController;
 import io.lisops.controlplane.audit.dto.AuditEvent;
 import io.lisops.controlplane.audit.dto.AuditSearch;
@@ -37,7 +38,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -66,8 +66,8 @@ class AuditExportHttpTest {
     private static final String SESSION_TOKEN = "t".repeat(43);
     private static final String TRACE_ID = "a".repeat(32);
     private static final String SECRET_MARKER = "SYNTHETIC_NEVER_EXPORTED_SECRET";
-    private static final UUID USER = UUID.fromString("00000000-0000-0000-0000-000000000111");
-    private static final UUID EVENT = UUID.fromString("00000000-0000-0000-0000-000000000222");
+    private static final EntityId USER = EntityId.parse("9007199254742005");
+    private static final EntityId EVENT = EntityId.parse("9007199254742007");
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private final ObjectMapper json = new ObjectMapper();
     private AnnotationConfigServletWebServerApplicationContext context;
@@ -290,7 +290,7 @@ class AuditExportHttpTest {
     /** 构造仅监听回环地址的真实 HTTP 测试容器与可控业务依赖。 */
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
-    @Import({AuditController.class, AuditQueryServiceImpl.class, AuditRepository.class, AuthorizationConfiguration.class,
+    @Import({io.lisops.controlplane.support.EntityIdWebTestConfiguration.class, AuditController.class, AuditQueryServiceImpl.class, AuditRepository.class, AuthorizationConfiguration.class,
             AuthorizationInterceptor.class, SecurityAccessImpl.class, ApiExceptionHandler.class, TracingConfiguration.class, TracePropagation.class})
     static class HttpConfiguration {
         /**

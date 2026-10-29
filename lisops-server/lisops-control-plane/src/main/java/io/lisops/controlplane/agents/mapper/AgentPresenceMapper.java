@@ -1,8 +1,8 @@
 package io.lisops.controlplane.agents.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.agents.entity.AgentPresenceEntity;
-import java.util.UUID;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -16,5 +16,5 @@ public interface AgentPresenceMapper extends BaseMapper<AgentPresenceEntity> {
      * @param epoch 替换后的连接代际
      * @return 实际新增行数
      */
-    int insertReplacement(@Param("eventId") UUID eventId, @Param("agentId") UUID agentId, @Param("epoch") long epoch);
+    int insertReplacement(@Param("eventId") EntityId eventId, @Param("agentId") EntityId agentId, @Param("epoch") long epoch);
 }

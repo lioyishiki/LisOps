@@ -1,9 +1,9 @@
 package io.lisops.controlplane.hosts.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.hosts.entity.HostGrantEntity;
 import java.util.List;
-import java.util.UUID;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -17,7 +17,7 @@ public interface HostGrantMapper extends BaseMapper<HostGrantEntity> {
      * @param generation 当前恢复代际
      * @return 属于该代际的授权列表
      */
-    List<HostGrantEntity> listCurrent(@Param("hostId") UUID hostId, @Param("generation") String generation);
+    List<HostGrantEntity> listCurrent(@Param("hostId") EntityId hostId, @Param("generation") String generation);
 
     /**
      * 仅删除当前代际内的指定授权。
@@ -26,24 +26,24 @@ public interface HostGrantMapper extends BaseMapper<HostGrantEntity> {
      * @param generation 当前恢复代际
      * @return 实际删除行数
      */
-    int deleteCurrent(@Param("grantId") UUID grantId, @Param("generation") String generation);
+    int deleteCurrent(@Param("grantId") EntityId grantId, @Param("generation") String generation);
 
     /**
-     * 检查用户在当前代际已启用，保持既有授权目标合同。
+     * 锁定当前代际已启用且未删除的用户，避免授权与账户状态变更交错。
      *
      * @param userId 用户标识
      * @param generation 当前恢复代际
-     * @return 满足条件的用户数
+     * @return 已锁定用户标识；目标不可用时为 null
      */
-    long countEnabledUser(@Param("userId") UUID userId, @Param("generation") String generation);
+    EntityId lockEnabledUser(@Param("userId") EntityId userId, @Param("generation") String generation);
 
     /**
-     * 检查角色是否存在。
+     * 共享锁定角色父行，避免授权与角色删除交错。
      *
      * @param roleId 角色标识
-     * @return 满足条件的角色数
+     * @return 已锁定角色标识；目标不存在时为 null
      */
-    long countRole(@Param("roleId") UUID roleId);
+    EntityId lockRole(@Param("roleId") EntityId roleId);
 
     /**
      * 推进直接获授权用户的权限版本。
@@ -51,7 +51,7 @@ public interface HostGrantMapper extends BaseMapper<HostGrantEntity> {
      * @param userId 用户标识
      * @return 实际更新行数
      */
-    int advanceUserPermissions(@Param("userId") UUID userId);
+    int advanceUserPermissions(@Param("userId") EntityId userId);
 
     /**
      * 推进当前角色全部成员的权限版本。
@@ -59,5 +59,5 @@ public interface HostGrantMapper extends BaseMapper<HostGrantEntity> {
      * @param roleId 角色标识
      * @return 实际更新行数
      */
-    int advanceRolePermissions(@Param("roleId") UUID roleId);
+    int advanceRolePermissions(@Param("roleId") EntityId roleId);
 }

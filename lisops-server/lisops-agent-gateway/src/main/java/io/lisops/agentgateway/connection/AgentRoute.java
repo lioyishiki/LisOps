@@ -1,6 +1,7 @@
 package io.lisops.agentgateway.connection;
 
 import java.time.Instant;
+import io.lisops.contracts.EntityId;
 
 /**
  * 跨网关共享的连接租约；epoch 使用十进制字符串，避免 Redis Lua 数值精度损失。
@@ -14,6 +15,13 @@ import java.time.Instant;
  */
 public record AgentRoute(String agentId, String gatewayId, String connectionId, String epoch,
                          String leaseExpiresAt, String recoveryGeneration) {
+    /**
+     * 验证路由实体身份，随机连接标识和连接代次不参与雪花主键转换。
+     *
+     * @throws IllegalArgumentException 探针身份不是规范正 bigint 字符串
+     */
+    public AgentRoute { EntityId.parse(agentId); }
+
     /**
      * 以平台接收时间生成三十秒租约，保留连接及身份栅栏字段。
      *

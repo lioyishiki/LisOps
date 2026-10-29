@@ -1,19 +1,19 @@
 package io.lisops.controlplane.audit.mapper;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.audit.dto.AuditEvent;
 import io.lisops.controlplane.audit.dto.AuditEventInsert;
 import io.lisops.controlplane.audit.dto.AuditSearch;
 import io.lisops.controlplane.audit.dto.HostOperationChangeInsert;
+import io.lisops.foundation.persistence.id.EntityIdTypeHandler;
 import java.time.Instant;
 import java.util.List;
-import java.util.UUID;
 import org.apache.ibatis.annotations.Arg;
 import org.apache.ibatis.annotations.ConstructorArgs;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
-import org.apache.ibatis.type.ObjectTypeHandler;
 
 /** 以 MyBatis 参数绑定执行原业务 SQL，锁与条件写入参与调用方事务。 */
 @Mapper
@@ -54,7 +54,7 @@ public interface AuditMapper {
      * @return 原排序下的当前页公开事件
      */
     @ConstructorArgs({
-        @Arg(column="id",javaType=UUID.class,typeHandler=ObjectTypeHandler.class),
+        @Arg(column="id",javaType=EntityId.class,typeHandler=EntityIdTypeHandler.class),
         @Arg(column="occurred_at",javaType=Instant.class),
         @Arg(column="actor_id",javaType=String.class), @Arg(column="action",javaType=String.class),
         @Arg(column="target",javaType=String.class), @Arg(column="outcome",javaType=String.class),
@@ -76,7 +76,7 @@ public interface AuditMapper {
     int insertChange(@Param("change") HostOperationChangeInsert change);
 
     /**
-     * 不存在的目标不伪造主机事实或触发外键错误。
+     * 不存在的主体或目标不能生成悬空的主机变更事实。
      *
      * @param change 真实失败请求目标
      * @return 实际插入、更新或删除的行数
@@ -97,5 +97,5 @@ public interface AuditMapper {
     @Select("""
             SELECT host_id FROM alert_rules WHERE id=#{ruleId}
             """)
-    List<UUID> ruleHosts(@Param("ruleId") UUID ruleId);
+    List<EntityId> ruleHosts(@Param("ruleId") EntityId ruleId);
 }

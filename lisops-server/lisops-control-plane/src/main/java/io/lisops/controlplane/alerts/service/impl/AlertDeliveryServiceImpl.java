@@ -1,13 +1,13 @@
 package io.lisops.controlplane.alerts.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.alerts.dto.AlertTypes.RetryResult;
+import io.lisops.controlplane.alerts.repository.AlertDeliveryRepository;
 import io.lisops.controlplane.alerts.repository.AlertRuleRepository;
 import io.lisops.controlplane.alerts.service.AlertDeliveryService;
 import io.lisops.controlplane.audit.service.AuditWriter;
 import io.lisops.controlplane.identity.service.SecurityAccess;
 import java.util.List;
-import java.util.UUID;
-import io.lisops.controlplane.alerts.repository.AlertDeliveryRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,13 +36,13 @@ public class AlertDeliveryServiceImpl implements AlertDeliveryService {
      * @throws org.springframework.dao.DataAccessException 人工恢复投递或处置审计的数据库操作失败
      */
     @Transactional
-    public RetryResult retry(UUID alertId) {
+    public RetryResult retry(EntityId alertId) {
         access.requireAction("alert:write");
         var hosts=repository.hosts(alertId);
         if (hosts.isEmpty()) throw AlertRuleRepository.missing();
         access.requireHost(hosts.getFirst());
-        List<UUID> publishing=repository.retryPublishing(alertId);
-        List<UUID> consuming=repository.retryConsuming(alertId);
+        List<EntityId> publishing=repository.retryPublishing(alertId);
+        List<EntityId> consuming=repository.retryConsuming(alertId);
         publishing.forEach(this::auditRetry); consuming.forEach(this::auditRetry);
         return new RetryResult(alertId,publishing.size(),consuming.size());
     }
@@ -53,6 +53,6 @@ public class AlertDeliveryServiceImpl implements AlertDeliveryService {
      * @throws io.lisops.foundation.http.ApiException 当前会话无法重新通过权威身份校验
      * @throws org.springframework.dao.DataAccessException 人工恢复投递或处置审计的数据库操作失败
      */
-    private void auditRetry(UUID eventId) { audit.event(access.current().userId().toString(),"alert:delivery-retry",eventId.toString(),"SUCCESS"); }
+    private void auditRetry(EntityId eventId) { audit.event(access.current().userId().toString(),"alert:delivery-retry",eventId.toString(),"SUCCESS"); }
 
 }

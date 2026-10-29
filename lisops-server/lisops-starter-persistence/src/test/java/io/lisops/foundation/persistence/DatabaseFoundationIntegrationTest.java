@@ -104,6 +104,10 @@ class DatabaseFoundationIntegrationTest {
      * @throws Exception 临时迁移文件读写或并发迁移等待失败
      */
     @Test void concurrentMigrationsCreateOnlyOneHistoryRow() throws Exception {
+        // 此正向用例需要覆盖完整 schema 的 DDL 时间；锁耗尽负例仍使用默认两秒预算。
+        database = new RuntimeProperties.Database(database.enabled(), database.migrate(), database.url(),
+                database.username(), database.password(), database.migrationUsername(), database.migrationPassword(),
+                database.schema(), database.maximumPoolSize(), database.connectionTimeout(), Duration.ofSeconds(10));
         try (HikariDataSource migrations = migrations(); var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             int availableMigrations=new SchemaMigrator(database).flyway(migrations).info().all().length;
             var first = executor.submit(() -> new SchemaMigrator(database).migrate(migrations));
@@ -171,6 +175,13 @@ class DatabaseFoundationIntegrationTest {
                     assertThatThrownBy(() -> service.insertPair(new FoundationRecordService.PairRequest("rollback-a", null)))
                             .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
                     assertThat(service.page(new FoundationRecordService.PageRequest(1, 100, "id")).total()).isEqualTo(5);
+                    var identities = service.page(new FoundationRecordService.PageRequest(1, 100, "id")).records().stream()
+                            .map(record -> record.getId().value()).toList();
+                    assertThat(identities).doesNotHaveDuplicates().isSorted();
+                    assertThat(identities).allSatisfy(id -> {
+                        assertThat(id).isGreaterThan(9007199254740991L);
+                        assertThat((id >>> 12) & 1023).isLessThan(512);
+                    });
                     FoundationRecord original = service.page(new FoundationRecordService.PageRequest(1, 1, "id")).records().getFirst();
                     service.update(new FoundationRecordService.UpdateRequest(original.getId(), "first-wins", original.getVersion()));
                     assertThatThrownBy(() -> service.update(new FoundationRecordService.UpdateRequest(original.getId(), "stale", original.getVersion())))
@@ -178,7 +189,7 @@ class DatabaseFoundationIntegrationTest {
                     FoundationRecord updated = service.page(new FoundationRecordService.PageRequest(1, 1, "id")).records().getFirst();
                     assertThat(updated.getLabel()).isEqualTo("first-wins");
                     assertThat(updated.getVersion()).isEqualTo(original.getVersion() + 1);
-                    assertThat(context.getBean(SchemaVersionRepository.class).currentVersion()).isEqualTo("3");
+                    assertThat(context.getBean(SchemaVersionRepository.class).currentVersion()).isEqualTo("9");
                 });
     }
 

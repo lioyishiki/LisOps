@@ -2,7 +2,9 @@ package io.lisops.controlplane.evidence.service.impl;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.evidence.dto.EvidenceTypes;
+import io.lisops.controlplane.evidence.dto.StoredEvidence;
 import io.lisops.controlplane.evidence.integration.EvidenceObjectStore;
 import io.lisops.controlplane.evidence.repository.EvidenceRepository;
 import io.lisops.controlplane.evidence.validation.EvidenceDigest;
@@ -13,7 +15,6 @@ import io.lisops.foundation.http.ApiException;
 import io.minio.errors.MinioException;
 import java.io.IOException;
 import java.security.GeneralSecurityException;
-import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
@@ -65,11 +66,11 @@ public class EvidenceArchiveService {
     public EvidenceTypes.Metadata store(EvidenceTypes.Response response,EvidenceTypes.Authorization authorization,EvidenceTypes.Window window) {
         byte[] frozen=encode(EvidenceLogSanitizer.sanitized(response));
         if (frozen.length>262144) throw new ApiException("EVIDENCE_TOO_LARGE","证据超出归档上限",HttpStatus.PAYLOAD_TOO_LARGE);
-        UUID id=UUID.randomUUID(); var receivedAt=response.receivedAt();
+        EntityId id=repository.newIdentity(); var receivedAt=response.receivedAt();
         var metadata=new EvidenceTypes.Metadata(id,response.hostId(),response.agentId(),response.connectionEpoch(),response.correlationId(),
                 response.evidenceType(),response.source(),EvidenceDigest.sha256(frozen),frozen.length,response.collectedAt(),receivedAt,receivedAt.plusSeconds(604800),
                 window.from(),window.to(),response.truncated(),response.quality());
-        var stored=new EvidenceRepository.Stored(metadata,"evidence/"+id+".json"); repository.reserve(stored,authorization);
+        var stored=new StoredEvidence(metadata,"evidence/"+id+".json"); repository.reserve(stored,authorization);
         upload(stored,frozen); return metadata;
     }
 
@@ -81,7 +82,7 @@ public class EvidenceArchiveService {
      * @throws org.springframework.dao.DataAccessException 读取当前授权、预留或开放证据索引失败
      * @throws IllegalStateException 内容摘要或 JSON 编码失败，或证据预留已到期或被替换
      */
-    private void upload(EvidenceRepository.Stored stored,byte[] frozen) {
+    private void upload(StoredEvidence stored,byte[] frozen) {
         try {
             objects.create(stored.objectKey(),frozen);
             if (!stored.metadata().sha256().equals(EvidenceDigest.sha256(objects.read(stored.objectKey())))) throw new IOException("EVIDENCE_UPLOAD_HASH_MISMATCH");

@@ -4,8 +4,8 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import io.lisops.contracts.EntityId;
 import java.time.Instant;
-import java.util.UUID;
 
 /**
  * 映射主机分组及查询时计算的可见成员数；成员数不参与任何表写入。
@@ -18,5 +18,5 @@ import java.util.UUID;
  * @param updatedAt 数据库生成的最近更新时间
  */
 @TableName("host_groups")
-public record HostGroupEntity(@TableId(type = IdType.INPUT) UUID id, String name,
+public record HostGroupEntity(@TableId(type = IdType.INPUT) EntityId id, String name,
         @TableField(exist = false) Long memberCount, Long version, Instant createdAt, Instant updatedAt) {}

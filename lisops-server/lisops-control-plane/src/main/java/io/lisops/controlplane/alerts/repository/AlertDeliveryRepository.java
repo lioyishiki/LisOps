@@ -1,11 +1,11 @@
 package io.lisops.controlplane.alerts.repository;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.alerts.dto.AlertConsumeTotals;
 import io.lisops.controlplane.alerts.dto.AlertDeliveryTotals;
 import io.lisops.controlplane.alerts.dto.AlertTypes.Event;
 import io.lisops.controlplane.alerts.mapper.AlertDeliveryMapper;
 import java.util.List;
-import java.util.UUID;
 import org.springframework.stereotype.Repository;
 
 /** 为人工恢复、事件时间线及后台积压观测提供一致的持久化入口。 */
@@ -25,28 +25,28 @@ public class AlertDeliveryRepository {
      * @param id 告警标识
      * @return 匹配主机；告警不存在时为空列表
      */
-    public List<UUID> hosts(UUID id) { return mapper.hosts(id); }
+    public List<EntityId> hosts(EntityId id) { return mapper.hosts(id); }
 
     /**
      * 恢复已耗尽的发布尝试。
      * @param id 告警标识
      * @return 实际恢复的原事件标识
      */
-    public List<UUID> retryPublishing(UUID id) { return mapper.retryPublishing(id); }
+    public List<EntityId> retryPublishing(EntityId id) { return mapper.retryPublishing(id); }
 
     /**
      * 恢复需人工处置的消费尝试。
      * @param id 告警标识
      * @return 实际恢复的原事件标识
      */
-    public List<UUID> retryConsuming(UUID id) { return mapper.retryConsuming(id); }
+    public List<EntityId> retryConsuming(EntityId id) { return mapper.retryConsuming(id); }
 
     /**
      * 按原稳定顺序读取事件时间线。
      * @param id 告警标识
      * @return 事件元数据列表
      */
-    public List<Event> events(UUID id) { return mapper.events(id); }
+    public List<Event> events(EntityId id) { return mapper.events(id); }
 
     /**
      * 读取未发布事件积压。

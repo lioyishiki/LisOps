@@ -1,7 +1,8 @@
 package io.lisops.controlplane.alerts.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.alerts.dto.AlertTypes.Detail;
-import io.lisops.controlplane.alerts.dto.AlertTypes.Event;
+import io.lisops.controlplane.alerts.repository.AlertDeliveryRepository;
 import io.lisops.controlplane.alerts.repository.AlertRuleRepository;
 import io.lisops.controlplane.alerts.service.AlertEvidenceService;
 import io.lisops.controlplane.alerts.service.AlertQueryService;
@@ -9,8 +10,6 @@ import io.lisops.foundation.metrics.MetricTypes;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
-import java.util.UUID;
-import io.lisops.controlplane.alerts.repository.AlertDeliveryRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -40,7 +39,7 @@ public class AlertEvidenceServiceImpl implements AlertEvidenceService {
      * @throws IllegalStateException 告警触发时的持久化规则快照无法解码
      */
     @Transactional(readOnly=true)
-    public Detail detail(UUID id) {
+    public Detail detail(EntityId id) {
         var alert=alerts.find(id); var rule=rules.revision(alert.ruleId(),alert.ruleVersion());
         Instant from=alert.startedAt().minusSeconds(180),to=alert.resolvedAt()==null?clock.instant():alert.resolvedAt().plusSeconds(15);
         if (to.isBefore(from.plusSeconds(15))) to=from.plusSeconds(15);

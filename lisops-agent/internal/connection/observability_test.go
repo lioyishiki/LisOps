@@ -27,7 +27,7 @@ func TestRealWSSEvidenceDoesNotBlockTelemetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	point, err := metrics.Bind(metrics.Gauge("memory_total_bytes", 1024), map[string]string{"host_id": "00000000-0000-4000-8000-0000000000ab", "agent_id": enrolled.AgentID}, time.Now().UnixMilli())
+	point, err := metrics.Bind(metrics.Gauge("memory_total_bytes", 1024), map[string]string{"host_id": "240000000000000171", "agent_id": enrolled.AgentID}, time.Now().UnixMilli())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestRealWSSEvidenceDoesNotBlockTelemetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	runtime := &metrics.Runtime{Spool: spool, HostID: "00000000-0000-4000-8000-0000000000ab", AgentID: enrolled.AgentID, Logger: logger}
+	runtime := &metrics.Runtime{Spool: spool, HostID: "240000000000000171", AgentID: enrolled.AgentID, Logger: logger}
 	collectionFinished := make(chan error, 1)
 	go func() { collectionFinished <- runtime.Run(ctx) }()
 	verified := make(chan error, 1)
@@ -49,7 +49,7 @@ func TestRealWSSEvidenceDoesNotBlockTelemetry(t *testing.T) {
 		verified <- exchangeEvidenceAndTelemetry(ctx, socket, enrolled.AgentID, enrolled.RecoveryGeneration)
 	}))
 	defer server.Close()
-	client := Client{Endpoint: strings.Replace(server.URL, "https:", "wss:", 1) + "/agent/v1/connect", HTTPClient: server.Client(), Identity: enrolled, HostID: "00000000-0000-4000-8000-0000000000ab", Basic: protocol.BasicInfo{Platform: "windows-amd64", Hostname: "fixture", AgentVersion: "0.5.0", Capabilities: []string{"BASIC_INFO", "HEARTBEAT", "METRICS", "PROCESS_SNAPSHOT"}}, Metrics: runtime, Evidence: &evidence.Dispatcher{}, Logger: logger}
+	client := Client{Endpoint: strings.Replace(server.URL, "https:", "wss:", 1) + "/agent/v1/connect", HTTPClient: server.Client(), Identity: enrolled, HostID: "240000000000000171", Basic: protocol.BasicInfo{Platform: "windows-amd64", Hostname: "fixture", AgentVersion: "0.5.0", Capabilities: []string{"BASIC_INFO", "HEARTBEAT", "METRICS", "PROCESS_SNAPSHOT"}}, Metrics: runtime, Evidence: &evidence.Dispatcher{}, Logger: logger}
 	finished := make(chan error, 1)
 	go func() { finished <- client.run(ctx, 50*time.Millisecond) }()
 	select {
@@ -89,7 +89,7 @@ func exchangeEvidenceAndTelemetry(ctx context.Context, socket *websocket.Conn, a
 	sequence++
 	request := base
 	request.Sequence, request.MessageID, request.Type = sequence, "00000000-0000-4000-8000-000000000099", "EVIDENCE_REQUEST"
-	payload := evidence.Request{HostID: "00000000-0000-4000-8000-0000000000ab", AgentID: agentID, ConnectionEpoch: 1, CorrelationID: request.MessageID, EvidenceType: "PROCESS_SNAPSHOT", Deadline: time.Now().Add(2 * time.Second).UTC().Format(time.RFC3339Nano), Authorization: evidence.Authorization{UserID: "user-1", HostID: "00000000-0000-4000-8000-0000000000ab", Action: "evidence:read", RecoveryGeneration: generation, PermissionVersion: 0, PolicyVersion: "evidence-v1"}, Parameters: evidence.Parameters{Limit: 100}}
+	payload := evidence.Request{HostID: "240000000000000171", AgentID: agentID, ConnectionEpoch: 1, CorrelationID: request.MessageID, EvidenceType: "PROCESS_SNAPSHOT", Deadline: time.Now().Add(2 * time.Second).UTC().Format(time.RFC3339Nano), Authorization: evidence.Authorization{UserID: "240000000000000003", HostID: "240000000000000171", Action: "evidence:read", RecoveryGeneration: generation, PermissionVersion: 0, PolicyVersion: "evidence-v1"}, Parameters: evidence.Parameters{Limit: 100}}
 	if err := writeFixtureFrame(ctx, socket, request, payload); err != nil {
 		return err
 	}

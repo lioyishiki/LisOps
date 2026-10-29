@@ -1,6 +1,7 @@
 package io.lisops.agentgateway.protocol;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import io.lisops.contracts.EntityId;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -130,6 +131,19 @@ public final class MetricPayloadGuard {
     public static void uuid(JsonNode value) {
         try {
             if (!value.isTextual() || !UUID.fromString(value.asText()).toString().equals(value.asText())) fail();
+        } catch (IllegalArgumentException invalid) { fail(); }
+    }
+
+    /**
+     * 只接受正 bigint 的规范十进制字符串，避免实体主键被浮点数舍入。
+     *
+     * @param value 实体身份的原始 JSON 节点
+     * @throws ProtocolFailure 身份非字符串、格式歧义或超出 bigint
+     */
+    public static void entityId(JsonNode value) {
+        try {
+            if (value == null || !value.isTextual()) fail();
+            EntityId.parse(value.textValue());
         } catch (IllegalArgumentException invalid) { fail(); }
     }
 

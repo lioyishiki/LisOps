@@ -1,12 +1,13 @@
 package io.lisops.controlplane.alerts.mapper;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.alerts.dto.AlertOutboxRow;
 import io.lisops.controlplane.alerts.dto.AlertPublishCompletion;
+import io.lisops.controlplane.alerts.dto.AlertPublishLease;
 import io.lisops.controlplane.alerts.dto.AlertPublishStart;
-import io.lisops.controlplane.alerts.repository.AlertOutboxRepository.Pending;
+import io.lisops.foundation.persistence.id.EntityIdTypeHandler;
 import java.time.Instant;
 import java.util.List;
-import java.util.UUID;
 import org.apache.ibatis.annotations.Arg;
 import org.apache.ibatis.annotations.ConstructorArgs;
 import org.apache.ibatis.annotations.Delete;
@@ -15,7 +16,6 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
-import org.apache.ibatis.type.ObjectTypeHandler;
 
 /** 以 MyBatis 参数绑定执行原业务 SQL，锁与条件写入参与调用方事务。 */
 @Mapper
@@ -46,7 +46,7 @@ public interface AlertOutboxMapper {
      * @return 命中的记录；无匹配时为空列表
      */
     @ConstructorArgs({
-        @Arg(column="event_id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
+        @Arg(column="event_id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
         @Arg(column="payload", javaType=String.class),
         @Arg(column="attempt_no", javaType=int.class)
     })
@@ -67,7 +67,7 @@ public interface AlertOutboxMapper {
     @Update("""
             UPDATE alert_outbox SET current_attempt=#{pending.attemptId},attempt_no=#{pending.attemptNo},lease_until=CURRENT_TIMESTAMP+interval '15 seconds' WHERE event_id=#{pending.eventId}
             """)
-    int lease(@Param("pending") Pending pending);
+    int lease(@Param("pending") AlertPublishLease pending);
 
     /**
      * 发送前锁定仍有效的当前租约。
@@ -78,7 +78,7 @@ public interface AlertOutboxMapper {
     @Select("""
             SELECT current_attempt FROM alert_outbox WHERE event_id=#{eventId} AND published_at IS NULL AND lease_until>CURRENT_TIMESTAMP FOR UPDATE
             """)
-    List<UUID> lockCurrent(@Param("eventId") UUID eventId);
+    List<EntityId> lockCurrent(@Param("eventId") EntityId eventId);
 
     /**
      * 已完成尝试不得被再次开始覆盖。
@@ -115,7 +115,7 @@ public interface AlertOutboxMapper {
     @Update("""
             UPDATE alert_outbox SET published_at=CURRENT_TIMESTAMP,lease_until=NULL,last_reason=NULL WHERE event_id=#{pending.eventId} AND current_attempt=#{pending.attemptId} AND published_at IS NULL AND EXISTS (SELECT 1 FROM alert_publish_attempts a WHERE a.id=current_attempt AND a.confirmed=true AND a.returned=false AND a.reason='ACK_ROUTED')
             """)
-    int publish(@Param("pending") Pending pending);
+    int publish(@Param("pending") AlertPublishLease pending);
 
     /**
      * 读取当前人工重试周期的起点。
@@ -126,7 +126,7 @@ public interface AlertOutboxMapper {
     @Select("""
             SELECT retry_cycle_start FROM alert_outbox WHERE event_id=#{eventId}
             """)
-    Integer cycleStart(@Param("eventId") UUID eventId);
+    Integer cycleStart(@Param("eventId") EntityId eventId);
 
     /**
      * 条件回写保持旧尝试无法覆盖新尝试。
@@ -140,7 +140,7 @@ public interface AlertOutboxMapper {
     @Update("""
             UPDATE alert_outbox SET lease_until=NULL,last_reason=#{reason},manual_review=#{manualReview},next_attempt_at=#{nextAttemptAt} WHERE event_id=#{pending.eventId} AND current_attempt=#{pending.attemptId} AND published_at IS NULL
             """)
-    int postpone(@Param("pending") Pending pending, @Param("reason") String reason, @Param("manualReview") boolean manualReview, @Param("nextAttemptAt") Instant nextAttemptAt);
+    int postpone(@Param("pending") AlertPublishLease pending, @Param("reason") String reason, @Param("manualReview") boolean manualReview, @Param("nextAttemptAt") Instant nextAttemptAt);
 
     /**
      * 先清理七天已发布事件的尝试历史。

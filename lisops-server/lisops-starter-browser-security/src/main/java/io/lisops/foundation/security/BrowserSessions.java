@@ -1,6 +1,7 @@
 package io.lisops.foundation.security;
 
 import cn.dev33.satoken.stp.StpLogic;
+import io.lisops.contracts.EntityId;
 import io.lisops.foundation.http.ApiException;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
@@ -58,7 +59,7 @@ public class BrowserSessions {
      * @param sessionId 用于标识当前会话并参与 CSRF 派生的唯一值
      * @param csrfDigest 会话 CSRF 令牌的 SHA-256 摘要
      */
-    public record Subject(UUID userId, String generation, long authenticationVersion, long absoluteExpiry, String sessionId, String csrfDigest) {}
+    public record Subject(EntityId userId, String generation, long authenticationVersion, long absoluteExpiry, String sessionId, String csrfDigest) {}
     /**
      * 只在会话签发时返回的令牌、CSRF 值和会话标识，禁止直接记录。
      *
@@ -83,7 +84,7 @@ public class BrowserSessions {
      * @param authenticationVersion 签发会话时的用户认证版本，用于后续失效校验
      * @return 本次签发的原始会话令牌、CSRF 值及 UUID，会话材料不得记录或缓存公开
      */
-    public Issued issue(UUID userId, String generation, long authenticationVersion) {
+    public Issued issue(EntityId userId, String generation, long authenticationVersion) {
         String token = SecuritySecrets.randomToken();
         UUID sessionId = UUID.randomUUID();
         String csrf = SecuritySecrets.csrfToken(token, sessionId.toString());
@@ -110,8 +111,10 @@ public class BrowserSessions {
         if (loginId == null || !fields.getFirst().equals(loginId.toString())) throw anonymous();
         long expires = Long.parseLong(fields.get(3).toString());
         logic.getSaTokenDao().updateTimeout(logic.splicingKeyTokenValue(token), Math.min(1800, expires - now));
-        return new Subject(UUID.fromString(fields.getFirst().toString()), fields.get(1).toString(),
-                Long.parseLong(fields.get(2).toString()), expires, fields.get(4).toString(), fields.get(5).toString());
+        try {
+            return new Subject(EntityId.parse(fields.getFirst().toString()), fields.get(1).toString(),
+                    Long.parseLong(fields.get(2).toString()), expires, fields.get(4).toString(), fields.get(5).toString());
+        } catch (IllegalArgumentException invalid) { throw anonymous(); }
     }
 
     /**

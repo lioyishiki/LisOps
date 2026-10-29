@@ -1,12 +1,12 @@
 package io.lisops.controlplane.identity.dto;
 
+import io.lisops.contracts.EntityId;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.util.Set;
-import java.util.UUID;
 
 /** 定义用户与角色管理的输入校验及不含凭据的公开视图。 */
 public final class IdentityDtos {
@@ -22,7 +22,7 @@ public final class IdentityDtos {
      * @param permissionVersion 账户权限版本，授权变化时递增
      * @param createdAt 记录创建时刻
      */
-    public record UserView(UUID id, String username, boolean enabled, Set<UUID> roleIds, long permissionVersion, Instant createdAt) {}
+    public record UserView(EntityId id, String username, boolean enabled, Set<EntityId> roleIds, long permissionVersion, Instant createdAt) {}
     /**
      * 公开角色元数据与动作权限集合。
      *
@@ -32,14 +32,14 @@ public final class IdentityDtos {
      * @param builtin 角色是否为不可删除的系统内置角色
      * @param actions 角色应持有的完整动作权限集合
      */
-    public record RoleView(UUID id, String code, String name, boolean builtin, Set<String> actions) {}
+    public record RoleView(EntityId id, String code, String name, boolean builtin, Set<String> actions) {}
     /**
      * 约束新用户输入，密码仅供服务端派生摘要。
      *
      * @param username 符合平台账户编码约束的用户名
      */
     public record CreateUser(@NotBlank @Pattern(regexp = "[a-z0-9][a-z0-9_.-]{2,63}") String username,
-                             @NotNull @Size(max = 256) String password, @NotNull @Size(max = 32) Set<@NotNull UUID> roleIds) {
+                             @NotNull @Size(max = 256) String password, @NotNull @Size(max = 32) Set<@NotNull EntityId> roleIds) {
         /**
          * 仅输出安全标识与脱敏占位，避免秘密被默认日志或调试文本泄露。
          *
@@ -53,7 +53,7 @@ public final class IdentityDtos {
      * @param enabled 账户是否启用
      * @param roleIds 用户应持有的完整角色标识集合
      */
-    public record UpdateUser(@NotNull Boolean enabled, @NotNull @Size(max = 32) Set<@NotNull UUID> roleIds) {}
+    public record UpdateUser(@NotNull Boolean enabled, @NotNull @Size(max = 32) Set<@NotNull EntityId> roleIds) {}
     /**
      * 承载需要按密码策略重新校验的新密码，文本输出必须脱敏。
      *
@@ -90,5 +90,5 @@ public final class IdentityDtos {
      * @param permissions 当前认证主体持有的动作权限集合
      * @param recoveryGeneration 该身份或连接绑定的恢复代际
      */
-    public record Principal(UUID userId, String username, Set<String> permissions, String recoveryGeneration) {}
+    public record Principal(EntityId userId, String username, Set<String> permissions, String recoveryGeneration) {}
 }

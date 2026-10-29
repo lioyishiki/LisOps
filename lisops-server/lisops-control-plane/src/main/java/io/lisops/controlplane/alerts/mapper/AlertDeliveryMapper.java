@@ -1,17 +1,17 @@
 package io.lisops.controlplane.alerts.mapper;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.alerts.dto.AlertConsumeTotals;
 import io.lisops.controlplane.alerts.dto.AlertDeliveryTotals;
 import io.lisops.controlplane.alerts.dto.AlertTypes.Event;
+import io.lisops.foundation.persistence.id.EntityIdTypeHandler;
 import java.util.List;
-import java.util.UUID;
 import org.apache.ibatis.annotations.Arg;
 import org.apache.ibatis.annotations.ConstructorArgs;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
-import org.apache.ibatis.type.ObjectTypeHandler;
 
 /** 保存原投递恢复条件、事件顺序和聚合口径，SQL 由 MyBatis 绑定执行。 */
 @Mapper
@@ -23,7 +23,7 @@ public interface AlertDeliveryMapper {
      * @return 命中的主机；不存在时为空列表
      */
     @Select("SELECT host_id FROM alerts WHERE id=#{alertId}")
-    List<UUID> hosts(@Param("alertId") UUID alertId);
+    List<EntityId> hosts(@Param("alertId") EntityId alertId);
 
     /**
      * 仅恢复停止自动重试且没有活跃租约的未发布事件。
@@ -38,7 +38,7 @@ public interface AlertDeliveryMapper {
             RETURNING event_id
             """, affectData = true)
     @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
-    List<UUID> retryPublishing(@Param("alertId") UUID alertId);
+    List<EntityId> retryPublishing(@Param("alertId") EntityId alertId);
 
     /**
      * 为人工处置的消费事件开启新一轮有界重试，不修改事件载荷。
@@ -52,7 +52,7 @@ public interface AlertDeliveryMapper {
             WHERE event_id IN (SELECT id FROM alert_events WHERE alert_id=#{alertId}) AND manual_review RETURNING event_id
             """, affectData = true)
     @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
-    List<UUID> retryConsuming(@Param("alertId") UUID alertId);
+    List<EntityId> retryConsuming(@Param("alertId") EntityId alertId);
 
     /**
      * 按原时间和事件标识顺序读取告警时间线。
@@ -61,12 +61,12 @@ public interface AlertDeliveryMapper {
      * @return 稳定排序的事件元数据
      */
     @ConstructorArgs({
-        @Arg(column = "id", javaType = UUID.class, typeHandler = ObjectTypeHandler.class),
+        @Arg(column = "id", javaType = EntityId.class, typeHandler = EntityIdTypeHandler.class),
         @Arg(column = "event_type", javaType = String.class),
         @Arg(column = "occurred_at", javaType = java.time.Instant.class)
     })
     @Select("SELECT id,event_type,occurred_at FROM alert_events WHERE alert_id=#{alertId} ORDER BY occurred_at,id")
-    List<Event> events(@Param("alertId") UUID alertId);
+    List<Event> events(@Param("alertId") EntityId alertId);
 
     /**
      * 读取当前未发布事件的数量、总字节、最长等待及人工处置数量。

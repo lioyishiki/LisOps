@@ -6,7 +6,7 @@ Java 21、Maven Wrapper 3.9.11 后端工程。四个角色分别打包、运行�
 
 | 模块 | 职责 |
 | --- | --- |
-| `lisops-shared-contracts` | protobuf / gRPC 生成类型、OpenAPI 与协议指纹；不包含 Spring 或基础设施客户端 |
+| `lisops-shared-contracts` | protobuf / gRPC 生成类型、实体身份值对象、OpenAPI 与协议指纹；不包含 Spring 或基础设施客户端 |
 | `lisops-platform-starter` | 共同运行配置、HTTP、观测、健康聚合和无设施安全边界，依赖纯契约 |
 | `lisops-starter-discovery-remote` | Nacos 注册发现、OpenFeign 内部调用与 LoadBalancer |
 | `lisops-starter-redis` | 唯一 Redis 工厂、严格文档缓存与环境命名空间 |
@@ -46,7 +46,7 @@ io.lisops.controlplane.hosts
 └── validation       主机地址与分页规则
 ```
 
-控制器通过服务接口进入业务；仓储不反向依赖控制器或服务实现，跨业务调用使用服务接口。DTO 不充当持久化实体。主机、身份与审计已通过业务内 mapper 执行参数化持久化；其他业务按各自 README 说明，不能将基础示例等同全部业务迁移。`HostArchitectureTest` 使用 ArchUnit 固定主机边界，Maven Enforcer 防止契约模块引入已列出的基础设施依赖。
+身份、主机、审计、注册、探针、指标、告警和证据均按各自业务分层。控制器通过服务接口进入业务，仓储通过业务内 mapper 执行参数化持久化；仓储不反向依赖控制器或服务实现，跨业务调用使用服务接口。DTO 不充当持久化实体。恢复 CLI 复用 MyBatis 审计映射，并保留由调用方提交的原生单连接恢复事务。ArchUnit 固定业务分层边界，Maven Enforcer 防止契约模块引入基础设施依赖。
 
 ## 实际框架
 
@@ -90,6 +90,8 @@ Windows使用 `mvnw.cmd`。集成验证使用 `./mvnw -Pintegration verify`，�
 初始化数据库及迁移账户后，先启动 Python 服务，再启动 control-plane 完成迁移，最后分别启动两个 gateway 和 task-worker。每个 Java 进程使用独立的监听端口及实例 ID；通过各自的 `/readyz` 确认依赖可用。control-plane 和 API gateway 还必须配置登记的浏览器 Origin、服务间凭据及数据库备份之外的恢复信任目录；首次管理员使用一次性受限密码文件，详见 [身份与资产服务说明](lisops-control-plane/README.md)。生产浏览器入口与 gateway 到 control-plane 使用 HTTPS，按部署方式配置 `server.ssl.*`；生产 AI RPC 按 `application-ai-tls.yaml` 配置客户端证书、私钥和信任 CA。回环 HTTP 必须显式启用 `LISOPS_BROWSER_LOCAL_LOOPBACK_HTTP`，其他环境不允许该例外。
 
 API gateway 与 agent gateway 不引入数据库客户端；control-plane 执行 Flyway 迁移；task-worker 使用运行账户。迁移账户应预先为运行账户设置业务 schema 的 USAGE、普通业务表的 SELECT/INSERT/UPDATE/DELETE 及序列的 USAGE/SELECT；不授予 CREATE 或表所有权。审计表只允许应用 SELECT/INSERT，迁移会撤销其 UPDATE/DELETE/TRUNCATE，并以数据库触发器保护。
+
+实体主键及引用列使用 PostgreSQL `bigint` 保存正数雪花 ID，接口与 URL 使用规范十进制字符串。实体关系由服务事务校验并显式清理，数据库不建立物理外键；主键、唯一、非空和检查约束继续生效。运行发号采用 CosId 的 PostgreSQL 节点租约与时钟回退保护，官方 `cosid_machine` 租约表保留组件定义的字段类型。首次启用此版本请将 `LISOPS_DB_SCHEMA` 指向未写业务数据的新 schema；仅保留标准安装种子的旧版本空 schema 可以继续迁移。含业务数据或修改过安装角色的 schema 会明确拒绝迁移，已有记录不会自动删除。会话、样本、缓冲代际和请求关联的随机 UUID 保持各自用途。
 
 公开基础入口为 `/api/v1/identity`、`/livez`、`/readyz` 与 `/openapi.json`；身份和资产合同从 `/openapi/identity-hosts.json` 导出。业务入口 `/api/v1/auth`、`/users`、`/roles`、`/hosts`、`/host-groups` 和 `/audit-events` 使用独立的浏览器身份与服务端授权。HTTP 返回统一包含 `code`、`message`、`data`、`requestId`、`traceId`。HTTP 与 AI gRPC 共用 OpenTelemetry SDK：合法 W3C `traceparent` 优先，SDK 创建服务端 span，官方 gRPC instrumentation 创建和结束客户端子 span；默认未配置外部 exporter。明文 AI 连接仅允许显式 `local` 或 `foundation-test` profile 下的 loopback 目标；其他环境使用 TLS。
 

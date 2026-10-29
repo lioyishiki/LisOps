@@ -3,8 +3,8 @@ package io.lisops.controlplane.metrics.entity;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import io.lisops.contracts.EntityId;
 import java.time.Instant;
-import java.util.UUID;
 
 /**
  * 映射指标精确身份表，普通新增和物理清理由 MyBatis-Plus 生成，始终不保存指标数值。
@@ -22,5 +22,5 @@ import java.util.UUID;
  */
 @TableName("metric_point_keys")
 public record MetricPointEntity(@TableId(value="point_key",type=IdType.INPUT) String pointKey,String seriesKey,
-        String canonicalLabels,Long collectedAt,String contentHash,UUID hostId,UUID agentId,String recoveryGeneration,
+        String canonicalLabels,Long collectedAt,String contentHash,EntityId hostId,EntityId agentId,String recoveryGeneration,
         Long credentialVersion,Instant firstReceivedAt,String storageHash) {}

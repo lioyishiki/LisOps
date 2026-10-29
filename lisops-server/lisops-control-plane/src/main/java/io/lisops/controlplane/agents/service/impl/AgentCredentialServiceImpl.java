@@ -1,5 +1,6 @@
 package io.lisops.controlplane.agents.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.agents.dto.AgentTypes;
 import io.lisops.controlplane.agents.repository.AgentRepository;
 import io.lisops.controlplane.agents.service.AgentCredentialService;
@@ -11,7 +12,6 @@ import io.lisops.foundation.security.SecuritySecrets;
 import io.lisops.foundation.security.TrustedRecovery;
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -47,7 +47,7 @@ public class AgentCredentialServiceImpl implements AgentCredentialService {
     public AgentTypes.Identity register(AgentTypes.Registration request) {
         AgentText.requireBounded(request.name(),128);
         var binding=bootstrap.consume(request.hostId(),request.bootstrapToken());
-        UUID id=UUID.randomUUID();
+        EntityId id=agents.newIdentity();
         // 明文只用于此次身份响应；持久层与默认文本输出都不能保存它。
         String secret=SecuritySecrets.randomToken();
         var created=new AgentRepository.NewAgent(id,binding.id(),request,SecuritySecrets.sha256(secret),binding.recoveryGeneration(),effective(request.capabilities()));
@@ -68,7 +68,7 @@ public class AgentCredentialServiceImpl implements AgentCredentialService {
         String generation=recovery.current().generation();
         var secret=agents.secret(request.agentId());
         String[] parts=request.credential().split("\\.",-1);
-        if (parts.length!=4 || !parts[0].equals("lisagent1") || !parts[1].matches("[A-Za-z0-9_-]{43}")
+        if (parts.length!=4 || !parts[0].equals("lisagent2") || !parts[1].matches("[A-Za-z0-9_-]{43}")
                 || !parts[2].equals(request.agentId().toString()) || !parts[3].matches("[A-Za-z0-9_-]{43}")) throw rejected();
         if (secret.agent().revokedAt()!=null || !SecuritySecrets.equal(generation,secret.generation())
                 || !SecuritySecrets.equal(generation,parts[1]) || !SecuritySecrets.equal(secret.digest(),SecuritySecrets.sha256(parts[3]))) throw rejected();
@@ -91,8 +91,8 @@ public class AgentCredentialServiceImpl implements AgentCredentialService {
      * @param secret 只在本次签发响应公开的高熵凭据秘密
      * @return 包含本次新凭据明文的身份响应，调用方应安全保存且不得记录日志
      */
-    static AgentTypes.Identity identity(UUID id,String generation,String secret) {
-        return new AgentTypes.Identity(id,"lisagent1."+generation+"."+id+"."+secret,generation);
+    static AgentTypes.Identity identity(EntityId id,String generation,String secret) {
+        return new AgentTypes.Identity(id,"lisagent2."+generation+"."+id+"."+secret,generation);
     }
     /**
      * 返回统一身份拒绝错误，避免泄露具体凭据校验失败原因。

@@ -1,17 +1,19 @@
 package io.lisops.controlplane.metrics.repository;
 
+import io.lisops.contracts.EntityId;
+import io.lisops.controlplane.metrics.dto.MetricPersistenceCommands.Availability;
+import io.lisops.controlplane.metrics.dto.MetricPersistenceCommands.TerminalAudit;
+import io.lisops.controlplane.metrics.dto.MetricPersistenceCommands.Version;
+import io.lisops.controlplane.metrics.dto.MetricPersistenceRows.ReceiptRow;
 import io.lisops.controlplane.metrics.dto.MetricPointTypes;
+import io.lisops.controlplane.metrics.entity.MetricPointEntity;
+import io.lisops.controlplane.metrics.mapper.MetricReceiptMapper;
 import io.lisops.controlplane.metrics.service.MetricDimensionRegistry;
 import io.lisops.controlplane.metrics.service.impl.MetricIdentityGuard;
 import io.lisops.controlplane.metrics.validation.MetricPointIdentity;
 import io.lisops.controlplane.metrics.validation.MetricQualityPolicy;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.metrics.MetricTypes;
-import io.lisops.controlplane.metrics.entity.MetricPointEntity;
-import io.lisops.controlplane.metrics.dto.MetricPersistenceRows.ReceiptRow;
-import io.lisops.controlplane.metrics.dto.MetricPersistenceCommands.Availability;
-import io.lisops.controlplane.metrics.dto.MetricPersistenceCommands.TerminalAudit;
-import io.lisops.controlplane.metrics.dto.MetricPersistenceCommands.Version;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -25,7 +27,6 @@ import java.util.Set;
 import java.util.UUID;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
-import io.lisops.controlplane.metrics.mapper.MetricReceiptMapper;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -73,7 +74,7 @@ public class MetricReceiptRepository {
      * @param dbNow 本次数据库查询的权威当前时刻
      * @param storageHash 可空的 VM 编码摘要；旧行必须由相同原始内容重传补齐
      */
-    public record Receipt(MetricPointTypes.PointKey point,String contentHash,UUID hostId,UUID agentId,String recoveryGeneration,
+    public record Receipt(MetricPointTypes.PointKey point,String contentHash,EntityId hostId,EntityId agentId,String recoveryGeneration,
                           long credentialVersion,Instant firstReceivedAt,long sampleAgeMs,Set<String> quality,String status,String reason,
                           String storageOutcome,Instant retryUntil,Instant hardDeadline,Instant protectUntil,Instant firstConfirmedAt,
                           Instant terminalAt,long version,int attempts,Instant dbNow,String storageHash) {}
@@ -326,7 +327,7 @@ public class MetricReceiptRepository {
      * @param credentialVersion 首次接收凭据版本
      * @param recoveryGeneration 首次接收恢复代际
      */
-    private record ConfirmationIdentity(UUID hostId,UUID agentId,long credentialVersion,String recoveryGeneration) {}
+    private record ConfirmationIdentity(EntityId hostId,EntityId agentId,long credentialVersion,String recoveryGeneration) {}
 
     /**
      * 到期 CAS 无需 payload 和摘要，可独立于 VM 健康执行。
@@ -406,9 +407,12 @@ public class MetricReceiptRepository {
     public int cleanupBatch() {
         return transactions.execute(status->{
             mapper.setLockTimeout();
+            registry.lockBudget();
             List<Receipt> receipts=mapper.cleanupCandidates().stream().map(MetricReceiptRepository::receiptRow).toList();
             for (Receipt receipt:receipts) {
                 audit(receipt);
+                mapper.deleteAssociations(receipt.point().key());
+                mapper.deleteReceipt(receipt.point().key(),receipt.firstReceivedAt());
                 mapper.deleteById(receipt.point().key());
             }
             return receipts.size();
@@ -422,7 +426,8 @@ public class MetricReceiptRepository {
     public int cleanupAuxiliary() {
         return transactions.execute(status->{
             mapper.setLockTimeout();
-            // 五类父记录各至多二百；子关联由外键级联，避免一次追赶清理无限占用事务。
+            registry.lockBudget();
+            // 与预留共用预算锁；五类父记录各至多二百，原级联子记录由 SQL 显式清理。
             int cleared=mapper.cleanupDiscardSummaries();
             cleared+=mapper.cleanupTerminalAudits();
             cleared+=mapper.cleanupInputAudits();
@@ -505,7 +510,7 @@ public class MetricReceiptRepository {
      * @param sampleId 可空采样关联
      * @param reason 固定拒绝原因
      */
-    public void auditInput(UUID agentId,UUID sampleId,String reason) {
+    public void auditInput(EntityId agentId,UUID sampleId,String reason) {
         String identity=MetricPointIdentity.digest(agentId+"\n"+sampleId+"\n"+reason);
         mapper.auditInput(agentId,reason,identity);
     }

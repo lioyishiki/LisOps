@@ -1,5 +1,6 @@
 package io.lisops.controlplane.hosts.dto;
 
+import io.lisops.contracts.EntityId;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -9,7 +10,6 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.util.List;
-import java.util.UUID;
 
 /** 定义主机资产、分组和授权的校验请求及公开响应类型。 */
 public final class HostTypes {
@@ -36,8 +36,8 @@ public final class HostTypes {
      * @param createdAt 记录创建时刻
      * @param updatedAt 记录最近一次修改时刻
      */
-    public record Host(UUID id, String identifier, String name, String address, String description,
-            Platform platform, RegistrationStatus registrationStatus, UUID groupId, long version,
+    public record Host(EntityId id, String identifier, String name, String address, String description,
+            Platform platform, RegistrationStatus registrationStatus, EntityId groupId, long version,
             Instant createdAt, Instant updatedAt) {}
 
     /**
@@ -50,7 +50,7 @@ public final class HostTypes {
             @NotBlank @Size(max = 128) String name,
             @NotBlank @Size(max = 253) String address,
             @Size(max = 1000) String description,
-            @NotNull Platform platform, UUID groupId) {}
+            @NotNull Platform platform, EntityId groupId) {}
 
     /**
      * 携带完整资产资料与请求版本，保护并发更新。
@@ -62,7 +62,7 @@ public final class HostTypes {
             @NotBlank @Size(max = 128) String name,
             @NotBlank @Size(max = 253) String address,
             @Size(max = 1000) String description,
-            @NotNull Platform platform, UUID groupId, @NotNull @Min(0) Long version) {
+            @NotNull Platform platform, EntityId groupId, @NotNull @Min(0) Long version) {
         /**
          * 提取更新请求中的资产字段，以复用创建时的参数绑定语义。
          *
@@ -82,7 +82,7 @@ public final class HostTypes {
      * @param name 可选主机名称关键词；null 或空白表示不按名称过滤
      * @param status 可选主机注册状态；null 表示不按注册状态过滤
      */
-    public record HostFilter(long page, int size, String sort, String order, UUID groupId,
+    public record HostFilter(long page, int size, String sort, String order, EntityId groupId,
             String name, RegistrationStatus status) {}
 
     /**
@@ -102,14 +102,14 @@ public final class HostTypes {
      * @param id 主机资产的唯一标识
      * @param version 调用方读取到的乐观锁版本，更新时必须仍然匹配
      */
-    public record HostVersion(@NotNull UUID id, @NotNull @Min(0) Long version) {}
+    public record HostVersion(@NotNull EntityId id, @NotNull @Min(0) Long version) {}
     /**
      * 限定一次批量分组的成员数，并逐个校验主机版本。
      *
      * @param hosts 批量分组中的主机标识与版本列表，最多 100 项
      * @param groupId 可选分组标识；null 表示不属于任何分组
      */
-    public record BatchGroup(@NotEmpty @Size(max = 100) List<@NotNull @Valid HostVersion> hosts, UUID groupId) {}
+    public record BatchGroup(@NotEmpty @Size(max = 100) List<@NotNull @Valid HostVersion> hosts, EntityId groupId) {}
 
     /**
      * 承载分组元数据、可见成员数和乐观锁版本。
@@ -121,7 +121,7 @@ public final class HostTypes {
      * @param createdAt 记录创建时刻
      * @param updatedAt 记录最近一次修改时刻
      */
-    public record Group(UUID id, String name, long memberCount, long version,
+    public record Group(EntityId id, String name, long memberCount, long version,
             Instant createdAt, Instant updatedAt) {}
     /**
      * 约束新建分组名称的非空与长度。
@@ -147,12 +147,12 @@ public final class HostTypes {
      * @param createdBy 创建当前主机授权的用户标识
      * @param createdAt 记录创建时刻
      */
-    public record Grant(UUID id, UUID hostId, UUID userId, UUID roleId, UUID createdBy, Instant createdAt) {}
+    public record Grant(EntityId id, EntityId hostId, EntityId userId, EntityId roleId, EntityId createdBy, Instant createdAt) {}
     /**
      * 承载用户或角色二选一的主机授权目标。
      *
      * @param userId 目标用户的唯一标识
      * @param roleId 目标角色的唯一标识
      */
-    public record GrantCreate(UUID userId, UUID roleId) {}
+    public record GrantCreate(EntityId userId, EntityId roleId) {}
 }

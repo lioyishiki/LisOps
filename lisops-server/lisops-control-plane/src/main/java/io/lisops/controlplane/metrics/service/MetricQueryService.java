@@ -1,10 +1,10 @@
 package io.lisops.controlplane.metrics.service;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.metrics.dto.MetricQueryTypes.ConfirmedPoint;
 import io.lisops.controlplane.metrics.dto.MetricQueryTypes.ReadWindow;
 import io.lisops.foundation.metrics.MetricTypes;
 import java.util.List;
-import java.util.UUID;
 
 /** 定义授权图表查询和内部确认原点读取的调用合同，执行与事务由实现承担。 */
 public interface MetricQueryService {
@@ -15,7 +15,7 @@ public interface MetricQueryService {
      * @param query 类型化受控查询
      * @return 先确认过滤、再去重、最后聚合的图表
      */
-    MetricTypes.QueryResult queryForHost(UUID hostId,MetricTypes.Query query);
+    MetricTypes.QueryResult queryForHost(EntityId hostId,MetricTypes.Query query);
 
     /**
      * 告警内部入口仍验证绑定、目录和预算，只返回 VM 已确认逻辑原点。
@@ -30,5 +30,5 @@ public interface MetricQueryService {
      * @param agentId 明确探针
      * @param series 固定目录系列
      */
-    void validateSeries(UUID hostId,UUID agentId,MetricTypes.Series series);
+    void validateSeries(EntityId hostId,EntityId agentId,MetricTypes.Series series);
 }

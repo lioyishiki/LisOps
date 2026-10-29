@@ -1,13 +1,14 @@
 package io.lisops.controlplane.alerts.mapper;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.alerts.dto.AlertRuleRow;
 import io.lisops.controlplane.alerts.dto.AlertTypes.Operator;
 import io.lisops.controlplane.alerts.dto.AlertTypes.RuleRequest;
 import io.lisops.controlplane.alerts.dto.AlertTypes.Severity;
+import io.lisops.foundation.persistence.id.EntityIdTypeHandler;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
 import org.apache.ibatis.annotations.Arg;
 import org.apache.ibatis.annotations.ConstructorArgs;
 import org.apache.ibatis.annotations.Insert;
@@ -15,7 +16,6 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
-import org.apache.ibatis.type.ObjectTypeHandler;
 
 /** 以 MyBatis 参数绑定执行原业务 SQL，锁与条件写入参与调用方事务。 */
 @Mapper
@@ -27,9 +27,9 @@ public interface AlertRuleMapper {
      * @return 命中的记录；无匹配时为空列表
      */
     @ConstructorArgs({
-        @Arg(column="id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
-        @Arg(column="host_id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
-        @Arg(column="agent_id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
+        @Arg(column="id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
+        @Arg(column="host_id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
+        @Arg(column="agent_id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
         @Arg(column="name", javaType=String.class),
         @Arg(column="metric", javaType=String.class),
         @Arg(column="dimensions", javaType=String.class),
@@ -48,7 +48,7 @@ public interface AlertRuleMapper {
             <foreach collection="hosts" item="host" open="(" separator="," close=")">#{host}</foreach>
             ORDER BY created_at,id LIMIT 1000</script>
             """)
-    List<AlertRuleRow> visible(@Param("hosts") Set<UUID> hosts);
+    List<AlertRuleRow> visible(@Param("hosts") Set<EntityId> hosts);
 
     /**
      * 读取有效规则的真实字段。
@@ -57,9 +57,9 @@ public interface AlertRuleMapper {
      * @return 命中的记录；无匹配时为空列表
      */
     @ConstructorArgs({
-        @Arg(column="id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
-        @Arg(column="host_id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
-        @Arg(column="agent_id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
+        @Arg(column="id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
+        @Arg(column="host_id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
+        @Arg(column="agent_id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
         @Arg(column="name", javaType=String.class),
         @Arg(column="metric", javaType=String.class),
         @Arg(column="dimensions", javaType=String.class),
@@ -76,7 +76,7 @@ public interface AlertRuleMapper {
     @Select("""
             SELECT * FROM alert_rules WHERE id=#{id} AND deleted_at IS NULL
             """)
-    List<AlertRuleRow> find(@Param("id") UUID id);
+    List<AlertRuleRow> find(@Param("id") EntityId id);
 
     /**
      * 规则与空窗口及历史版本参与同一外层事务。
@@ -90,7 +90,7 @@ public interface AlertRuleMapper {
             INSERT INTO alert_rules(id,host_id,agent_id,name,metric,dimensions,trigger_operator,trigger_threshold,
             recovery_operator,recovery_threshold,severity,enabled) VALUES (#{id},#{request.hostId},#{request.agentId},#{request.name},#{request.metric},#{dimensions}::jsonb,#{request.triggerOperator},#{request.triggerThreshold},#{request.recoveryOperator},#{request.recoveryThreshold},#{request.severity},#{request.enabled})
             """)
-    int insert(@Param("id") UUID id, @Param("request") RuleRequest request, @Param("dimensions") String dimensions);
+    int insert(@Param("id") EntityId id, @Param("request") RuleRequest request, @Param("dimensions") String dimensions);
 
     /**
      * 为新规则建立可恢复的空窗口。
@@ -101,7 +101,7 @@ public interface AlertRuleMapper {
     @Insert("""
             INSERT INTO alert_evaluation_state(rule_id,rule_version) VALUES (#{id},0)
             """)
-    int initializeState(@Param("id") UUID id);
+    int initializeState(@Param("id") EntityId id);
 
     /**
      * 修改仅允许目标版本，不搬迁规则所属series。
@@ -115,7 +115,7 @@ public interface AlertRuleMapper {
             recovery_threshold=#{request.recoveryThreshold},severity=#{request.severity},enabled=#{request.enabled},version=version+1,updated_at=CURRENT_TIMESTAMP
             WHERE id=#{id} AND version=#{request.version} AND deleted_at IS NULL
             """)
-    int update(@Param("id") UUID id, @Param("request") RuleRequest request);
+    int update(@Param("id") EntityId id, @Param("request") RuleRequest request);
 
     /**
      * 逻辑删除保留告警历史。
@@ -127,7 +127,7 @@ public interface AlertRuleMapper {
     @Update("""
             UPDATE alert_rules SET deleted_at=CURRENT_TIMESTAMP,enabled=false,version=version+1 WHERE id=#{id} AND version=#{version} AND deleted_at IS NULL
             """)
-    int delete(@Param("id") UUID id, @Param("version") long version);
+    int delete(@Param("id") EntityId id, @Param("version") long version);
 
     /**
      * 后台有界读取有效主机中的启用规则。
@@ -135,9 +135,9 @@ public interface AlertRuleMapper {
      * @return 命中的记录；无匹配时为空列表
      */
     @ConstructorArgs({
-        @Arg(column="id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
-        @Arg(column="host_id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
-        @Arg(column="agent_id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
+        @Arg(column="id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
+        @Arg(column="host_id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
+        @Arg(column="agent_id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
         @Arg(column="name", javaType=String.class),
         @Arg(column="metric", javaType=String.class),
         @Arg(column="dimensions", javaType=String.class),
@@ -166,7 +166,7 @@ public interface AlertRuleMapper {
     @Select("""
             SELECT configuration::text FROM alert_rule_revisions WHERE rule_id=#{id} AND version=#{version}
             """)
-    String revision(@Param("id") UUID id, @Param("version") long version);
+    String revision(@Param("id") EntityId id, @Param("version") long version);
 
     /**
      * 保存与规则修改同事务的完整快照。
@@ -179,5 +179,5 @@ public interface AlertRuleMapper {
     @Insert("""
             INSERT INTO alert_rule_revisions(rule_id,version,configuration) VALUES (#{id},#{version},#{configuration}::jsonb)
             """)
-    int snapshot(@Param("id") UUID id, @Param("version") long version, @Param("configuration") String configuration);
+    int snapshot(@Param("id") EntityId id, @Param("version") long version, @Param("configuration") String configuration);
 }

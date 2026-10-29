@@ -1,5 +1,6 @@
 package io.lisops.controlplane.hosts.controller;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.hosts.dto.HostQuery;
 import io.lisops.controlplane.hosts.dto.HostTypes;
 import io.lisops.controlplane.hosts.service.HostGroupService;
@@ -8,7 +9,6 @@ import io.lisops.foundation.security.RequiresAction;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import java.util.List;
-import java.util.UUID;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
@@ -50,7 +50,7 @@ public class HostGroupController {
      */
     @GetMapping("/{id}")
     @RequiresAction("group:read")
-    public ApiResponse<HostTypes.Group> find(@PathVariable UUID id) { return ApiResponse.success(service.find(id)); }
+    public ApiResponse<HostTypes.Group> find(@PathVariable EntityId id) { return ApiResponse.success(service.find(id)); }
 
     /**
      * 分页读取指定分组内当前用户有权限访问的主机。
@@ -61,7 +61,7 @@ public class HostGroupController {
      */
     @GetMapping("/{id}/members")
     @RequiresAction("group:read")
-    public ApiResponse<HostTypes.Page<HostTypes.Host>> members(@PathVariable UUID id, @ModelAttribute HostQuery query) {
+    public ApiResponse<HostTypes.Page<HostTypes.Host>> members(@PathVariable EntityId id, @ModelAttribute HostQuery query) {
         return ApiResponse.success(service.members(id, query.filter()));
     }
 
@@ -86,7 +86,7 @@ public class HostGroupController {
      */
     @PutMapping("/{id}")
     @RequiresAction("group:write")
-    public ApiResponse<HostTypes.Group> update(@PathVariable UUID id, @Valid @RequestBody HostTypes.GroupUpdate request) {
+    public ApiResponse<HostTypes.Group> update(@PathVariable EntityId id, @Valid @RequestBody HostTypes.GroupUpdate request) {
         return ApiResponse.success(service.update(id, request));
     }
 
@@ -99,7 +99,7 @@ public class HostGroupController {
      */
     @DeleteMapping("/{id}")
     @RequiresAction("group:write")
-    public ApiResponse<Void> delete(@PathVariable UUID id, @RequestParam @Min(0) long version) {
+    public ApiResponse<Void> delete(@PathVariable EntityId id, @RequestParam @Min(0) long version) {
         service.delete(id, version);
         return ApiResponse.success(null);
     }

@@ -59,7 +59,7 @@ func (configuration Config) Validate() error {
 	if !ValidEndpoint(configuration.RegistrationURL, "https", "/agent/v1/register") || !ValidEndpoint(configuration.GatewayURL, "wss", "/agent/v1/connect") {
 		return errors.New("CONFIG_TLS_ENDPOINT_REQUIRED")
 	}
-	if !protocol.ValidUUID(configuration.HostID) || strings.TrimSpace(configuration.Name) == "" || len(configuration.Name) > 128 || strings.ContainsAny(configuration.Name, "\r\n\x00") {
+	if !protocol.ValidEntityID(configuration.HostID) || strings.TrimSpace(configuration.Name) == "" || len(configuration.Name) > 128 || strings.ContainsAny(configuration.Name, "\r\n\x00") {
 		return errors.New("CONFIG_HOST_INVALID")
 	}
 	if configuration.IdentityFile == "" {

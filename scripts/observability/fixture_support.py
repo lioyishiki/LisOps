@@ -5,11 +5,26 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import json
+import re
 import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+HISTORY_VERSION = "lisops-host-history-v2"
+
+
+def valid_entity_id(candidate: object) -> bool:
+    """检查实体 ID 是否为正 int64 的规范十进制字符串。
+
+    Args:
+        candidate: 来自外部配置或历史流的未信任字段。
+    Returns:
+        仅规范字符串且没有精度损失、别名或溢出时为真。
+    """
+    return (isinstance(candidate, str) and re.fullmatch(r"[1-9][0-9]{0,18}", candidate) is not None
+            and int(candidate) <= 9223372036854775807)
 
 
 class FixtureError(Exception):

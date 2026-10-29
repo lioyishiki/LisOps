@@ -1,6 +1,6 @@
 package io.lisops.controlplane.agents.dto;
 
-import java.util.UUID;
+import io.lisops.contracts.EntityId;
 
 /**
  * 承载条件注册 SQL 实际需要的字段，不向映射层传递引导令牌。
@@ -14,7 +14,7 @@ import java.util.UUID;
  * @param secretDigest 凭据摘要
  * @param recoveryGeneration 当前恢复代际
  */
-public record AgentRegistrationInsert(UUID id, UUID hostId, UUID bindingId, String name, AgentTypes.Platform platform,
+public record AgentRegistrationInsert(EntityId id, EntityId hostId, EntityId bindingId, String name, AgentTypes.Platform platform,
         String capabilities, String declaredCapabilities, String secretDigest, String recoveryGeneration) {
     /**
      * 防止条件写入参数的默认日志文本包含凭据摘要。

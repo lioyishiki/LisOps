@@ -1,5 +1,6 @@
 package io.lisops.controlplane.identity.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.audit.service.AuditWriter;
 import io.lisops.controlplane.identity.dto.AuthenticationTypes;
 import io.lisops.controlplane.identity.integration.LoginRateLimiter;
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -26,7 +28,7 @@ import static org.mockito.Mockito.*;
 /** 验证统一登录拒绝、精确锁定边界与事务回滚会话清理。 */
 class AuthenticationServiceTest {
     private static final String PASSWORD = "SYNTHETIC-password-1234";
-    private final UUID userId = UUID.randomUUID();
+    private final EntityId userId = nextId();
     private final Instant now = Instant.parse("2030-01-01T00:00:00Z");
     private final IdentityRepository identities = mock(IdentityRepository.class);
     private final PasswordHasher hasher = new PasswordHasher();

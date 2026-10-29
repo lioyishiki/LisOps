@@ -3,8 +3,8 @@ package io.lisops.controlplane.identity.entity;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import io.lisops.contracts.EntityId;
 import java.time.Instant;
-import java.util.UUID;
 
 /**
  * 映射角色元数据，动作集合通过关系 Mapper 单独读取。
@@ -17,5 +17,5 @@ import java.util.UUID;
  * @param updatedAt 最近变更时间
  */
 @TableName("iam_roles")
-public record IdentityRoleEntity(@TableId(type = IdType.INPUT) UUID id, String code, String name,
+public record IdentityRoleEntity(@TableId(type = IdType.INPUT) EntityId id, String code, String name,
         Boolean builtin, Instant createdAt, Instant updatedAt) {}

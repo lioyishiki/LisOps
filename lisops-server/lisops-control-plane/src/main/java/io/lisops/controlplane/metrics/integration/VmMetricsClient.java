@@ -212,7 +212,7 @@ public class VmMetricsClient {
     private record ExportRow(String labels,JsonNode measurements,JsonNode timestamps) {}
 
     /**
-     * 精确 selector 只使用服务端规范标签，标签值已经由目录及 UUID 校验。
+     * 精确 selector 只使用服务端规范标签，标签值已经由目录及 EntityId 校验。
      * @param labels 规范标签 JSON
      * @return 不含正则或任意 MetricQL 的固定 selector
      */

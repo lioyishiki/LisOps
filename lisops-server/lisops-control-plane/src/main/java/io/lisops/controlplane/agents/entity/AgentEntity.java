@@ -1,8 +1,8 @@
 package io.lisops.controlplane.agents.entity;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.agents.dto.AgentTypes;
 import java.time.Instant;
-import java.util.UUID;
 
 /**
  * 映射认证及公开视图实际读取的探针列，数据库原生数组使用框架已有处理器。
@@ -25,7 +25,7 @@ import java.util.UUID;
  * @param connectionId 当前具体连接
  * @param connectionCredentialVersion 建连时的凭据版本，尚未建连时为 null
  */
-public record AgentEntity(UUID id, UUID hostId, String name, AgentTypes.Platform platform, String[] capabilities,
+public record AgentEntity(EntityId id, EntityId hostId, String name, AgentTypes.Platform platform, String[] capabilities,
         AgentTypes.Status status, Instant lastValidHeartbeatAt, Long connectionEpoch, String disconnectReason,
         Instant createdAt, Instant revokedAt, String secretDigest, String recoveryGeneration, Long credentialVersion,
         String gatewayId, String connectionId, Long connectionCredentialVersion) {

@@ -12,10 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fixture_support import FixtureError, digest, document
-
-VERSION = "lisops-host-history-v1"
-NAMESPACE = uuid.UUID("fbf208d1-44ea-4e2d-85be-08d46b5fda07")
+from fixture_support import HISTORY_VERSION as VERSION, FixtureError, digest, document, valid_entity_id
 
 
 @dataclass(frozen=True)
@@ -33,23 +30,23 @@ def identity_list(arguments: argparse.Namespace) -> list[dict]:
     Args:
         arguments: 身份文件、固定种子及探针数量。
     Returns:
-        恰好指定数量的不重复标准 UUID 身份。
+        恰好指定数量的不重复规范十进制身份；离线占位身份不能用于平台注册。
     Raises:
         FixtureError: 身份数量或编码不满足约束。
-        ValueError: 外部 UUID 非法。
         KeyError: 身份文档缺少必要字段。
     """
     if arguments.identities:
         identities = document(arguments.identities)["identities"]
     else:
-        identities = [{"hostId": str(uuid.uuid5(NAMESPACE, f"{arguments.seed}:host:{index}")),
-                       "agentId": str(uuid.uuid5(NAMESPACE, f"{arguments.seed}:agent:{index}"))}
+        # 离线占位身份没有数据库授权，外部登记标记仍阻止 loader 把它们装载到平台。
+        prefix = (1 << 53) + int.from_bytes(hashlib.sha256(arguments.seed.encode()).digest()[:6], "big") * 512
+        identities = [{"hostId": str(prefix + index * 2), "agentId": str(prefix + index * 2 + 1)}
                       for index in range(arguments.agents)]
     if len(identities) != arguments.agents:
         raise FixtureError("FIXTURE_IDENTITY_COUNT_MISMATCH")
     for identity in identities:
         for field in ("hostId", "agentId"):
-            if str(uuid.UUID(identity[field])) != identity[field]:
+            if not valid_entity_id(identity[field]):
                 raise FixtureError("FIXTURE_IDENTITY_INVALID")
     if len({identity["agentId"] for identity in identities}) != len(identities):
         raise FixtureError("FIXTURE_IDENTITY_DUPLICATE")

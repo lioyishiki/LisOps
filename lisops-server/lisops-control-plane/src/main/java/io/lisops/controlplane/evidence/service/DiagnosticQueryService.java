@@ -1,7 +1,7 @@
 package io.lisops.controlplane.evidence.service;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.evidence.dto.EvidenceTypes;
-import java.util.UUID;
 
 /** 定义受控只读诊断来源的查询与冻结的调用合同，执行与事务由实现承担。 */
 public interface DiagnosticQueryService {
@@ -16,5 +16,5 @@ public interface DiagnosticQueryService {
      * @throws IllegalStateException 来源内容损坏、无法编码，或归档预留已到期或被替换
      * @throws IllegalArgumentException 平台或指标来源无法转换为 JSON 快照
      */
-    EvidenceTypes.QueryResult query(UUID hostId,EvidenceTypes.Query query);
+    EvidenceTypes.QueryResult query(EntityId hostId,EvidenceTypes.Query query);
 }

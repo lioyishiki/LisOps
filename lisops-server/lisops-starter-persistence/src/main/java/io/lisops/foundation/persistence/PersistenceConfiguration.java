@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerIntercept
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import io.lisops.foundation.config.RuntimeProperties;
+import io.lisops.foundation.persistence.id.EntityIdentityConfiguration;
 import java.sql.SQLException;
 import javax.sql.DataSource;
 import org.mybatis.spring.annotation.MapperScan;
@@ -14,6 +15,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.DependsOn;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -24,6 +26,7 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 @ConditionalOnProperty(prefix = "lisops.database", name = "enabled", havingValue = "true")
 @MapperScan(basePackageClasses = FoundationRecordMapper.class)
 @EnableTransactionManagement
+@Import(EntityIdentityConfiguration.class)
 public class PersistenceConfiguration {
     /**
      * 在运行数据源启用前按配置执行迁移，迁移连接使用独立高权限账号且及时关闭。

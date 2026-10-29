@@ -1,5 +1,6 @@
 package io.lisops.controlplane.metrics.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.metrics.integration.VmMetricsClient;
 import io.lisops.controlplane.metrics.repository.MetricReceiptRepository;
 import io.lisops.controlplane.metrics.service.MetricIngestionService;
@@ -21,6 +22,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.TransactionSystemException;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -54,7 +56,7 @@ class MetricIngestionServiceTest {
         var unknown=sample("lisops_not_in_catalog_v1",25,now);
         var valid=sample("lisops_host_cpu_utilization_percent_v1",25,now);
         var outside=sample("lisops_host_cpu_utilization_percent_v1",101,now);
-        var request=new MetricTypes.Ingest(UUID.randomUUID(),UUID.randomUUID(),1,"fixture","fixture",1,"a".repeat(43),List.of(unknown,valid,outside));
+        var request=new MetricTypes.Ingest(nextId(),nextId(),1,"fixture","fixture",1,"a".repeat(43),List.of(unknown,valid,outside));
         stubReservations(receipts,Map.of(valid.sampleId(),confirmed),Map.of());
 
         var acknowledgement=service.ingest(request);
@@ -337,8 +339,8 @@ class MetricIngestionServiceTest {
 
     /** 创建固定身份、可变观测的内部请求，禁止测试通过探针载荷自报主机标签。 */
     private static MetricTypes.Ingest request(List<MetricTypes.Sample> samples) {
-        return new MetricTypes.Ingest(UUID.fromString("00000000-0000-4000-8000-000000000011"),
-                UUID.fromString("00000000-0000-4000-8000-000000000022"),1,"fixture","fixture",1,"a".repeat(43),samples);
+        return new MetricTypes.Ingest(new EntityId(11L),
+                new EntityId(22L),1,"fixture","fixture",1,"a".repeat(43),samples);
     }
 
     /** 创建无值接收投影，测试只控制真实编排需要的身份、期限和持久状态。 */

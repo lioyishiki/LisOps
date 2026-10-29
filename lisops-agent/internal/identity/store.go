@@ -12,8 +12,8 @@ import (
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/strictjson"
 )
 
-var credentialPattern = regexp.MustCompile(`^lisagent1\.[A-Za-z0-9_-]{43}\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[A-Za-z0-9_-]{43}$`)
-var bootstrapPattern = regexp.MustCompile(`^lisreg1\.[A-Za-z0-9_-]{43}\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[A-Za-z0-9_-]{43}$`)
+var credentialPattern = regexp.MustCompile(`^lisagent2\.[A-Za-z0-9_-]{43}\.[1-9][0-9]{0,18}\.[A-Za-z0-9_-]{43}$`)
+var bootstrapPattern = regexp.MustCompile(`^lisreg2\.[A-Za-z0-9_-]{43}\.[1-9][0-9]{0,18}\.[A-Za-z0-9_-]{43}$`)
 
 // Identity 保存正式凭据与所属探针、恢复代际，必须以受保护文件存储。
 //
@@ -28,7 +28,7 @@ type Identity struct {
 //
 // 格式和上下文均有效时返回 nil；本方法只验证本地结构，不代表服务端尚未吊销该凭据。
 func (identity Identity) Validate() error {
-	if !protocol.ValidID(identity.AgentID) || !credentialPattern.MatchString(identity.Credential) || !protocol.ValidGeneration(identity.RecoveryGeneration) {
+	if !protocol.ValidEntityID(identity.AgentID) || !credentialPattern.MatchString(identity.Credential) || !protocol.ValidGeneration(identity.RecoveryGeneration) {
 		return errors.New("IDENTITY_INVALID")
 	}
 	segments := strings.Split(identity.Credential, ".")
@@ -64,7 +64,7 @@ func BootstrapToken(path string) (string, error) {
 		return "", errors.New("BOOTSTRAP_FILE_UNREADABLE_OR_UNPROTECTED")
 	}
 	token := strings.TrimSpace(string(encoded))
-	if !bootstrapPattern.MatchString(token) {
+	if !bootstrapPattern.MatchString(token) || !protocol.ValidEntityID(strings.Split(token, ".")[2]) {
 		return "", errors.New("BOOTSTRAP_TOKEN_INVALID")
 	}
 	return token, nil

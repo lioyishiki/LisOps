@@ -3,7 +3,7 @@
 <mapper namespace="io.lisops.controlplane.identity.mapper.IdentityUserMapper">
     <resultMap id="user" type="io.lisops.controlplane.identity.entity.IdentityUserEntity">
         <constructor>
-            <idArg column="id" javaType="java.util.UUID"/>
+            <idArg column="id" javaType="io.lisops.contracts.EntityId"/>
             <arg column="username" javaType="java.lang.String"/>
             <arg column="password_hash" javaType="java.lang.String"/>
             <arg column="enabled" javaType="java.lang.Boolean"/>
@@ -30,7 +30,7 @@
         SELECT DISTINCT a.action FROM iam_user_roles ur JOIN iam_role_actions a ON a.role_id=ur.role_id
         WHERE ur.user_id=#{userId}
     </select>
-    <select id="visibleHosts" resultType="java.util.UUID">
+    <select id="visibleHosts" resultType="io.lisops.contracts.EntityId">
         SELECT DISTINCT g.host_id FROM host_grants g JOIN hosts h ON h.id=g.host_id AND h.deleted_at IS NULL
         WHERE g.recovery_generation=#{generation} AND (g.user_id=#{userId} OR g.role_id IN
             (SELECT role_id FROM iam_user_roles WHERE user_id=#{userId}))

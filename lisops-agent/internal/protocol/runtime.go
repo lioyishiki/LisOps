@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -124,7 +125,7 @@ func Validate(envelope Envelope) error {
 // validateMessage 按既有顺序校验信封与负载，并把已解析回执保存在当前消息内。
 func validateMessage(message *DecodedMessage) error {
 	envelope := message.Envelope
-	if envelope.ProtocolVersion != Version || !ValidID(envelope.MessageID) || !ValidID(envelope.AgentID) {
+	if envelope.ProtocolVersion != Version || !ValidID(envelope.MessageID) || !ValidEntityID(envelope.AgentID) {
 		return errors.New("INVALID_ENVELOPE")
 	}
 	if !safePositive(envelope.ConnectionEpoch) || !safePositive(envelope.Sequence) || !ValidUTC(envelope.SentAt) {
@@ -136,10 +137,16 @@ func validateMessage(message *DecodedMessage) error {
 	return validatePayload(message)
 }
 
-// ValidID 判断消息、探针或关联标识是否满足协议允许的字符与长度。
+// ValidID 判断消息或关联标识是否满足协议允许的字符与长度。
 func ValidID(candidate string) bool { return identifier.MatchString(candidate) }
 
-// ValidUUID 只接受小写连字符形式，确保本地持久键与服务端 UUID.toString 的字节一致。
+// ValidEntityID 仅接受正 int64 的规范十进制文本，避免实体身份经过浮点数或非规范别名。
+func ValidEntityID(candidate string) bool {
+	identity, err := strconv.ParseInt(candidate, 10, 64)
+	return err == nil && identity > 0 && strconv.FormatInt(identity, 10) == candidate
+}
+
+// ValidUUID 只接受随机样本、代际和关联使用的小写连字符形式。
 func ValidUUID(candidate string) bool { return canonicalUUID.MatchString(candidate) }
 
 // ValidUTC 同时校验真实日期时间与 Z 结尾格式，拒绝非 UTC 或非约定精度的时间。

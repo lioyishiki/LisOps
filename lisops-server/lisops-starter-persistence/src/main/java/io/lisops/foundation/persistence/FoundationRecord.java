@@ -4,28 +4,29 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
+import io.lisops.contracts.EntityId;
 
 /** 映射基础记录表的实体，version 字段由 MyBatis 乐观锁插件参与并发检查。 */
-@TableName("foundation_records")
+@TableName(value = "foundation_records", autoResultMap = true)
 public class FoundationRecord {
-    @TableId(type = IdType.AUTO)
-    private Long id;
+    @TableId(type = IdType.INPUT)
+    private EntityId id;
     private String label;
     @Version
     private Integer version;
 
     /**
-     * 读取数据库生成的记录标识。
+     * 读取用例预先分配的雪花记录标识。
      *
-     * @return 记录主键，新建实体尚未由数据库回填时可为 null
+     * @return 记录主键，新建实体尚未由用例赋值时可为 null
      */
-    public Long getId() { return id; }
+    public EntityId getId() { return id; }
     /**
      * 设置持久化记录标识，供映射和指定记录更新使用。
      *
-     * @param id ORM 回填或更新定位用的记录标识，新建前可能为 null
+     * @param id 发号器赋值或更新定位用的记录标识，新建前可能为 null
      */
-    public void setId(Long id) { this.id = id; }
+    public void setId(EntityId id) { this.id = id; }
     /**
      * 读取基础记录标签。
      *

@@ -3,6 +3,7 @@ package io.lisops.controlplane.evidence.service.impl;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.evidence.dto.DiagnosticSource;
 import io.lisops.controlplane.evidence.dto.EvidenceTypes;
 import io.lisops.controlplane.evidence.mapper.DiagnosticChangeMapper;
@@ -12,7 +13,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
-import java.util.UUID;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
 
@@ -44,7 +44,7 @@ public class DiagnosticPlatformSource {
      * @throws DataAccessException 读取真实资产、实时授权或变更事实失败
      * @throws IllegalArgumentException 实际来源结果无法转换为 JSON 快照
      */
-    DiagnosticSource host(UUID hostId,EvidenceTypes.Query query) {
+    DiagnosticSource host(EntityId hostId,EvidenceTypes.Query query) {
         if (query.metrics()!=null || query.collection()!=null || query.from()!=null || query.to()!=null) throw DiagnosticQueryServiceImpl.invalid();
         var host=hosts.find(hostId);
         var content=json.valueToTree(Map.of("hostId",host.id(),"name",host.name(),"platform",host.platform(),
@@ -62,7 +62,7 @@ public class DiagnosticPlatformSource {
      * @throws IllegalArgumentException 实际来源结果无法转换为 JSON 快照
      * @throws IllegalStateException 持久化的变更允许字段不是有效 JSON
      */
-    DiagnosticSource changes(UUID hostId,EvidenceTypes.Query query) {
+    DiagnosticSource changes(EntityId hostId,EvidenceTypes.Query query) {
         Instant to=query.to()==null?clock.instant():query.to(),from=query.from()==null?to.minusSeconds(3600):query.from();
         if (query.metrics()!=null || query.collection()!=null || !from.isBefore(to) || Duration.between(from,to).compareTo(Duration.ofDays(7))>0
                 || from.isBefore(clock.instant().minusSeconds(604800)) || to.isAfter(clock.instant())) throw DiagnosticQueryServiceImpl.invalid();

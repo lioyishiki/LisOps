@@ -1,8 +1,9 @@
 package io.lisops.controlplane.identity.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.audit.service.AuditWriter;
-import io.lisops.controlplane.identity.service.SessionRevocationService;
 import io.lisops.controlplane.identity.repository.IdentityRepository;
+import io.lisops.controlplane.identity.service.SessionRevocationService;
 import java.time.Clock;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -28,7 +29,7 @@ public class SessionRevocationServiceImpl implements SessionRevocationService {
      * @param sessionId 需要撤销且必须属于当前用户的数据库会话标识
      * @param userId 目标用户的唯一标识
      */
-    @Transactional public void revoke(UUID sessionId, UUID userId) {
+    @Transactional public void revoke(UUID sessionId, EntityId userId) {
         identities.revokeSession(sessionId, userId, clock.instant());
         audit.event(userId.toString(), "auth:logout", "session", "SUCCESS");
     }

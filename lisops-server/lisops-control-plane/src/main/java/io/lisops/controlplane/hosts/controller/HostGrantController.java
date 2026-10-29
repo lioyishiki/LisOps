@@ -1,12 +1,12 @@
 package io.lisops.controlplane.hosts.controller;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.hosts.dto.HostTypes;
 import io.lisops.controlplane.hosts.service.HostGrantService;
 import io.lisops.foundation.http.ApiResponse;
 import io.lisops.foundation.security.RequiresAction;
 import jakarta.validation.Valid;
 import java.util.List;
-import java.util.UUID;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -36,7 +36,7 @@ public class HostGrantController {
      */
     @GetMapping
     @RequiresAction("host:grant")
-    public ApiResponse<List<HostTypes.Grant>> list(@PathVariable UUID hostId) { return ApiResponse.success(service.list(hostId)); }
+    public ApiResponse<List<HostTypes.Grant>> list(@PathVariable EntityId hostId) { return ApiResponse.success(service.list(hostId)); }
 
     /**
      * 为指定主机创建用户或角色授权，服务层核对授权目标和资源范围。
@@ -47,7 +47,7 @@ public class HostGrantController {
      */
     @PostMapping
     @RequiresAction("host:grant")
-    public ApiResponse<HostTypes.Grant> create(@PathVariable UUID hostId, @Valid @RequestBody HostTypes.GrantCreate request) {
+    public ApiResponse<HostTypes.Grant> create(@PathVariable EntityId hostId, @Valid @RequestBody HostTypes.GrantCreate request) {
         return ApiResponse.success(service.create(hostId, request));
     }
 
@@ -60,7 +60,7 @@ public class HostGrantController {
      */
     @DeleteMapping("/{grantId}")
     @RequiresAction("host:grant")
-    public ApiResponse<Void> delete(@PathVariable UUID hostId, @PathVariable UUID grantId) {
+    public ApiResponse<Void> delete(@PathVariable EntityId hostId, @PathVariable EntityId grantId) {
         service.delete(hostId, grantId);
         return ApiResponse.success(null);
     }

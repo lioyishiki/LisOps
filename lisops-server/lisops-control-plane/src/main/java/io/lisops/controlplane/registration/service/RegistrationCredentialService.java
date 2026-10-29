@@ -1,9 +1,9 @@
 package io.lisops.controlplane.registration.service;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.registration.dto.CredentialMetadata;
 import io.lisops.controlplane.registration.dto.RegistrationTypes;
 import io.lisops.foundation.http.ApiException;
-import java.util.UUID;
 
 /** 定义注册凭证元数据查询与撤销的调用合同，执行与事务由实现承担。 */
 public interface RegistrationCredentialService {
@@ -17,7 +17,7 @@ public interface RegistrationCredentialService {
      * @return 指定主机的不含秘密凭证元数据当前页与总数
      * @throws ApiException 页码或每页数量超出注册凭证查询允许范围
      */
-    RegistrationTypes.CredentialPage list(UUID hostId, int page, int size);
+    RegistrationTypes.CredentialPage list(EntityId hostId, int page, int size);
 
     /**
      * 验证主机范围并归并过期状态，再返回凭证元数据。
@@ -26,7 +26,7 @@ public interface RegistrationCredentialService {
      * @param id 目标一次性注册凭证标识
      * @return 不含凭据秘密和摘要的生命周期元数据
      */
-    CredentialMetadata detail(UUID hostId, UUID id);
+    CredentialMetadata detail(EntityId hostId, EntityId id);
 
     /**
      * 幂等处理已撤销凭证，只允许已签发状态转换，首次成功转换才记录审计。
@@ -36,5 +36,5 @@ public interface RegistrationCredentialService {
      * @return 不含凭据秘密和摘要的生命周期元数据
      * @throws ApiException 凭证已经不能撤销，或并发变化使本次撤销未生效
      */
-    CredentialMetadata revoke(UUID hostId, UUID id);
+    CredentialMetadata revoke(EntityId hostId, EntityId id);
 }

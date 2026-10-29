@@ -1,11 +1,11 @@
 package io.lisops.controlplane.hosts.repository;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.hosts.dto.HostTypes;
 import io.lisops.controlplane.hosts.entity.HostGrantEntity;
 import io.lisops.controlplane.hosts.mapper.HostGrantMapper;
 import io.lisops.controlplane.hosts.validation.HostValidation;
 import java.util.List;
-import java.util.UUID;
 import org.springframework.stereotype.Repository;
 
 /** 持久化当前恢复代际的主机授权，并推进受影响账户的权限版本。 */
@@ -27,7 +27,7 @@ public class HostGrantRepository {
      * @param generation 当前恢复代际
      * @return 按创建时间与主键排序的授权列表
      */
-    public List<HostTypes.Grant> list(UUID hostId, String generation) {
+    public List<HostTypes.Grant> list(EntityId hostId, String generation) {
         return mapper.listCurrent(hostId, generation).stream().map(HostGrantRepository::view).toList();
     }
 
@@ -48,12 +48,12 @@ public class HostGrantRepository {
      * @param generation 当前恢复代际
      * @throws io.lisops.foundation.http.ApiException 授权不存在或不属于当前代际
      */
-    public void delete(UUID grantId, String generation) {
+    public void delete(EntityId grantId, String generation) {
         if (mapper.deleteCurrent(grantId, generation) != 1) throw HostValidation.missing();
     }
 
     /**
-     * 要求用户与角色二选一，并校验目标账户可用或角色存在。
+     * 要求用户与角色二选一，并在当前事务锁定可用父行直到授权提交。
      *
      * @param request 用户与角色二选一的授权目标
      * @param generation 当前恢复代际
@@ -61,9 +61,9 @@ public class HostGrantRepository {
      */
     public void validateTarget(HostTypes.GrantCreate request, String generation) {
         if ((request.userId() == null) == (request.roleId() == null)) throw HostValidation.invalid();
-        long matches = request.userId() != null
-                ? mapper.countEnabledUser(request.userId(), generation) : mapper.countRole(request.roleId());
-        if (matches != 1) throw HostValidation.missing();
+        EntityId target = request.userId() != null
+                ? mapper.lockEnabledUser(request.userId(), generation) : mapper.lockRole(request.roleId());
+        if (target == null) throw HostValidation.missing();
     }
 
     /**

@@ -1,5 +1,6 @@
 package io.lisops.controlplane.alerts.mapper;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.alerts.dto.AlertNotificationQuery;
 import io.lisops.controlplane.alerts.dto.AlertTypes.Alert;
 import io.lisops.controlplane.alerts.dto.AlertTypes.Filter;
@@ -7,17 +8,16 @@ import io.lisops.controlplane.alerts.dto.AlertTypes.Kind;
 import io.lisops.controlplane.alerts.dto.AlertTypes.Notification;
 import io.lisops.controlplane.alerts.dto.AlertTypes.Severity;
 import io.lisops.controlplane.alerts.dto.AlertTypes.Status;
+import io.lisops.foundation.persistence.id.EntityIdTypeHandler;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
 import org.apache.ibatis.annotations.Arg;
 import org.apache.ibatis.annotations.ConstructorArgs;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
-import org.apache.ibatis.type.ObjectTypeHandler;
 
 /** 以 MyBatis 参数绑定执行原业务 SQL，锁与条件写入参与调用方事务。 */
 @Mapper
@@ -31,18 +31,18 @@ public interface AlertQueryMapper {
      * @return 命中的记录；无匹配时为空列表
      */
     @ConstructorArgs({
-        @Arg(column="id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
-        @Arg(column="rule_id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
+        @Arg(column="id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
+        @Arg(column="rule_id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
         @Arg(column="rule_version", javaType=long.class),
-        @Arg(column="host_id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
-        @Arg(column="agent_id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
+        @Arg(column="host_id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
+        @Arg(column="agent_id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
         @Arg(column="kind", javaType=Kind.class),
         @Arg(column="status", javaType=Status.class),
         @Arg(column="severity", javaType=Severity.class),
         @Arg(column="started_at", javaType=Instant.class),
         @Arg(column="resolved_at", javaType=Instant.class),
         @Arg(column="acknowledged_at", javaType=Instant.class),
-        @Arg(column="acknowledged_by", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
+        @Arg(column="acknowledged_by", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
         @Arg(column="reason", javaType=String.class)
     })
     @Select("""
@@ -50,7 +50,7 @@ public interface AlertQueryMapper {
             <foreach collection="hosts" item="host" open="(" separator="," close=")">#{host}</foreach>
             <if test="filter.status != null"> AND status=#{filter.status}</if> ORDER BY started_at DESC,id LIMIT #{filter.size} OFFSET #{offset}</script>
             """)
-    List<Alert> page(@Param("filter") Filter filter, @Param("hosts") Set<UUID> hosts, @Param("offset") long offset);
+    List<Alert> page(@Param("filter") Filter filter, @Param("hosts") Set<EntityId> hosts, @Param("offset") long offset);
 
     /**
      * 页列表与总数使用相同主机和状态条件。
@@ -64,7 +64,7 @@ public interface AlertQueryMapper {
             <foreach collection="hosts" item="host" open="(" separator="," close=")">#{host}</foreach>
             <if test="filter.status != null"> AND status=#{filter.status}</if></script>
             """)
-    long count(@Param("filter") Filter filter, @Param("hosts") Set<UUID> hosts);
+    long count(@Param("filter") Filter filter, @Param("hosts") Set<EntityId> hosts);
 
     /**
      * 读取事实后由服务复核当前主机权限。
@@ -73,24 +73,24 @@ public interface AlertQueryMapper {
      * @return 命中的记录；无匹配时为空列表
      */
     @ConstructorArgs({
-        @Arg(column="id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
-        @Arg(column="rule_id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
+        @Arg(column="id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
+        @Arg(column="rule_id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
         @Arg(column="rule_version", javaType=long.class),
-        @Arg(column="host_id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
-        @Arg(column="agent_id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
+        @Arg(column="host_id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
+        @Arg(column="agent_id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
         @Arg(column="kind", javaType=Kind.class),
         @Arg(column="status", javaType=Status.class),
         @Arg(column="severity", javaType=Severity.class),
         @Arg(column="started_at", javaType=Instant.class),
         @Arg(column="resolved_at", javaType=Instant.class),
         @Arg(column="acknowledged_at", javaType=Instant.class),
-        @Arg(column="acknowledged_by", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
+        @Arg(column="acknowledged_by", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
         @Arg(column="reason", javaType=String.class)
     })
     @Select("""
             SELECT * FROM alerts WHERE id=#{id}
             """)
-    List<Alert> find(@Param("id") UUID id);
+    List<Alert> find(@Param("id") EntityId id);
 
     /**
      * 仅首次人工确认写入，已确认和已恢复均保持原事实。
@@ -103,7 +103,7 @@ public interface AlertQueryMapper {
     @Update("""
             UPDATE alerts SET status='ACKNOWLEDGED',acknowledged_at=#{now},acknowledged_by=#{actor} WHERE id=#{id} AND status='FIRING'
             """)
-    int acknowledge(@Param("id") UUID id, @Param("actor") UUID actor, @Param("now") Instant now);
+    int acknowledge(@Param("id") EntityId id, @Param("actor") EntityId actor, @Param("now") Instant now);
 
     /**
      * 通知必须同时属于当前用户及当前可见主机。
@@ -112,10 +112,10 @@ public interface AlertQueryMapper {
      * @return 命中的记录；无匹配时为空列表
      */
     @ConstructorArgs({
-        @Arg(column="id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
-        @Arg(column="event_id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
-        @Arg(column="host_id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
-        @Arg(column="alert_id", javaType=UUID.class, typeHandler=ObjectTypeHandler.class),
+        @Arg(column="id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
+        @Arg(column="event_id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
+        @Arg(column="host_id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
+        @Arg(column="alert_id", javaType=EntityId.class, typeHandler=EntityIdTypeHandler.class),
         @Arg(column="event_type", javaType=String.class),
         @Arg(column="occurred_at", javaType=Instant.class)
     })

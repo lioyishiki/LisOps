@@ -1,9 +1,9 @@
 package io.lisops.controlplane.metrics.dto;
 
+import io.lisops.contracts.EntityId;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.time.Instant;
-import java.util.UUID;
 
 /** 保存指标批准映射和预算的数据合同。 */
 public final class MetricRegistrationTypes {
@@ -19,7 +19,7 @@ public final class MetricRegistrationTypes {
      * @param deviceIdentity 真实且稳定的设备身份
      * @param filesystemBytes 测试文件系统明确容量，其余可空
      */
-    public record Register(@NotNull UUID agentId,@NotBlank String dimension,@NotBlank String alias,
+    public record Register(@NotNull EntityId agentId,@NotBlank String dimension,@NotBlank String alias,
                            @NotBlank String canonicalTarget,@NotBlank String deviceIdentity,Long filesystemBytes) {}
 
     /**

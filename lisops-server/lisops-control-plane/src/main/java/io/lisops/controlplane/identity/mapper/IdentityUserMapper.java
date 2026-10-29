@@ -1,10 +1,10 @@
 package io.lisops.controlplane.identity.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.identity.entity.IdentityUserEntity;
 import java.time.Instant;
 import java.util.List;
-import java.util.UUID;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -16,7 +16,7 @@ public interface IdentityUserMapper extends BaseMapper<IdentityUserEntity> {
      * @param userId 账户标识
      * @return 账户实体，未找到时为 null
      */
-    IdentityUserEntity findActive(@Param("userId") UUID userId);
+    IdentityUserEntity findActive(@Param("userId") EntityId userId);
 
     /**
      * 锁定登录目标，串行累计失败次数与账户锁定。
@@ -37,7 +37,7 @@ public interface IdentityUserMapper extends BaseMapper<IdentityUserEntity> {
      * @param userId 账户标识
      * @return 实际授权动作
      */
-    List<String> permissions(@Param("userId") UUID userId);
+    List<String> permissions(@Param("userId") EntityId userId);
 
     /**
      * 查询同代际内经直接或角色授权的有效主机。
@@ -45,7 +45,7 @@ public interface IdentityUserMapper extends BaseMapper<IdentityUserEntity> {
      * @param generation 恢复代际
      * @return 去重主机标识
      */
-    List<UUID> visibleHosts(@Param("userId") UUID userId, @Param("generation") String generation);
+    List<EntityId> visibleHosts(@Param("userId") EntityId userId, @Param("generation") String generation);
 
     /**
      * 在原账户快照计算的锁定期限下累计一次失败。
@@ -54,14 +54,14 @@ public interface IdentityUserMapper extends BaseMapper<IdentityUserEntity> {
      * @param now 服务端时间
      * @return 实际变更行数
      */
-    int recordFailedLogin(@Param("userId") UUID userId, @Param("lockedUntil") Instant lockedUntil, @Param("now") Instant now);
+    int recordFailedLogin(@Param("userId") EntityId userId, @Param("lockedUntil") Instant lockedUntil, @Param("now") Instant now);
 
     /**
      * 清理失败次数和锁定期限。
      * @param userId 账户标识
      * @return 实际变更行数
      */
-    int clearLoginFailures(@Param("userId") UUID userId);
+    int clearLoginFailures(@Param("userId") EntityId userId);
 
     /**
      * 串行化初始化和身份维护的跨账户不变量。
@@ -88,7 +88,7 @@ public interface IdentityUserMapper extends BaseMapper<IdentityUserEntity> {
      * @param enabled 目标启用状态
      * @return 实际变更行数
      */
-    int updateEnabled(@Param("userId") UUID userId, @Param("enabled") boolean enabled);
+    int updateEnabled(@Param("userId") EntityId userId, @Param("enabled") boolean enabled);
 
     /**
      * 重置摘要及锁定信息，推进认证与权限版本。
@@ -96,19 +96,19 @@ public interface IdentityUserMapper extends BaseMapper<IdentityUserEntity> {
      * @param passwordHash 已派生摘要
      * @return 实际变更行数
      */
-    int resetPassword(@Param("userId") UUID userId, @Param("passwordHash") String passwordHash);
+    int resetPassword(@Param("userId") EntityId userId, @Param("passwordHash") String passwordHash);
 
     /**
      * 逻辑删除账户并使现有认证和权限版本失效。
      * @param userId 账户标识
      * @return 实际变更行数
      */
-    int softDelete(@Param("userId") UUID userId);
+    int softDelete(@Param("userId") EntityId userId);
 
     /**
      * 在角色动作改变后推进所有角色成员的权限版本。
      * @param roleId 角色标识
      * @return 实际变更行数
      */
-    int advanceRoleMemberPermissions(@Param("roleId") UUID roleId);
+    int advanceRoleMemberPermissions(@Param("roleId") EntityId roleId);
 }

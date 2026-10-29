@@ -1,12 +1,12 @@
 package io.lisops.controlplane.metrics.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.metrics.repository.MetricReceiptRepository;
 import io.lisops.controlplane.metrics.service.MetricDimensionRegistry;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.metrics.MetricTypes;
 import java.time.Instant;
 import java.util.HashSet;
-import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
@@ -30,7 +30,7 @@ public class MetricQueryPolicy {
      * @return 已裁去最多五秒传输抖动的七天边界查询，不允许读取保留期外的值
      * @throws ApiException 请求超预算或存在无权系列
      */
-    public MetricTypes.Query validate(UUID hostId,MetricTypes.Query query) {
+    public MetricTypes.Query validate(EntityId hostId,MetricTypes.Query query) {
         if (query==null || query.agentId()==null || query.series()==null || query.series().isEmpty() || query.series().size()>20
                 || query.from()==null || query.to()==null || query.aggregation()==null || query.stepSeconds()<15 || query.stepSeconds()>3600) throw rejected("METRIC_QUERY_INVALID");
         Instant now=receipts.databaseNow();
@@ -67,7 +67,7 @@ public class MetricQueryPolicy {
      * @param agentId 明确绑定探针
      * @param series 固定目录系列
      */
-    public void validateSeries(UUID hostId,UUID agentId,MetricTypes.Series series) { registry.requireRegistered(hostId,agentId,series); }
+    public void validateSeries(EntityId hostId,EntityId agentId,MetricTypes.Series series) { registry.requireRegistered(hostId,agentId,series); }
 
     /**
      * 生成缩小查询范围的固定错误，不回显表达式。

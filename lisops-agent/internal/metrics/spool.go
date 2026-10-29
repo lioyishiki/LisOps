@@ -54,7 +54,7 @@ type spoolState struct {
 
 // Bind 固定缓冲所属可信身份，身份替换不能把旧点改绑到新的探针标签。
 func (spool *Spool) Bind(hostID, agentID string) error {
-	if !protocol.ValidUUID(hostID) || !protocol.ValidUUID(agentID) {
+	if !protocol.ValidEntityID(hostID) || !protocol.ValidEntityID(agentID) {
 		return errors.New("SPOOL_IDENTITY_INVALID")
 	}
 	spool.lock.Lock()
@@ -126,6 +126,9 @@ func OpenSpool(directory string) (*Spool, error) {
 			return nil, err
 		}
 	} else if err != nil || strictjson.Decode(encoded, &spool.state) != nil || !protocol.ValidUUID(spool.state.Generation) || spool.state.LossSeq > protocol.MaxSafeInteger || spool.state.MissingSummaries > protocol.MaxSafeInteger || spool.state.ReportedMissing > spool.state.MissingSummaries {
+		return nil, errors.New("SPOOL_STATE_INVALID")
+	}
+	if (spool.state.HostID != "" || spool.state.AgentID != "") && (!protocol.ValidEntityID(spool.state.HostID) || !protocol.ValidEntityID(spool.state.AgentID)) {
 		return nil, errors.New("SPOOL_STATE_INVALID")
 	}
 	if err := spool.restore(); err != nil {

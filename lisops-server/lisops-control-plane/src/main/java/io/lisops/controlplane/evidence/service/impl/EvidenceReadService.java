@@ -3,7 +3,9 @@ package io.lisops.controlplane.evidence.service.impl;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.util.RawValue;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.evidence.dto.EvidenceTypes;
+import io.lisops.controlplane.evidence.dto.StoredEvidence;
 import io.lisops.controlplane.evidence.integration.EvidenceObjectStore;
 import io.lisops.controlplane.evidence.repository.EvidenceRepository;
 import io.lisops.controlplane.evidence.validation.EvidenceDigest;
@@ -14,7 +16,6 @@ import io.minio.errors.MinioException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
-import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
@@ -44,7 +45,7 @@ public class EvidenceReadService {
      * @throws io.lisops.foundation.http.ApiException 当前证据读取动作或主机授权无效，或引用不存在、尚未就绪、已经到期
      * @throws org.springframework.dao.DataAccessException 读取当前授权或证据索引失败
      */
-    public EvidenceTypes.Metadata metadata(UUID id) { return authorized(id).metadata(); }
+    public EvidenceTypes.Metadata metadata(EntityId id) { return authorized(id).metadata(); }
 
     /**
      * 返回完整冻结对象的原始JSON，避免二次浮点编码使对外hash失去可复算性。
@@ -54,7 +55,7 @@ public class EvidenceReadService {
      * @throws org.springframework.dao.DataAccessException 读取当前授权或证据索引失败
      * @throws IllegalStateException 运行环境无法提供完整性校验所需的 SHA-256 算法
      */
-    public JsonNode content(UUID id) {
+    public JsonNode content(EntityId id) {
         var stored=authorized(id);
         try {
             byte[] content=objects.read(stored.objectKey());
@@ -72,7 +73,7 @@ public class EvidenceReadService {
      * @throws io.lisops.foundation.http.ApiException 当前证据读取动作或主机授权无效，或引用不存在、尚未就绪、已经到期
      * @throws org.springframework.dao.DataAccessException 读取当前授权或证据索引失败
      */
-    private EvidenceRepository.Stored authorized(UUID id) {
+    private StoredEvidence authorized(EntityId id) {
         access.requireAction("evidence:read"); var stored=repository.find(id); access.requireHost(stored.metadata().hostId()); return stored;
     }
 }

@@ -5,6 +5,7 @@ import io.lisops.foundation.health.HealthController;
 import io.lisops.foundation.health.ManagementAccessFilter;
 import io.lisops.foundation.health.ReadinessState;
 import io.lisops.foundation.http.ApiExceptionHandler;
+import io.lisops.foundation.http.EntityIdWebConfiguration;
 import io.lisops.foundation.http.FoundationTestController;
 import io.lisops.foundation.http.IdentityController;
 import io.lisops.foundation.http.RuntimeIdentityLog;
@@ -25,6 +26,7 @@ import org.springframework.context.annotation.Import;
         ManagementAccessFilter.class,
         ReadinessState.class,
         ApiExceptionHandler.class,
+        EntityIdWebConfiguration.class,
         FoundationTestController.class,
         IdentityController.class,
         RuntimeIdentityLog.class,

@@ -1,31 +1,40 @@
 package io.lisops.controlplane.agents.repository;
 
-import io.lisops.controlplane.agents.dto.AgentTypes;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.agents.dto.AgentRegistrationInsert;
 import io.lisops.controlplane.agents.dto.AgentTypes.Filter;
-import io.lisops.controlplane.agents.validation.AgentQueryPolicy;
-import io.lisops.foundation.http.ApiException;
+import io.lisops.controlplane.agents.dto.AgentTypes;
 import io.lisops.controlplane.agents.entity.AgentEntity;
 import io.lisops.controlplane.agents.mapper.AgentMapper;
+import io.lisops.controlplane.agents.validation.AgentQueryPolicy;
+import io.lisops.foundation.http.ApiException;
+import io.lisops.foundation.persistence.id.SnowflakeIds;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Repository;
 
 /** 持久化探针公开资料、凭据摘要和连接身份，隔离敏感数据投影。 */
 @Repository
 public class AgentRepository {
+    private final SnowflakeIds ids;
     private final AgentMapper mapper;
 
     /**
      * 注入探针身份映射，用于条件持久化与公开投影。
      *
      * @param mapper 探针身份持久化映射
+     * @param ids 官方协调的实体雪花发号器
      */
-    public AgentRepository(AgentMapper mapper) { this.mapper = mapper; }
+    public AgentRepository(AgentMapper mapper,SnowflakeIds ids) { this.ids=ids; this.mapper = mapper; }
+
+    /**
+     * 为本仓储的新实体申请官方协调雪花身份，算法与节点租约由 CosId 负责。
+     * @return 正 long 范围的雪花实体身份
+     */
+    public EntityId newIdentity() { return new EntityId(ids.generate()); }
 
     /**
      * 承载仅供内部认证与连接校验使用的探针敏感身份快照。
@@ -57,7 +66,7 @@ public class AgentRepository {
      * @param generation 目标身份或证明绑定的恢复代际
      * @param capabilities 平台当前策略允许启用的有效探针能力集合
      */
-    public record NewAgent(UUID id, UUID bindingId, AgentTypes.Registration registration, String digest, String generation,
+    public record NewAgent(EntityId id, EntityId bindingId, AgentTypes.Registration registration, String digest, String generation,
                            List<String> capabilities) {
         /**
          * 仅输出安全标识与脱敏占位，避免秘密被默认日志或调试文本泄露。
@@ -89,7 +98,7 @@ public class AgentRepository {
      * @return 包含摘要、凭据版本和连接栅栏的内部探针身份快照
      * @throws ApiException 探针不存在，或其关联主机已经删除
      */
-    public Secret secret(UUID id) {
+    public Secret secret(EntityId id) {
         var agent=mapper.lockActive(id);
         if (agent==null) throw missing();
         return secret(agent);
@@ -102,7 +111,7 @@ public class AgentRepository {
      * @return 不含凭据秘密的当前探针资料及平台在线状态
      * @throws ApiException 目标探针不存在
      */
-    public AgentTypes.Agent find(UUID id) {
+    public AgentTypes.Agent find(EntityId id) {
         var agent=mapper.findActive(id);
         if (agent==null) throw missing();
         return agent(agent);
@@ -115,7 +124,7 @@ public class AgentRepository {
      * @param hosts 本次查询明确授权的主机标识集合；空集不匹配任何探针
      * @return 当前用户可见探针的当前页、过滤总数与分页边界
      */
-    public AgentTypes.Page page(Filter filter, Set<UUID> hosts) {
+    public AgentTypes.Page page(Filter filter, Set<EntityId> hosts) {
         if (hosts.isEmpty()) return new AgentTypes.Page(List.of(),0,filter.page(),filter.size());
         long total=mapper.countVisible(filter,hosts);
         String sorting=AgentQueryPolicy.sortColumn(filter.sort())+" "+filter.direction();
@@ -129,14 +138,14 @@ public class AgentRepository {
      * @param id 目标探针的唯一标识
      * @param name 探针显示名称，服务端按 Unicode 码点限制长度
      */
-    public void rename(UUID id, String name) { mapper.rename(id,name.strip()); }
+    public void rename(EntityId id, String name) { mapper.rename(id,name.strip()); }
     /**
      * 替换凭据摘要并递增版本，同时将未撤销探针置为离线。
      *
      * @param id 目标探针的唯一标识
      * @param digest 持久化的凭据 SHA-256 摘要，不是凭据明文
      */
-    public void rotate(UUID id, String digest) {
+    public void rotate(EntityId id, String digest) {
         mapper.rotate(id,digest);
     }
     /**
@@ -145,7 +154,7 @@ public class AgentRepository {
      * @param id 目标探针的唯一标识
      * @param now 平台用于时限判断与持久化的当前时刻
      */
-    public void revoke(UUID id, Instant now) {
+    public void revoke(EntityId id, Instant now) {
         mapper.revoke(id,now);
     }
     /**

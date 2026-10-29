@@ -3,8 +3,8 @@ package io.lisops.controlplane.identity.entity;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import io.lisops.contracts.EntityId;
 import java.time.Instant;
-import java.util.UUID;
 
 /**
  * 映射账户权威状态，插入时以 null 保留数据库默认值，日志不输出密码摘要。
@@ -23,7 +23,7 @@ import java.util.UUID;
  * @param updatedAt 最近变更时间
  */
 @TableName("iam_users")
-public record IdentityUserEntity(@TableId(type = IdType.INPUT) UUID id, String username, String passwordHash,
+public record IdentityUserEntity(@TableId(type = IdType.INPUT) EntityId id, String username, String passwordHash,
         Boolean enabled, Long permissionVersion, Long authenticationVersion, String recoveryGeneration,
         Integer loginFailures, Instant lockedUntil, Instant deletedAt, Instant createdAt, Instant updatedAt) {
     /**

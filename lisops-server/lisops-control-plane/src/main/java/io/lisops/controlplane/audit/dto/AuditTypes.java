@@ -1,7 +1,7 @@
 package io.lisops.controlplane.audit.dto;
 
+import io.lisops.contracts.EntityId;
 import java.util.List;
-import java.util.UUID;
 
 /** 保存审计分页与失败变更的数据合同。 */
 public final class AuditTypes {
@@ -25,5 +25,5 @@ public final class AuditTypes {
      * @param action 固定业务动作
      * @param outcome DENIED 或 FAILURE
      */
-    public record FailedChange(UUID actorId,UUID hostId,String action,String outcome) {}
+    public record FailedChange(EntityId actorId,EntityId hostId,String action,String outcome) {}
 }

@@ -1,8 +1,8 @@
 package io.lisops.controlplane.registration.validation;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.foundation.http.ApiException;
 import java.util.Base64;
-import java.util.UUID;
 import org.springframework.http.HttpStatus;
 
 /** 在查询数据库前严格解析注册凭证的规范编码。 */
@@ -11,7 +11,7 @@ public final class RegistrationCredentialParser {
     private RegistrationCredentialParser() {}
 
     /**
-     * 在任何数据库查询前严格校验总长、前缀、规范 UUID 与随机材料编码。
+     * 在任何数据库查询前严格校验总长、前缀、规范十进制实体标识与随机材料编码。
      *
      * @param credential 需要规范解析的一次性注册凭证明文
      * @return 严格规范解析的凭证标识、恢复代际与秘密片段
@@ -19,13 +19,12 @@ public final class RegistrationCredentialParser {
      */
     public static Parsed parse(String credential) {
         // 空值、畸形、超长和非规范编码都须在任何数据库查询前拒绝。
-        if (credential == null || credential.length() != 132) throw invalid();
+        if (credential == null || (credential.length() < 97 || credential.length() > 115)) throw invalid();
         String[] segments = credential.split("\\.", -1);
-        if (segments.length != 4 || !"lisreg1".equals(segments[0])
+        if (segments.length != 4 || !"lisreg2".equals(segments[0])
                 || !canonicalEntropy(segments[1]) || !canonicalEntropy(segments[3])) throw invalid();
         try {
-            UUID id = UUID.fromString(segments[2]);
-            if (!id.toString().equals(segments[2])) throw invalid();
+            EntityId id = EntityId.parse(segments[2]);
             return new Parsed(id, segments[1], segments[3]);
         } catch (IllegalArgumentException malformed) {
             throw invalid();
@@ -60,7 +59,7 @@ public final class RegistrationCredentialParser {
      * @param recoveryGeneration 该身份或连接绑定的恢复代际
      * @param secret 只在本次签发响应公开的高熵凭据秘密
      */
-    public record Parsed(UUID id, String recoveryGeneration, String secret) {
+    public record Parsed(EntityId id, String recoveryGeneration, String secret) {
         /**
          * 仅输出安全标识与脱敏占位，避免秘密被默认日志或调试文本泄露。
          *

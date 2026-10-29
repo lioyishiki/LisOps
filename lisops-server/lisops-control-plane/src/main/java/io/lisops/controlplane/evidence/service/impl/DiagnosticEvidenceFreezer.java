@@ -1,5 +1,6 @@
 package io.lisops.controlplane.evidence.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.evidence.dto.DiagnosticSource;
 import io.lisops.controlplane.evidence.dto.EvidenceTypes;
 import io.lisops.controlplane.evidence.mapper.EvidenceAuthorizationMapper;
@@ -38,7 +39,7 @@ public class DiagnosticEvidenceFreezer {
      * @throws ApiException 当前会话、证据读取动作或目标主机授权无效
      * @throws DataAccessException 读取实时授权、权限版本或提交证据索引失败
      */
-    public void requireAccess(UUID hostId) { access.requireAction("evidence:read"); access.requireHost(hostId); }
+    public void requireAccess(EntityId hostId) { access.requireAction("evidence:read"); access.requireHost(hostId); }
 
     /**
      * 完成真实读取后冻结来源和引用，不接受HTTP伪造的证据内容。

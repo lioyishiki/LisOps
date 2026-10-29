@@ -1,7 +1,7 @@
 package io.lisops.controlplane.alerts.dto;
 
+import io.lisops.contracts.EntityId;
 import java.util.Set;
-import java.util.UUID;
 
 /**
  * 冻结用户与主机双重约束的通知分页参数。
@@ -11,4 +11,4 @@ import java.util.UUID;
  * @param size 页大小
  * @param offset 页偏移
  */
-public record AlertNotificationQuery(UUID userId, Set<UUID> hosts, int size, long offset) {}
+public record AlertNotificationQuery(EntityId userId, Set<EntityId> hosts, int size, long offset) {}

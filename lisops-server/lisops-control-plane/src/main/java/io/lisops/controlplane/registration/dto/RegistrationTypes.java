@@ -1,7 +1,7 @@
 package io.lisops.controlplane.registration.dto;
 
+import io.lisops.contracts.EntityId;
 import java.util.List;
-import java.util.UUID;
 
 /** 保存注册凭证生命周期的数据合同。 */
 public final class RegistrationTypes {
@@ -15,7 +15,7 @@ public final class RegistrationTypes {
      * @param hostId 目标主机资产的唯一标识
      * @param recoveryGeneration 该身份或连接绑定的恢复代际
      */
-    public record Binding(UUID id, UUID hostId, String recoveryGeneration) {}
+    public record Binding(EntityId id, EntityId hostId, String recoveryGeneration) {}
 
     /**
      * 仅在签发响应携带一次性明文，文本输出须隐藏秘密。

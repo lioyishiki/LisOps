@@ -45,7 +45,7 @@ $env:GOTOOLCHAIN='local'
 | --- | --- |
 | `registrationUrl` | HTTPS 完整注册地址，路径必须为 `/agent/v1/register`。 |
 | `gatewayUrl` | WSS 完整连接地址，路径必须为 `/agent/v1/connect`。 |
-| `hostId`、`name` | 已授权主机的规范小写 UUID 与显示名称；非规范 UUID 会被明确拒绝。 |
+| `hostId`、`name` | 已授权主机的正 int64 十进制字符串与显示名称；前导零、浮点数、UUID 和越界 ID 会被拒绝。 |
 | `identityFile` | 独立身份的持久化文件，父目录需预先创建。 |
 | `bootstrapTokenFile` | 初次注册读取的一次性凭证文件。已有身份时不再读取。 |
 | `caFile` | 可选 PEM CA 文件；空字符串使用系统信任库。 |
@@ -55,6 +55,8 @@ $env:GOTOOLCHAIN='local'
 | `logSources` | 有限 `{sourceId,directory,file}`，每个 source 绑定自定义目录中的单个固定文件；默认空数组。 |
 
 `bootstrapTokenFile` 仅保存平台签发的完整凭证原文。先保护空文件和父目录，再写入凭证；不把凭证放进配置、命令行、URL 或日志。Linux 文件归运行账户所有，权限为 `0600` 或更严格。Windows 用同一运行账户执行 `tools/protect-secret-windows.ps1 -Path <空凭证文件路径>`，ACL 仅保留当前账户、Administrators 与 SYSTEM，然后安全写入凭证。
+
+当前版本使用雪花实体身份及 `lisreg2`、`lisagent2` 凭据。服务端应启用未写业务数据的新 schema；含业务记录的旧 schema 会被迁移明确拒绝，原数据不会自动删除。探针须使用平台新签发的身份与独立缓冲目录。主机、探针和用户 ID 在数据库使用 `bigint`，接口始终以十进制字符串传输；sampleId、spoolGeneration 与证据 correlationId 继续使用随机 UUID。
 
 ```sh
 ./lisops-agent -version

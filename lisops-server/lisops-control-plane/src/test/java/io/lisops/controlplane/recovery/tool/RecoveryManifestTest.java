@@ -73,12 +73,12 @@ class RecoveryManifestTest {
             withRole.withArray("roles").addObject().put("code", "READER").put("evidenceSha256", "a".repeat(64)).putArray("actions").add("host:read");
             assertThatThrownBy(() -> RecoveryManifest.validate(withRole, null, CLOCK)).isInstanceOf(IllegalArgumentException.class);
             ObjectNode withAccount = valid.deepCopy();
-            withAccount.withArray("accounts").addObject().put("userId", UUID.randomUUID().toString()).put("enabled", true)
+            withAccount.withArray("accounts").addObject().put("userId", "9007199254740993").put("enabled", true)
                     .put("evidenceSha256", "a".repeat(64)).putArray("roleCodes");
             assertThatThrownBy(() -> RecoveryManifest.validate(withAccount, null, CLOCK)).isInstanceOf(IllegalArgumentException.class);
             ObjectNode withGrant = valid.deepCopy();
-            withGrant.withArray("hostGrants").addObject().put("grantId", UUID.randomUUID().toString())
-                    .put("hostId", UUID.randomUUID().toString()).put("roleId", UUID.randomUUID().toString()).put("evidenceSha256", "a".repeat(64));
+            withGrant.withArray("hostGrants").addObject().put("grantId", "9007199254740994")
+                    .put("hostId", "9007199254740995").put("roleId", "9007199254740996").put("evidenceSha256", "a".repeat(64));
             assertThatThrownBy(() -> RecoveryManifest.validate(withGrant, null, CLOCK)).isInstanceOf(IllegalArgumentException.class);
         }
     }

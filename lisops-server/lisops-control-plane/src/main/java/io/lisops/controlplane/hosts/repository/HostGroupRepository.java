@@ -1,12 +1,12 @@
 package io.lisops.controlplane.hosts.repository;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.hosts.dto.HostTypes;
 import io.lisops.controlplane.hosts.entity.HostGroupEntity;
 import io.lisops.controlplane.hosts.mapper.HostGroupMapper;
 import io.lisops.controlplane.hosts.validation.HostValidation;
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
 import org.springframework.stereotype.Repository;
 
 /** 持久化分组元数据，以行锁和版本条件保护分组成员关系。 */
@@ -27,7 +27,7 @@ public class HostGroupRepository {
      * @param visibleHosts 当前身份可见主机集合
      * @return 全部分组及可见成员数
      */
-    public List<HostTypes.Group> list(Set<UUID> visibleHosts) {
+    public List<HostTypes.Group> list(Set<EntityId> visibleHosts) {
         return mapper.listVisible(visibleHosts).stream().map(HostGroupRepository::view).toList();
     }
 
@@ -39,7 +39,7 @@ public class HostGroupRepository {
      * @return 分组公开资料与可见成员数
      * @throws io.lisops.foundation.http.ApiException 分组不存在
      */
-    public HostTypes.Group find(UUID groupId, Set<UUID> visibleHosts) {
+    public HostTypes.Group find(EntityId groupId, Set<EntityId> visibleHosts) {
         HostGroupEntity group = mapper.findVisible(groupId, visibleHosts);
         if (group == null) throw HostValidation.missing();
         return view(group);
@@ -51,7 +51,7 @@ public class HostGroupRepository {
      * @param groupId 必须存在的分组标识
      * @throws io.lisops.foundation.http.ApiException 分组不存在
      */
-    public void lock(UUID groupId) {
+    public void lock(EntityId groupId) {
         if (mapper.lockGroup(groupId) == null) throw HostValidation.missing();
     }
 
@@ -61,7 +61,7 @@ public class HostGroupRepository {
      * @param groupId 新分组标识
      * @param name 保存时去除两端空白的分组名称
      */
-    public void insert(UUID groupId, String name) {
+    public void insert(EntityId groupId, String name) {
         mapper.insert(new HostGroupEntity(groupId, name.strip(), null, null, null, null));
     }
 
@@ -72,7 +72,7 @@ public class HostGroupRepository {
      * @param request 新名称与调用方预期版本
      * @throws io.lisops.foundation.http.ApiException 分组不存在或版本已经变化
      */
-    public void update(UUID groupId, HostTypes.GroupUpdate request) {
+    public void update(EntityId groupId, HostTypes.GroupUpdate request) {
         var group = new HostGroupEntity(groupId, request.name().strip(), null, request.version(), null, null);
         if (mapper.updateVersioned(group) != 1) throw HostValidation.conflict();
     }
@@ -84,7 +84,7 @@ public class HostGroupRepository {
      * @param version 调用方预期版本
      * @throws io.lisops.foundation.http.ApiException 分组非空、不存在或版本已经变化
      */
-    public void delete(UUID groupId, long version) {
+    public void delete(EntityId groupId, long version) {
         if (mapper.countActiveMembers(groupId) != 0) throw HostValidation.conflict();
         if (mapper.deleteVersioned(groupId, version) != 1) throw HostValidation.conflict();
     }

@@ -8,8 +8,8 @@
             <arg column="canonical_labels" javaType="java.lang.String"/>
             <arg column="collected_at" javaType="java.lang.Long"/>
             <arg column="content_hash" javaType="java.lang.String"/>
-            <arg column="host_id" javaType="java.util.UUID"/>
-            <arg column="agent_id" javaType="java.util.UUID"/>
+            <arg column="host_id" javaType="io.lisops.contracts.EntityId"/>
+            <arg column="agent_id" javaType="io.lisops.contracts.EntityId"/>
             <arg column="recovery_generation" javaType="java.lang.String"/>
             <arg column="credential_version" javaType="java.lang.Long"/>
             <arg column="first_received_at" javaType="java.time.Instant"/>
@@ -101,8 +101,22 @@
     <select id="cleanupCandidates" resultMap="receipt">
         SELECT k.*,r.*,clock_timestamp() AS db_now FROM metric_point_keys k JOIN metric_receipts r USING(point_key,first_received_at) WHERE r.status&lt;&gt;'PENDING' AND clock_timestamp()&gt;=greatest(r.protect_until,r.terminal_at) ORDER BY r.protect_until,k.point_key LIMIT 1000 FOR UPDATE OF k,r SKIP LOCKED
     </select>
+    <delete id="deleteAssociations">
+        DELETE FROM metric_sample_associations WHERE point_key=#{pointKey}
+    </delete>
+    <delete id="deleteReceipt">
+        DELETE FROM metric_receipts WHERE point_key=#{pointKey} AND first_received_at=#{received}
+    </delete>
     <delete id="cleanupDiscardSummaries">
-        DELETE FROM metric_discard_summaries WHERE (agent_id,spool_generation,loss_seq) IN (SELECT agent_id,spool_generation,loss_seq FROM metric_discard_summaries WHERE expires_at&lt;=clock_timestamp() ORDER BY expires_at,agent_id,loss_seq LIMIT 200)
+        WITH expired AS MATERIALIZED (
+            SELECT agent_id,spool_generation,loss_seq FROM metric_discard_summaries
+            WHERE expires_at&lt;=clock_timestamp() ORDER BY expires_at,agent_id,loss_seq LIMIT 200 FOR UPDATE SKIP LOCKED
+        ), removed_points AS (
+            DELETE FROM metric_discard_points p USING expired e
+            WHERE p.agent_id=e.agent_id AND p.spool_generation=e.spool_generation AND p.loss_seq=e.loss_seq
+        )
+        DELETE FROM metric_discard_summaries s USING expired e
+        WHERE s.agent_id=e.agent_id AND s.spool_generation=e.spool_generation AND s.loss_seq=e.loss_seq
     </delete>
     <delete id="cleanupTerminalAudits">
         DELETE FROM metric_terminal_audits WHERE (agent_id,audit_minute,reason,status,storage_outcome) IN (SELECT agent_id,audit_minute,reason,status,storage_outcome FROM metric_terminal_audits WHERE expires_at&lt;=clock_timestamp() ORDER BY expires_at,agent_id,audit_minute LIMIT 200)
@@ -114,7 +128,14 @@
         DELETE FROM metric_loss_generation_history WHERE (agent_id,spool_generation) IN (SELECT agent_id,spool_generation FROM metric_loss_generation_history WHERE retired_at&lt;clock_timestamp()-interval '7 days' ORDER BY retired_at,agent_id LIMIT 200)
     </delete>
     <delete id="cleanupSeries">
-        DELETE FROM metric_series_registry WHERE series_key IN (SELECT s.series_key FROM metric_series_registry s WHERE retain_until&lt;=clock_timestamp() AND NOT EXISTS (SELECT 1 FROM metric_point_keys k WHERE k.series_key=s.series_key) ORDER BY retain_until,series_key LIMIT 200)
+        WITH expired AS MATERIALIZED (
+            SELECT s.series_key FROM metric_series_registry s WHERE retain_until&lt;=clock_timestamp()
+                AND NOT EXISTS (SELECT 1 FROM metric_point_keys k WHERE k.series_key=s.series_key)
+            ORDER BY retain_until,series_key LIMIT 200 FOR UPDATE SKIP LOCKED
+        ), removed_availability AS (
+            DELETE FROM metric_availability a USING expired e WHERE a.series_key=e.series_key
+        )
+        DELETE FROM metric_series_registry s USING expired e WHERE s.series_key=e.series_key
     </delete>
     <select id="dropEmptyPartitions" resultType="int">
         SELECT drop_expired_metric_receipt_partitions()

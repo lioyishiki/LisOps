@@ -5,12 +5,12 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.audit.repository.AuditRepository;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.StreamSupport;
 import org.springframework.dao.DataAccessException;
@@ -20,8 +20,8 @@ import org.springframework.web.util.ContentCachingRequestWrapper;
 /** 将有限写路由解析成实际失败目标，仅提取标识符，不保留任何业务原文。 */
 @Component
 public final class HostOperationFailureTargets {
-    private static final Pattern HOST=Pattern.compile("/api/v1/hosts/([a-fA-F0-9-]{36})(/metrics/registrations)?");
-    private static final Pattern RULE=Pattern.compile("/api/v1/alert-rules/([a-fA-F0-9-]{36})");
+    private static final Pattern HOST=Pattern.compile("/api/v1/hosts/([1-9][0-9]{0,18})(/metrics/registrations)?");
+    private static final Pattern RULE=Pattern.compile("/api/v1/alert-rules/([1-9][0-9]{0,18})");
     private final AuditRepository repository;
     private final ObjectMapper json;
 
@@ -63,10 +63,10 @@ public final class HostOperationFailureTargets {
         if (rule.matches()) return ruleTarget(request.getMethod(),rule.group(1));
         JsonNode body=body(request);
         if (path.equals("/api/v1/alert-rules") && request.getMethod().equals("POST"))
-            return new Target("alert-rule:create",ids(List.of(body.path("hostId").asText())));
+            return new Target("alert-rule:create",ids(List.of(idText(body.path("hostId")))));
         if (path.equals("/api/v1/hosts/batch-group") && body.path("hosts").isArray() && body.path("hosts").size()<=100)
             return new Target("host:assign-group",ids(StreamSupport.stream(body.path("hosts").spliterator(),false)
-                    .map(entry->entry.path("id").asText()).toList()));
+                    .map(entry->idText(entry.path("id"))).toList()));
         return new Target("host:update",List.of());
     }
 
@@ -115,13 +115,30 @@ public final class HostOperationFailureTargets {
     }
 
     /**
-     * UUID解析只保留合法标识，重复主机仅记录一次失败。
+     * 十进制解析只保留合法实体标识，重复主机仅记录一次失败。
      * @param candidates 请求中的有限标识文本
-     * @return 标准UUID集合
+     * @return 通过规范格式及 long 上界检查的实体集合
      */
-    private static List<UUID> ids(List<String> candidates) {
-        return candidates.stream().filter(candidate->candidate.matches("[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}"))
-                .map(UUID::fromString).distinct().toList();
+    private static List<EntityId> ids(List<String> candidates) {
+        return candidates.stream().map(HostOperationFailureTargets::entityId)
+                .filter(java.util.Objects::nonNull).distinct().toList();
+    }
+
+    /**
+     * 非字符串 JSON 身份没有合法实体归属，不能从数值的文本投影推断目标。
+     * @param node 请求正文中的身份字段
+     * @return 原始字符串；其他 JSON 类型返回空文本，随后按非法身份拒绝归属
+     */
+    private static String idText(JsonNode node) { return node.isTextual() ? node.textValue() : ""; }
+
+    /**
+     * 无效或溢出的目标不产生主机事实，标准 HTTP 失败审计仍由外层记录。
+     * @param candidate 待解释的原始身份字符串
+     * @return 合法实体身份；格式错误或超出 long 上界时返回 null
+     */
+    private static EntityId entityId(String candidate) {
+        try { return EntityId.parse(candidate); }
+        catch (IllegalArgumentException invalid) { return null; }
     }
 
     /**
@@ -129,5 +146,5 @@ public final class HostOperationFailureTargets {
      * @param action 允许的业务动作
      * @param hosts 已解析目标，存在性仍由事务写入核验
      */
-    public record Target(String action,List<UUID> hosts) {}
+    public record Target(String action,List<EntityId> hosts) {}
 }

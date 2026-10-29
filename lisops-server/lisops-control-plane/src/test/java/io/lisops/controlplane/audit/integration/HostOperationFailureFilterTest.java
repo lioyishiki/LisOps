@@ -1,12 +1,12 @@
 package io.lisops.controlplane.audit.integration;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.audit.dto.AuditTypes;
 import io.lisops.controlplane.audit.repository.AuditRepository;
 import io.lisops.controlplane.audit.service.HostOperationChangeWriter;
 import jakarta.servlet.FilterChain;
 import java.nio.charset.StandardCharsets;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -18,8 +18,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
 
 /** 覆盖真实过滤链的主体、写路由、未读请求体和结果边界，防止伪造成功变更。 */
 class HostOperationFailureFilterTest {
-    private final UUID actor=UUID.fromString("11111111-1111-4111-8111-111111111111");
-    private final UUID host=UUID.fromString("22222222-2222-4222-8222-222222222222");
+    private final EntityId actor=EntityId.parse("9007199254742008");
+    private final EntityId host=EntityId.parse("9007199254742009");
     private final AuditRepository repository=mock(AuditRepository.class);
     private final HostOperationChangeWriter changes=mock(HostOperationChangeWriter.class);
     private final HostOperationFailureFilter filter=new HostOperationFailureFilter(new HostOperationFailureTargets(repository,new ObjectMapper()),changes);
@@ -59,6 +59,16 @@ class HostOperationFailureFilterTest {
     @Test void malformedRuleBodiesCannotFabricateHostChanges() throws Exception {
         for (String body:new String[]{" ","null","{\"hostId\":\""+host+"\",\"hostId\":\""+actor+"\"}"})
             filter.doFilter(request("POST","/api/v1/alert-rules",body),new MockHttpServletResponse(),failure(400));
+        verifyNoInteractions(changes);
+    }
+
+    /** 实体上界、非规范格式和数值 JSON 都不能被失败追踪误认成真实主机。 */
+    @Test void invalidDecimalIdentitiesCannotFabricateHostChanges() throws Exception {
+        for (String invalid : new String[]{"0", "01", "9223372036854775808", "11111111-1111-4111-8111-111111111111"}) {
+            filter.doFilter(request("PUT", "/api/v1/hosts/" + invalid, "{}"), new MockHttpServletResponse(), failure(400));
+            filter.doFilter(request("POST", "/api/v1/alert-rules", "{\"hostId\":\"" + invalid + "\"}"), new MockHttpServletResponse(), failure(400));
+        }
+        filter.doFilter(request("POST", "/api/v1/alert-rules", "{\"hostId\":" + host + "}"), new MockHttpServletResponse(), failure(400));
         verifyNoInteractions(changes);
     }
 

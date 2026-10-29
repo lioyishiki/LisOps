@@ -1,5 +1,6 @@
 package io.lisops.controlplane.alerts.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.alerts.dto.AlertTypes;
 import io.lisops.controlplane.alerts.repository.AlertRuleRepository;
 import io.lisops.controlplane.alerts.service.AlertRuleService;
@@ -10,7 +11,6 @@ import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.metrics.MetricTypes;
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,7 +41,7 @@ public class AlertRuleServiceImpl implements AlertRuleService {
      * @throws IllegalStateException 持久化规则内容损坏，或规则及变更字段无法编码
      */
     @Transactional(readOnly=true)
-    public List<AlertTypes.Rule> list(UUID hostId) {
+    public List<AlertTypes.Rule> list(EntityId hostId) {
         access.requireAction("alert:read");
         if (hostId!=null) { access.requireHost(hostId); return rules.list(Set.of(hostId)); }
         return rules.list(access.visibleHostIds());
@@ -56,7 +56,7 @@ public class AlertRuleServiceImpl implements AlertRuleService {
      */
     @Transactional
     public AlertTypes.Rule create(AlertTypes.RuleRequest request) {
-        validate(request); UUID id=UUID.randomUUID(); rules.insert(id,request);
+        validate(request); EntityId id=rules.newIdentity(); rules.insert(id,request);
         changes.record(request.hostId(),"alert-rule:create",id,java.util.Map.of("ruleId",id.toString()));
         return rules.find(id);
     }
@@ -70,7 +70,7 @@ public class AlertRuleServiceImpl implements AlertRuleService {
      * @throws IllegalStateException 持久化规则内容损坏，或规则及变更字段无法编码
      */
     @Transactional
-    public AlertTypes.Rule update(UUID id,AlertTypes.RuleRequest request) {
+    public AlertTypes.Rule update(EntityId id,AlertTypes.RuleRequest request) {
         validate(request); var current=rules.find(id).configuration(); access.requireHost(current.hostId());
         if (!current.hostId().equals(request.hostId()) || !current.agentId().equals(request.agentId())
                 || !current.metric().equals(request.metric()) || !current.dimensions().equals(request.dimensions())) throw invalid();
@@ -87,7 +87,7 @@ public class AlertRuleServiceImpl implements AlertRuleService {
      * @throws IllegalStateException 持久化规则内容损坏，或规则及变更字段无法编码
      */
     @Transactional
-    public void delete(UUID id,long version) {
+    public void delete(EntityId id,long version) {
         access.requireAction("alert:write"); var rule=rules.find(id); access.requireHost(rule.configuration().hostId());
         rules.delete(id,version); changes.record(rule.configuration().hostId(),"alert-rule:delete",id,java.util.Map.of("ruleId",id.toString()));
     }

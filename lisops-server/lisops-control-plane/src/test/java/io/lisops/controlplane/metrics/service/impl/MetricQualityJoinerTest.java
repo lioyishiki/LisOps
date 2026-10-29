@@ -1,10 +1,10 @@
 package io.lisops.controlplane.metrics.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.metrics.dto.MetricPointTypes;
 import io.lisops.controlplane.metrics.dto.MetricQueryTypes;
 import io.lisops.controlplane.metrics.integration.VmMetricsClient;
 import io.lisops.controlplane.metrics.repository.MetricReceiptRepository;
-import io.lisops.controlplane.metrics.service.MetricQueryService;
 import io.lisops.controlplane.metrics.validation.MetricPointIdentity;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.metrics.MetricTypes;
@@ -12,16 +12,16 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** 验证先确认过滤、再去重、最后聚合和延迟质量规则。 */
 class MetricQualityJoinerTest {
     private final MetricTypes.Series series=new MetricTypes.Series("lisops_host_cpu_utilization_percent_v1",Map.of());
-    private final UUID host=UUID.randomUUID();
-    private final UUID agent=UUID.randomUUID();
+    private final EntityId host=nextId();
+    private final EntityId agent=nextId();
     private final Instant first=Instant.parse("2026-10-27T00:00:00Z");
     private final MetricPointTypes.SeriesKey canonical=MetricPointIdentity.series(host,agent,series);
 

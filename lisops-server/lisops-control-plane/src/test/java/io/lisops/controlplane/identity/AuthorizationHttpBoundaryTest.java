@@ -1,5 +1,6 @@
 package io.lisops.controlplane.identity;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.identity.configuration.AuthorizationConfiguration;
 import io.lisops.controlplane.identity.controller.AuthenticationController;
 import io.lisops.controlplane.identity.controller.IdentityManagementController;
@@ -52,6 +53,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.servlet.DispatcherServlet;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -62,7 +64,7 @@ class AuthorizationHttpBoundaryTest {
     private static final String ORIGIN = "http://localhost:5173";
     private static final String SERVICE_TOKEN = "s".repeat(32);
     private static final String COOKIE_TOKEN = "t".repeat(43);
-    private static final UUID USER = UUID.randomUUID();
+    private static final EntityId USER = nextId();
     private static final UUID SESSION = UUID.randomUUID();
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private AnnotationConfigServletWebServerApplicationContext context;
@@ -168,6 +170,49 @@ class AuthorizationHttpBoundaryTest {
         verifyNoInteractions(access, sessions);
     }
 
+    /** 超过 2^53 的路径与 JSON 角色身份经实际 MVC 绑定和响应序列化后保持每一位。 */
+    @Test void decimalEntityIdsRemainExactAcrossRealHttpRequestsAndResponses() throws Exception {
+        var identities = context.getBean(IdentityManagementService.class);
+        EntityId userId = EntityId.parse("9007199254740993");
+        EntityId roleId = EntityId.parse("9223372036854775807");
+        var change = new IdentityDtos.UpdateUser(true, Set.of(roleId));
+        when(identities.updateUser(userId, change)).thenReturn(new IdentityDtos.UserView(userId, "precision", true,
+                Set.of(roleId), 0, java.time.Instant.parse("2026-01-01T00:00:00Z")));
+        HttpResponse<String> response = updateUser(userId.toString(), "\"" + roleId + "\"");
+        assertStatus(200, response);
+        var user = new com.fasterxml.jackson.databind.ObjectMapper().readTree(response.body()).path("data");
+        assertTrue(user.path("id").isTextual());
+        assertEquals(userId.toString(), user.path("id").textValue());
+        assertEquals(roleId.toString(), user.path("roleIds").get(0).textValue());
+        assertTrue(user.path("permissionVersion").isIntegralNumber());
+        verify(identities).updateUser(userId, change);
+    }
+
+    /** 非规范、溢出和数值身份在 HTTP 参数或 JSON 边界拒绝，业务写入不能被调用。 */
+    @Test void invalidEntityIdsNeverReachIdentityMutation() throws Exception {
+        var identities = context.getBean(IdentityManagementService.class);
+        clearInvocations(identities);
+        for (String invalid : List.of("0", "01", "-1", "1e3", "9223372036854775808", "11111111-1111-4111-8111-111111111111")) {
+            assertStatus(400, updateUser(invalid, "\"1\""));
+            assertStatus(400, updateUser("1", "\"" + invalid + "\""));
+        }
+        assertStatus(400, updateUser("1", "9007199254740993"));
+        verifyNoInteractions(identities);
+    }
+
+    /**
+     * 通过既有浏览器证明发送实体更新正文，使验证覆盖真实 MVC 和 Jackson。
+     * @param userId 路径中的原始用户身份
+     * @param roleJson 单个角色身份的完整 JSON 文本
+     * @return 标准 HTTP 响应
+     * @throws Exception 请求发送或响应读取失败
+     */
+    private HttpResponse<String> updateUser(String userId, String roleJson) throws Exception {
+        return send(headers(HttpRequest.newBuilder(base.resolve("/api/v1/users/" + userId)), true, true)
+                .header("Origin", ORIGIN).header("X-CSRF-Token", "csrf").header("Content-Type", "application/json")
+                .method("PATCH", HttpRequest.BodyPublishers.ofString("{\"enabled\":true,\"roleIds\":[" + roleJson + "]}")));
+    }
+
     /**
      * 按用例控制内部服务身份与会话 Cookie，发送真实 GET 请求。
      *
@@ -237,7 +282,7 @@ class AuthorizationHttpBoundaryTest {
     /** 构造仅监听回环地址的真实 HTTP 测试容器与可控业务依赖。 */
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
-    @Import({AuthorizationConfiguration.class, AuthorizationInterceptor.class, AuthenticationController.class,
+    @Import({io.lisops.controlplane.support.EntityIdWebTestConfiguration.class, AuthorizationConfiguration.class, AuthorizationInterceptor.class, AuthenticationController.class,
             IdentityManagementController.class, IdentityController.class, HealthController.class, ApiExceptionHandler.class, TracingConfiguration.class, TracePropagation.class})
     static class HttpConfiguration {
         /**

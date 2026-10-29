@@ -153,8 +153,12 @@ class PersistenceChecks:
         """
         history_rows = self.schema_structure(self.database_name)["successfulVersionRows"]
         marker = "checksum-" + self.run_id
-        with self.database(self.database_name) as connection:
-            row = connection.execute("INSERT INTO lisops.foundation_records(label) VALUES (%s) RETURNING id", (marker,)).fetchone()[0]
+        status, created = self.json_request("/foundation/persistence/records", {"label": marker})
+        require(status == 200 and created.get("code") == "OK", "MIGRATION_DRIFT_MARKER_INSERT_FAILED")
+        row = created["data"]["id"]
+        require(isinstance(row, str) and row.isascii() and row.isdigit()
+                and 0 < int(row) <= 9223372036854775807 and str(int(row)) == row,
+                "MIGRATION_DRIFT_MARKER_ID_NOT_CANONICAL")
         artifact = self.tampered_migration_jar()
         process = self.start_process("migration-drift", [self.java, "-Xmx192m", "-jar", artifact],
             {"LISOPS_HTTP_PORT": "18086", "LISOPS_INSTANCE_ID": self.fixture_environment + "-migration-drift"})

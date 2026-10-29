@@ -1,5 +1,6 @@
 package io.lisops.controlplane.hosts.service.impl;
 
+import io.lisops.contracts.EntityId;
 import io.lisops.controlplane.audit.service.AuditWriter;
 import io.lisops.controlplane.audit.service.HostOperationChangeWriter;
 import io.lisops.controlplane.hosts.dto.HostTypes;
@@ -9,9 +10,9 @@ import io.lisops.controlplane.hosts.repository.HostRepository;
 import io.lisops.controlplane.hosts.service.HostService;
 import io.lisops.controlplane.hosts.validation.HostValidation;
 import io.lisops.controlplane.identity.service.SecurityAccess;
+import io.lisops.foundation.persistence.id.SnowflakeIds;
 import java.util.HashSet;
 import java.util.List;
-import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** 协调主机资产维护、分组锁定、创建者授权与事务审计。 */
 @Service("hostService")
 public class HostServiceImpl implements HostService {
+    private final SnowflakeIds ids;
     private final HostRepository hosts;
     private final HostGroupRepository groups;
     private final HostGrantRepository grants;
@@ -37,9 +39,11 @@ public class HostServiceImpl implements HostService {
      * @param access 逐请求读取权威状态的动作与主机资源授权组件
      * @param audit 写入固定标识符事件的事务审计服务
      * @param changes 在相同事务保存真实主机变更的诊断来源
+     * @param ids 使用共享数据库租约的雪花实体发号组件
      */
     public HostServiceImpl(HostRepository hosts, HostGroupRepository groups, HostGrantRepository grants,
-            SecurityAccess access, AuditWriter audit, HostOperationChangeWriter changes) {
+            SecurityAccess access, AuditWriter audit, HostOperationChangeWriter changes, SnowflakeIds ids) {
+        this.ids = ids;
         this.hosts = hosts;
         this.groups = groups;
         this.grants = grants;
@@ -59,7 +63,7 @@ public class HostServiceImpl implements HostService {
     /** {@inheritDoc} */
     @Override
     @Transactional(readOnly = true)
-    public HostTypes.Host find(UUID hostId) {
+    public HostTypes.Host find(EntityId hostId) {
         access.requireAction("host:read");
         HostTypes.Host host = hosts.find(hostId);
         access.requireHost(hostId);
@@ -73,7 +77,7 @@ public class HostServiceImpl implements HostService {
         access.requireAction("host:write");
         HostValidation.address(request.address());
         lockGroup(request.groupId());
-        UUID hostId = UUID.randomUUID();
+        EntityId hostId = new EntityId(ids.generate());
         try { hosts.insert(hostId, request); }
         catch (DuplicateKeyException duplicate) { throw HostValidation.conflict(); }
         grantCreator(hostId);
@@ -84,7 +88,7 @@ public class HostServiceImpl implements HostService {
     /** {@inheritDoc} */
     @Override
     @Transactional
-    public HostTypes.Host update(UUID hostId, HostTypes.HostUpdate request) {
+    public HostTypes.Host update(EntityId hostId, HostTypes.HostUpdate request) {
         access.requireAction("host:write");
         hosts.find(hostId);
         access.requireHost(hostId);
@@ -99,7 +103,7 @@ public class HostServiceImpl implements HostService {
     /** {@inheritDoc} */
     @Override
     @Transactional
-    public void delete(UUID hostId, long version) {
+    public void delete(EntityId hostId, long version) {
         access.requireAction("host:write");
         hosts.find(hostId);
         access.requireHost(hostId);
@@ -112,7 +116,7 @@ public class HostServiceImpl implements HostService {
     @Transactional
     public void assignGroup(HostTypes.BatchGroup request) {
         access.requireAction("host:write");
-        List<UUID> hostIds = request.hosts().stream().map(HostTypes.HostVersion::id).toList();
+        List<EntityId> hostIds = request.hosts().stream().map(HostTypes.HostVersion::id).toList();
         if (new HashSet<>(hostIds).size() != hostIds.size()) throw HostValidation.invalid();
         lockGroup(request.groupId());
         List<HostTypes.Host> locked = hosts.lock(hostIds);
@@ -120,7 +124,7 @@ public class HostServiceImpl implements HostService {
         // 必须完整验证整批资源范围后才开始写入，不能部分成功或泄露成功审计。
         access.requireHosts(hostIds);
         for (HostTypes.HostVersion host : request.hosts()) hosts.assignGroup(host, request.groupId());
-        for (UUID hostId : hostIds) changes.record(hostId,"host:group",hostId,java.util.Map.of());
+        for (EntityId hostId : hostIds) changes.record(hostId,"host:group",hostId,java.util.Map.of());
     }
 
     /**
@@ -128,7 +132,7 @@ public class HostServiceImpl implements HostService {
      *
      * @param groupId 可选分组标识；null 表示不属于任何分组
      */
-    private void lockGroup(UUID groupId) {
+    private void lockGroup(EntityId groupId) {
         if (groupId != null) groups.lock(groupId);
     }
 
@@ -137,9 +141,9 @@ public class HostServiceImpl implements HostService {
      *
      * @param hostId 目标主机资产的唯一标识
      */
-    private void grantCreator(UUID hostId) {
+    private void grantCreator(EntityId hostId) {
         var principal = access.current();
-        HostTypes.Grant grant = new HostTypes.Grant(UUID.randomUUID(), hostId, principal.userId(), null, principal.userId(), null);
+        HostTypes.Grant grant = new HostTypes.Grant(new EntityId(ids.generate()), hostId, principal.userId(), null, principal.userId(), null);
         grants.insert(grant, principal.recoveryGeneration());
         grants.advancePermissions(grant);
         audit.event(actor(), "host:grant", hostId.toString(), "SUCCESS");
@@ -148,7 +152,7 @@ public class HostServiceImpl implements HostService {
     /**
      * 取得当前已认证用户标识，用于主机业务审计。
      *
-     * @return 当前已认证请求用户 UUID 的文本形式
+     * @return 当前已认证请求用户 实体 ID 的文本形式
      */
     private String actor() { return access.current().userId().toString(); }
 }

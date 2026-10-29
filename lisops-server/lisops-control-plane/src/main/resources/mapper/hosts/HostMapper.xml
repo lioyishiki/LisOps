@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="io.lisops.controlplane.hosts.mapper.HostMapper">
-    <!-- PostgreSQL 驱动原生读写 UUID，复用 MyBatis ObjectTypeHandler，避免将主键转为文本。 -->
+    <!-- 实体身份由专用处理器精确读写 BIGINT，普通计数和随机 UUID 保留各自映射。 -->
     <resultMap id="hostRow" type="io.lisops.controlplane.hosts.entity.HostEntity">
         <constructor>
-            <idArg column="id" javaType="java.util.UUID" typeHandler="org.apache.ibatis.type.ObjectTypeHandler"/>
+            <idArg column="id" javaType="io.lisops.contracts.EntityId" typeHandler="io.lisops.foundation.persistence.id.EntityIdTypeHandler"/>
             <arg column="identifier" javaType="java.lang.String"/>
             <arg column="name" javaType="java.lang.String"/>
             <arg column="address" javaType="java.lang.String"/>
             <arg column="description" javaType="java.lang.String"/>
             <arg column="platform" javaType="io.lisops.controlplane.hosts.dto.HostTypes$Platform"/>
             <arg column="registration_status" javaType="io.lisops.controlplane.hosts.dto.HostTypes$RegistrationStatus"/>
-            <arg column="group_id" javaType="java.util.UUID" typeHandler="org.apache.ibatis.type.ObjectTypeHandler"/>
+            <arg column="group_id" javaType="io.lisops.contracts.EntityId" typeHandler="io.lisops.foundation.persistence.id.EntityIdTypeHandler"/>
             <arg column="version" javaType="java.lang.Long"/>
             <arg column="created_at" javaType="java.time.Instant"/>
             <arg column="updated_at" javaType="java.time.Instant"/>

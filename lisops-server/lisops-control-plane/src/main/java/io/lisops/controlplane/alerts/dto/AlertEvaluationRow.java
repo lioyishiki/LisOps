@@ -1,7 +1,7 @@
 package io.lisops.controlplane.alerts.dto;
 
+import io.lisops.contracts.EntityId;
 import java.time.Instant;
-import java.util.UUID;
 
 /**
  * 告警评估窗口的扁平持久化字段，行锁由映射 SQL 持有。
@@ -17,4 +17,4 @@ import java.util.UUID;
  * @param noDataAlertId 活动无数据告警
  * @param createdAt 窗口首次创建时间
  */
-public record AlertEvaluationRow(long ruleVersion, long watermark, long latestEligible, long triggerStart, int triggerCount, long recoveryStart, int recoveryCount, UUID activeAlertId, UUID noDataAlertId, Instant createdAt) {}
+public record AlertEvaluationRow(long ruleVersion, long watermark, long latestEligible, long triggerStart, int triggerCount, long recoveryStart, int recoveryCount, EntityId activeAlertId, EntityId noDataAlertId, Instant createdAt) {}
