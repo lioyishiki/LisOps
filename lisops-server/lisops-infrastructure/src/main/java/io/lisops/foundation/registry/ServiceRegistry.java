@@ -2,10 +2,9 @@ package io.lisops.foundation.registry;
 
 import com.alibaba.cloud.nacos.NacosDiscoveryProperties;
 import com.alibaba.cloud.nacos.NacosServiceManager;
-import com.alibaba.nacos.api.exception.NacosException;
-import com.alibaba.nacos.api.naming.pojo.Instance;
 import io.lisops.foundation.config.RuntimeProperties;
 import java.util.List;
+import org.springframework.cloud.client.ServiceInstance;
 import org.springframework.cloud.client.discovery.DiscoveryClient;
 import org.springframework.stereotype.Component;
 
@@ -34,26 +33,20 @@ public class ServiceRegistry {
     }
 
     /**
-     * 按当前环境发现允许的服务角色，保留现有调用者使用的实例合同。
+     * 按当前环境发现允许的服务角色，直接沿用 Spring 的实例地址与元数据合同。
      *
      * @param role 白名单中的服务角色，不包含项目及环境前缀
      * @return 当前发现的实例地址与元数据；没有实例时为空列表
      * @throws IllegalArgumentException 服务角色不在允许的白名单内
-     * @throws NacosException 官方发现查询失败，已映射为固定不可用错误
+     * @throws IllegalStateException 官方发现查询失败，已映射为固定不可用错误
      */
-    public List<Instance> instances(String role) throws NacosException {
+    public List<ServiceInstance> instances(String role) {
         if (!List.of("api-gateway", "control-plane", "agent-gateway", "task-worker").contains(role))
             throw new IllegalArgumentException("role invalid");
         try {
-            return discovery.getInstances("lisops-" + runtime.environment() + "-" + role).stream().map(candidate -> {
-                Instance instance = new Instance();
-                instance.setIp(candidate.getHost());
-                instance.setPort(candidate.getPort());
-                instance.setMetadata(candidate.getMetadata());
-                return instance;
-            }).toList();
+            return discovery.getInstances("lisops-" + runtime.environment() + "-" + role);
         } catch (RuntimeException failure) {
-            throw new NacosException(500, "DISCOVERY_UNAVAILABLE");
+            throw new IllegalStateException("DISCOVERY_UNAVAILABLE");
         }
     }
 
@@ -67,7 +60,7 @@ public class ServiceRegistry {
         try {
             return instances(runtime.role()).stream().anyMatch(candidate ->
                     runtime.instanceId().equals(candidate.getMetadata().get("instanceId")));
-        } catch (NacosException unavailable) { return false; }
+        } catch (IllegalStateException unavailable) { return false; }
     }
 
     /**

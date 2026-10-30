@@ -28,10 +28,10 @@ public class DiscoveryFixtureController {
      * 返回当前环境控制面健康实例的公开元数据。
      *
      * @return 当前环境健康控制面实例元数据列表，未发现实例时列表为空
-     * @throws Exception 健康控制面实例的服务发现请求失败
+     * @throws IllegalStateException 健康控制面实例的服务发现请求失败
      */
     @PostMapping("/discovery")
-    public ApiResponse<?> discovery() throws Exception {
+    public ApiResponse<?> discovery() {
         var instances = registry.instances("control-plane").stream().map(instance -> instance.getMetadata()).toList();
         return ApiResponse.success(Map.of("instances", instances));
     }

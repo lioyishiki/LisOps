@@ -1,6 +1,5 @@
 package io.lisops.agentgateway.auth;
 
-import com.alibaba.nacos.api.exception.NacosException;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.lisops.agentgateway.connection.AgentRoute;
 import io.lisops.foundation.agent.AgentServiceProperties;
@@ -9,7 +8,9 @@ import io.lisops.foundation.registry.ServiceRegistry;
 import io.lisops.foundation.remote.AgentRemoteApis;
 import feign.FeignException;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import org.springframework.cloud.client.ServiceInstance;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
@@ -165,12 +166,8 @@ public final class AgentControlClient {
      * @throws ApiException 服务发现或有界请求失败
      */
     public JsonNode remoteEvidence(AgentRoute owner, Object request) {
-        try {
-            var instance = registry.instances("agent-gateway").stream()
-                    .filter(candidate -> owner.gatewayId().equals(candidate.getMetadata().get("instanceId")))
-                    .findFirst().orElseThrow(AgentControlClient::unavailable);
-            return invoke(() -> evidence.collect(properties.internalEndpoint(instance.getIp(), instance.getPort(), ""), request));
-        } catch (NacosException failed) { throw unavailable(); }
+        ServiceInstance instance = ownerInstance(owner);
+        return invoke(() -> evidence.collect(properties.internalEndpoint(instance.getHost(), instance.getPort(), ""), request));
     }
 
     /**
@@ -182,12 +179,24 @@ public final class AgentControlClient {
      * @throws ApiException 找不到精确归属网关，或发现、转发、响应校验失败
      */
     public JsonNode remoteProbe(AgentRoute owner, Object request) {
+        ServiceInstance instance = ownerInstance(owner);
+        return invoke(() -> probes.probe(properties.internalEndpoint(instance.getHost(), instance.getPort(), ""), request));
+    }
+
+    /**
+     * 按实例元数据查找精确连接归属，发现故障和实例缺失继续映射为统一不可用错误。
+     *
+     * @param owner 共享路由确认的连接归属，不允许改投其它健康网关
+     * @return 与路由网关标识精确匹配的 Spring 服务实例
+     * @throws ApiException 服务发现失败或精确归属实例不在发现结果中
+     */
+    private ServiceInstance ownerInstance(AgentRoute owner) {
+        List<ServiceInstance> instances;
         try {
-            var instance = registry.instances("agent-gateway").stream()
-                    .filter(candidate -> owner.gatewayId().equals(candidate.getMetadata().get("instanceId")))
-                    .findFirst().orElseThrow(AgentControlClient::unavailable);
-            return invoke(() -> probes.probe(properties.internalEndpoint(instance.getIp(), instance.getPort(), ""), request));
-        } catch (NacosException unavailable) { throw unavailable(); }
+            instances = registry.instances("agent-gateway");
+        } catch (IllegalStateException unavailable) { throw unavailable(); }
+        return instances.stream().filter(candidate -> owner.gatewayId().equals(candidate.getMetadata().get("instanceId")))
+                .findFirst().orElseThrow(AgentControlClient::unavailable);
     }
 
     /**
