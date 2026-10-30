@@ -51,6 +51,8 @@ io.lisops.controlplane.hosts
 
 探针身份、连接、指标、探测和证据 HTTP 调用使用 OpenFeign + 官方 LoadBalancer + Feign OkHttp；连接归属转发使用发现后核验的精确实例 URI。Nacos 官方 starter 负责自动注册、发现与注销，项目仅保留环境/角色白名单及就绪适配。AI 调用使用 grpc-java 1.84.0 / Protobuf 4.35.1。所有内部 Feign 禁止自动重试与重定向，保留业务独立总期限、响应字节上限、服务身份与追踪传播。缓存、认证与租约共用由 Spring 管理的单一 Spring Data Redis / Lettuce 工厂和字符串模板，业务适配不关闭共享资源，消息链路使用 Spring AMQP 官方模板与监听容器，证据对象使用 MinIO SDK。Actuator / Micrometer 提供进程观测；HTTP 与 AI RPC 已共用真实 OpenTelemetry SDK 与官方传播；默认未配置外部 exporter。
 
+浏览器运行会话由 Sa-Token 的 Token-Session、活动期限和退出机制统一管理，空闲 30 分钟或绝对 8 小时后失效。浏览器随机令牌先转为 SHA-256 指纹再交给框架，Redis 的键和值均不保存原始令牌。PostgreSQL 会话登记继续负责持久撤销及用户、认证版本和恢复代际核验，认证依赖不可读时拒绝访问。
+
 ## 构建与运行
 
 ```shell

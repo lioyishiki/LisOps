@@ -99,7 +99,7 @@ class SecurityConfigurationTest {
     private static void assertRestrictiveConfiguration(SaTokenConfig configuration, BrowserSecurityProperties properties) {
         assertThat(configuration.getTokenName()).isEqualTo(properties.sessionCookie());
         assertThat(configuration.getTimeout()).isEqualTo(28800);
-        assertThat(configuration.getActiveTimeout()).isEqualTo(-1);
+        assertThat(configuration.getActiveTimeout()).isEqualTo(1800);
         assertThat(configuration.getIsReadBody()).isFalse();
         assertThat(configuration.getIsReadHeader()).isFalse();
         assertThat(configuration.getIsReadCookie()).isTrue();

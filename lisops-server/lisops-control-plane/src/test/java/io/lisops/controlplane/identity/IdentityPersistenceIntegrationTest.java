@@ -1,5 +1,6 @@
 package io.lisops.controlplane.identity;
 
+import cn.dev33.satoken.SaManager;
 import cn.dev33.satoken.config.SaTokenConfig;
 import cn.dev33.satoken.dao.SaTokenDao;
 import cn.dev33.satoken.stp.StpLogic;
@@ -95,6 +96,8 @@ class IdentityPersistenceIntegrationTest {
     private BrowserSessions sessions;
     private TrustedRecovery recovery;
     private AnnotationConfigApplicationContext context;
+    private SaTokenDao previousSaTokenDao;
+    private java.util.Map<String, StpLogic> previousSaTokenLogics;
 
     /**
      * 创建并迁移独立数据库 schema，配置真实 Redis 与事务服务上下文。
@@ -102,6 +105,8 @@ class IdentityPersistenceIntegrationTest {
      * @throws Exception 隔离数据库、Redis、受限文件或认证用例准备与执行失败
      */
     @BeforeEach void configureIsolatedDatabaseAndRealRedis() throws Exception {
+        previousSaTokenDao = SaManager.getSaTokenDao();
+        previousSaTokenLogics = new java.util.HashMap<>(SaManager.stpLogicMap);
         schema = "identity_" + UUID.randomUUID().toString().replace("-", "");
         try (var connection = migrationConnection(); var statement = connection.createStatement()) {
             statement.execute("CREATE SCHEMA " + schema);
@@ -136,6 +141,11 @@ class IdentityPersistenceIntegrationTest {
                     if (schema != null) try (var connection = migrationConnection(); var statement = connection.createStatement()) {
                         statement.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
                     }
+                },
+                () -> {
+                    SaManager.setSaTokenDao(previousSaTokenDao);
+                    SaManager.stpLogicMap.clear();
+                    SaManager.stpLogicMap.putAll(previousSaTokenLogics);
                 });
     }
 
@@ -378,6 +388,7 @@ class IdentityPersistenceIntegrationTest {
      */
     private BrowserSessions trackedSessions() {
         SaTokenDao dao = new SaTokenRedisDao(redis, new ObjectMapper());
+        SaManager.setSaTokenDao(dao);
         StpLogic logic = new StpLogic("lisops") {
         /**
          * 将测试登录逻辑固定到当前独立 Redis DAO，避免共享全局会话存储。
@@ -385,8 +396,9 @@ class IdentityPersistenceIntegrationTest {
          * @return 当前测试独立 Redis 命名空间中的真实会话 DAO
          */
         @Override public SaTokenDao getSaTokenDao() { return dao; } };
-        logic.setConfig(new SaTokenConfig().setTimeout(28800).setActiveTimeout(-1).setIsPrint(false).setIsLog(false));
-        sessions = spy(new BrowserSessions(redis, logic, new BrowserSecurityProperties(List.of("http://localhost:5173"), true,
+        logic.setConfig(new SaTokenConfig().setTimeout(28800).setActiveTimeout(1800).setIsShare(false)
+                .setAutoRenew(false).setIsPrint(false).setIsLog(false));
+        sessions = spy(new BrowserSessions(logic, new BrowserSecurityProperties(List.of("http://localhost:5173"), true,
                 "x".repeat(32), Path.of("."), "key", "key-id"), context.getBeanProvider(Clock.class)));
         doAnswer(invocation -> {
             BrowserSessions.Issued issued = (BrowserSessions.Issued) invocation.callRealMethod();

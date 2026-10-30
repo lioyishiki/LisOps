@@ -1,5 +1,6 @@
 package io.lisops.foundation.security;
 
+import cn.dev33.satoken.session.SaSession;
 import cn.dev33.satoken.stp.StpLogic;
 import io.lisops.contracts.EntityId;
 import io.lisops.foundation.http.ApiException;
@@ -7,46 +8,36 @@ import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.time.Clock;
-import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.stereotype.Component;
 
-/** 以 Redis 和 Sa-Token 共享浏览器会话，执行空闲、绝对期限和 CSRF 校验。 */
+/** 由 Sa-Token 统一管理运行会话，仅适配平台身份元数据、Cookie 和 CSRF 合同。 */
 @Component
 @ConditionalOnExpression("'${lisops.role}' == 'control-plane' or '${lisops.role}' == 'api-gateway'")
 public class BrowserSessions {
-    private static final DefaultRedisScript<Long> CREATE = new DefaultRedisScript<>(
-            "redis.call('HSET',KEYS[1],'userId',ARGV[1],'generation',ARGV[2],'authVersion',ARGV[3],"
-                    + "'absolute',ARGV[4],'lastActive',ARGV[5],'sessionId',ARGV[6],'csrf',ARGV[7]);"
-                    + "redis.call('EXPIRE',KEYS[1],1800); return 1", Long.class);
-    // 空闲检查、活动时间更新和 TTL 裁剪原子执行，续期始终不能超过八小时绝对期限。
-    private static final DefaultRedisScript<List> LOAD = new DefaultRedisScript<>(
-            "local a=redis.call('HGET',KEYS[1],'absolute'); if not a then return {} end;"
-                    + "local t=tonumber(ARGV[1]); local p=tonumber(redis.call('HGET',KEYS[1],'lastActive'));"
-                    + "if t>=tonumber(a) or t-p>=1800 then redis.call('DEL',KEYS[1]); return {} end;"
-                    + "redis.call('HSET',KEYS[1],'lastActive',ARGV[1]); redis.call('EXPIRE',KEYS[1],math.min(1800,tonumber(a)-t));"
-                    + "return redis.call('HMGET',KEYS[1],'userId','generation','authVersion','absolute','sessionId','csrf')", List.class);
-    private final SecurityRedis redis;
+    static final long IDLE_TIMEOUT_SECONDS = 1800;
+    static final long ABSOLUTE_TIMEOUT_SECONDS = 28800;
+    private static final Pattern BROWSER_TOKEN = Pattern.compile("[A-Za-z0-9_-]{43}");
     private final StpLogic logic;
     private final BrowserSecurityProperties properties;
     private final Clock clock;
 
     /**
-     * 注入共享 Redis、Sa-Token 逻辑、安全配置及可替换时钟，统一会话时间判断。
+     * 注入官方会话逻辑、安全配置及业务时钟，不再维护平行的 Redis 会话记录。
      *
-     * @param redis 共享认证状态的环境隔离 Redis 客户端
      * @param logic 使用平台限制配置和共享 DAO 的 Sa-Token 登录逻辑
      * @param properties 精确来源、Cookie 策略及外部可信恢复配置
      * @param clock 可选时钟提供者；未提供时使用 UTC 系统时钟
      */
-    public BrowserSessions(SecurityRedis redis, StpLogic logic, BrowserSecurityProperties properties, ObjectProvider<Clock> clock) {
-        this.redis = redis; this.logic = logic; this.properties = properties; this.clock = clock.getIfAvailable(Clock::systemUTC);
+    public BrowserSessions(StpLogic logic, BrowserSecurityProperties properties, ObjectProvider<Clock> clock) {
+        this.logic = logic; this.properties = properties; this.clock = clock.getIfAvailable(Clock::systemUTC);
     }
 
     /**
@@ -77,7 +68,7 @@ public class BrowserSessions {
     }
 
     /**
-     * 创建随机会话及绑定 CSRF 标识，同时保存框架映射与仅摘要寻址的会话状态。
+     * 通过官方登录会话 API 签发令牌，将平台扩展元数据附着于同一 Token-Session。
      *
      * @param userId 已认证用户的数据库唯一标识
      * @param generation 当前可信恢复世代的规范 URL 安全编码
@@ -89,32 +80,93 @@ public class BrowserSessions {
         UUID sessionId = UUID.randomUUID();
         String csrf = SecuritySecrets.csrfToken(token, sessionId.toString());
         long now = clock.instant().getEpochSecond();
-        logic.saveTokenToIdMapping(token, userId.toString(), 1800);
-        redis.eval(CREATE, List.of(key(token)), userId.toString(), generation, Long.toString(authenticationVersion),
-                Long.toString(now + 28800), Long.toString(now), sessionId.toString(), SecuritySecrets.sha256(csrf));
-        return new Issued(token, csrf, sessionId);
+        var login = logic.createSaLoginParameter().setToken(frameworkToken(token)).setIsShare(false).setIsConcurrent(true)
+                .setTimeout(ABSOLUTE_TIMEOUT_SECONDS).setActiveTimeout(IDLE_TIMEOUT_SECONDS).setRightNowCreateTokenSession(true);
+        try {
+            logic.createLoginSession(userId.toString(), login);
+            attachSubject(token, new Subject(userId, generation, authenticationVersion,
+                    now + ABSOLUTE_TIMEOUT_SECONDS, sessionId.toString(), SecuritySecrets.sha256(csrf)));
+            return new Issued(token, csrf, sessionId);
+        } catch (ApiException unavailable) {
+            cleanupFailedIssue(token, unavailable);
+            throw unavailable;
+        }
     }
 
     /**
-     * 加载并续期未过期会话，验证 Sa-Token 映射一致且续期不超过绝对期限。
+     * 按官方空闲期限和绝对 TTL 验证会话，只更新官方活动时间，不延长绝对期限。
      *
      * @param token 待验证的会话令牌，缺失或不是 43 字符 URL 安全编码时按未登录拒绝
      * @return 通过空闲、绝对期限及 Sa-Token 映射一致性检查的会话主体
-     * @throws ApiException 会话缺失、格式非法、已到期或与 Sa-Token 映射不一致
+     * @throws ApiException 会话缺失、格式非法、已到期或扩展元数据无效
      */
     public Subject subject(String token) {
-        if (token == null || !token.matches("[A-Za-z0-9_-]{43}")) throw anonymous();
-        long now = clock.instant().getEpochSecond();
-        List<?> fields = redis.eval(LOAD, List.of(key(token)), Long.toString(now));
-        if (fields == null || fields.size() != 6) throw anonymous();
-        Object loginId = logic.getLoginIdByToken(token);
-        if (loginId == null || !fields.getFirst().equals(loginId.toString())) throw anonymous();
-        long expires = Long.parseLong(fields.get(3).toString());
-        logic.getSaTokenDao().updateTimeout(logic.splicingKeyTokenValue(token), Math.min(1800, expires - now));
+        if (!validBrowserToken(token)) throw anonymous();
+        String frameworkToken = frameworkToken(token);
+        Object loginId = logic.getLoginIdByToken(frameworkToken);
+        // 官方默认允许剩余活动期限恰为零；平台合同要求达到 1800 秒立即失效。
+        if (loginId == null || logic.getTokenActiveTimeoutByToken(frameworkToken) <= 0) throw anonymous();
+        SaSession tokenSession = logic.getTokenSessionByToken(frameworkToken, false);
+        if (tokenSession == null) throw anonymous();
+        Subject subject = storedSubject(tokenSession, loginId);
+        if (clock.instant().getEpochSecond() >= subject.absoluteExpiry()) throw anonymous();
+        logic.updateLastActiveToNow(frameworkToken);
+        return subject;
+    }
+
+    /**
+     * 一次更新官方 Token-Session 的平台元数据，用户归属只取自框架映射而不重复持久化。
+     *
+     * @param token 已由官方创建的会话令牌
+     * @param subject 待绑定的恢复代际、认证版本、期限与 CSRF 摘要
+     */
+    private void attachSubject(String token, Subject subject) {
+        logic.getTokenSessionByToken(frameworkToken(token)).refreshDataMap(Map.of(
+                "generation", subject.generation(), "authenticationVersion", Long.toString(subject.authenticationVersion()),
+                "absoluteExpiry", Long.toString(subject.absoluteExpiry()), "sessionId", subject.sessionId(), "csrfDigest", subject.csrfDigest()));
+    }
+
+    /**
+     * 严格读取跨进程存储的固定文本属性，拒绝不完整或损坏的会话元数据。
+     *
+     * @param tokenSession 已存在的官方 Token-Session
+     * @param loginId 官方令牌映射确定的用户身份
+     * @return 与数据库登记可重新核验的平台主体
+     * @throws ApiException 会话属性类型或身份格式不合法
+     */
+    private static Subject storedSubject(SaSession tokenSession, Object loginId) {
         try {
-            return new Subject(EntityId.parse(fields.getFirst().toString()), fields.get(1).toString(),
-                    Long.parseLong(fields.get(2).toString()), expires, fields.get(4).toString(), fields.get(5).toString());
+            String sessionId = field(tokenSession, "sessionId");
+            UUID.fromString(sessionId);
+            return new Subject(EntityId.parse(loginId.toString()), field(tokenSession, "generation"),
+                    Long.parseLong(field(tokenSession, "authenticationVersion")), Long.parseLong(field(tokenSession, "absoluteExpiry")),
+                    sessionId, field(tokenSession, "csrfDigest"));
         } catch (IllegalArgumentException invalid) { throw anonymous(); }
+    }
+
+    /**
+     * 从官方会话中读取项目声明的非空文本属性，禁止缓存正文选择 Java 反序列化类型。
+     *
+     * @param session 官方返回的已反序列化会话
+     * @param name 平台声明的固定属性名
+     * @return 非空文本属性
+     * @throws ApiException 属性缺失或不是非空文本
+     */
+    private static String field(SaSession session, String name) {
+        Object attribute = session.get(name);
+        if (!(attribute instanceof String text) || text.isEmpty()) throw anonymous();
+        return text;
+    }
+
+    /**
+     * 签发中断时使用同一官方退出流程清理；清理失败附在原异常上，不能返回已签发的身份。
+     *
+     * @param token 本次可能部分创建的会话令牌
+     * @param failure 本次签发的原始不可用异常
+     */
+    private void cleanupFailedIssue(String token, ApiException failure) {
+        try { revoke(token); }
+        catch (ApiException cleanupFailure) { failure.addSuppressed(cleanupFailure); }
     }
 
     /**
@@ -141,11 +193,30 @@ public class BrowserSessions {
     }
 
     /**
-     * 删除 Sa-Token 映射及 Redis 会话，使其它实例立即共享登出结果。
+     * 委托官方退出流程同时清理 Token-Session、活动时间、令牌映射和终端登记。
      *
-     * @param token 需要同时撤销框架映射及共享状态的原始会话令牌
+     * @param token 需要撤销的原始会话令牌；空闲冻结不阻止清理，缺失或非法格式不访问存储
      */
-    public void revoke(String token) { logic.deleteTokenToIdMapping(token); redis.delete(key(token)); }
+    public void revoke(String token) {
+        if (!validBrowserToken(token)) return;
+        logic.logoutByTokenValue(frameworkToken(token), logic.createSaLogoutParameter().setIsKeepFreezeOps(true).setIsKeepTokenSession(false));
+    }
+
+    /**
+     * 在框架边界将浏览器秘密转为不可直接重放的指纹，官方终端和会话 JSON 也不保存原始令牌。
+     *
+     * @param browserToken 已通过外部格式校验的原始浏览器会话令牌
+     * @return 仅用于官方会话 API 的 SHA-256 指纹，不发送给浏览器
+     */
+    private static String frameworkToken(String browserToken) { return SecuritySecrets.sha256(browserToken); }
+
+    /**
+     * 限定外部令牌为原有 32 字节熵的 URL 安全表示，拒绝将存储指纹作为 Cookie 重放。
+     *
+     * @param token 浏览器提交的原始会话 Cookie
+     * @return 格式为固定 43 字符 URL 安全文本时为 true
+     */
+    private static boolean validBrowserToken(String token) { return token != null && BROWSER_TOKEN.matcher(token).matches(); }
     /**
      * 从配置指定的会话 Cookie 读取令牌，不接受自定义身份头替代。
      *
@@ -211,13 +282,6 @@ public class BrowserSessions {
         response.addHeader(HttpHeaders.SET_COOKIE, ResponseCookie.from(name, token).path("/").httpOnly(true)
                 .secure(properties.secureCookie()).sameSite("Lax").maxAge(lifetime).build().toString());
     }
-    /**
-     * 以令牌摘要构造会话逻辑键，不在 Redis 键中保存原始令牌。
-     *
-     * @param token 仅用于计算摘要键的原始会话令牌，不保存其明文
-     * @return 固定 session: 前缀与令牌摘要组成的逻辑键，不含原始令牌
-     */
-    private static String key(String token) { return "session:" + SecuritySecrets.sha256(token); }
     /**
      * 创建统一未登录错误，不透露会话缺失、过期或撤销的具体状态。
      *

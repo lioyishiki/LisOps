@@ -1,6 +1,7 @@
 package io.lisops.foundation.security;
 
 import static org.junit.jupiter.api.Assertions.*;
+import cn.dev33.satoken.SaManager;
 import cn.dev33.satoken.config.SaTokenConfig;
 import cn.dev33.satoken.dao.SaTokenDao;
 import cn.dev33.satoken.stp.StpLogic;
@@ -20,10 +21,20 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 /** 通过真实 Redis 验证跨实例登出、会话期限和依赖故障拒绝行为。 */
 class BrowserSessionsIntegrationTest {
+    private SaTokenDao previousDao;
+    private java.util.Map<String, StpLogic> previousLogics;
+
+    /** 保存官方会话持久层及登录逻辑，避免真实 Redis 夹具污染其它测试。 */
+    @BeforeEach void saveSaTokenGlobals() {
+        previousDao = SaManager.getSaTokenDao();
+        previousLogics = new java.util.HashMap<>(SaManager.stpLogicMap);
+    }
+
     /** 验证独立客户端共享身份和登出，且空闲续期不能突破八小时绝对期限。 */
     @Test void independentClientsShareLogoutAndEnforceIdleAndAbsoluteExpiry() {
         String environment = "session-" + UUID.randomUUID().toString().replace("-", "");
@@ -37,16 +48,17 @@ class BrowserSessionsIntegrationTest {
             var issued = sessionsA.issue(userId, SecuritySecrets.randomToken(), 7);
             assertEquals(userId, sessionsB.subject(issued.token()).userId());
             assertEquals(issued.csrfToken(), sessionsB.csrfToken(issued.token()));
-            long ttl = second.ttl("session:" + SecuritySecrets.sha256(issued.token()));
-            assertTrue(ttl > 1790 && ttl <= 1800);
+            long ttl = SaManager.getSaTokenDao().getTimeout(logic().splicingKeyTokenValue(SecuritySecrets.sha256(issued.token())));
+            assertTrue(ttl > 28790 && ttl <= 28800);
             sessionsB.revoke(issued.token());
             assertEquals(401, assertThrows(ApiException.class, () -> sessionsA.subject(issued.token())).status().value());
             var idle = sessionsA.issue(userId, SecuritySecrets.randomToken(), 7);
-            clock.advance(Duration.ofMinutes(30));
+            SaManager.getSaTokenDao().update(logic().splicingKeyLastActiveTime(SecuritySecrets.sha256(idle.token())),
+                    Long.toString(System.currentTimeMillis() - Duration.ofMinutes(30).toMillis()));
             assertEquals(401, assertThrows(ApiException.class, () -> sessionsB.subject(idle.token())).status().value());
             var absolute = sessionsA.issue(userId, SecuritySecrets.randomToken(), 7);
             for (int interval = 0; interval < 16; interval++) { clock.advance(Duration.ofSeconds(1700)); sessionsB.subject(absolute.token()); }
-            assertTrue(second.ttl("session:" + SecuritySecrets.sha256(absolute.token())) <= 1600);
+            assertTrue(SaManager.getSaTokenDao().getTimeout(logic().splicingKeyTokenValue(SecuritySecrets.sha256(absolute.token()))) <= 28800);
             clock.advance(Duration.ofSeconds(1600));
             assertEquals(401, assertThrows(ApiException.class, () -> sessionsA.subject(absolute.token())).status().value());
         } finally { assertAll(() -> RedisTestNamespace.remove(environment)); }
@@ -82,6 +94,7 @@ class BrowserSessionsIntegrationTest {
      */
     private static BrowserSessions sessions(SecurityRedis redis, Clock clock) {
         SaTokenDao dao = new SaTokenRedisDao(redis, new ObjectMapper());
+        SaManager.setSaTokenDao(dao);
         StpLogic logic = new StpLogic("lisops") {
             /**
              * 为匿名登录逻辑显式返回该测试独立 DAO，避免全局状态干扰。
@@ -89,11 +102,15 @@ class BrowserSessionsIntegrationTest {
              * @return 当前会话夹具绑定的独立 DAO，不读取全局默认 DAO
              */
             @Override public SaTokenDao getSaTokenDao() { return dao; } };
-        logic.setConfig(new SaTokenConfig().setTimeout(28800).setActiveTimeout(-1).setIsLog(false).setIsPrint(false));
+        logic.setConfig(new SaTokenConfig().setTimeout(28800).setActiveTimeout(1800).setIsShare(false)
+                .setAutoRenew(false).setIsLog(false).setIsPrint(false));
         var factory = new StaticListableBeanFactory(); factory.addBean("clock", clock);
-        return new BrowserSessions(redis, logic, new BrowserSecurityProperties(List.of("https://console.example.test"),
+        return new BrowserSessions(logic, new BrowserSecurityProperties(List.of("https://console.example.test"),
                 false, "x".repeat(32), Path.of("."), "key", "key-id"), factory.getBeanProvider(Clock.class));
     }
+
+    /** @return 当前夹具注册的官方登录逻辑，用于直接控制框架期限记录 */
+    private static StpLogic logic() { return SaManager.getStpLogic("lisops"); }
     /**
      * 按独立环境创建真实 Redis 客户端，缺少必要配置时直接失败。
      *
@@ -186,8 +203,14 @@ class BrowserSessionsIntegrationTest {
      * 关闭本用例的官方 Redis 上下文并清空登记，避免后续测试复用关闭资源。
      */
     @org.junit.jupiter.api.AfterEach void closeTestConnections() {
-        testRedisContexts.forEach(org.springframework.context.annotation.AnnotationConfigApplicationContext::close);
-        testRedisContexts.clear();
+        try {
+            testRedisContexts.forEach(org.springframework.context.annotation.AnnotationConfigApplicationContext::close);
+            testRedisContexts.clear();
+        } finally {
+            SaManager.setSaTokenDao(previousDao);
+            SaManager.stpLogicMap.clear();
+            SaManager.stpLogicMap.putAll(previousLogics);
+        }
     }
 
 }

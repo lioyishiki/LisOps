@@ -31,16 +31,16 @@ public class SecurityConfiguration {
     }
 
     /**
-     * 仅从 Cookie 读取身份，关闭共享令牌、自动续期和认证日志，并设置绝对期限。
+     * 仅从 Cookie 读取身份，交由官方活动期限与绝对 TTL 管理会话，关闭共享令牌和认证日志。
      *
      * @param properties 精确来源、Cookie 策略及外部可信恢复配置
-     * @return 只从 Cookie 读取且禁止无限期、自动续期、共享和认证日志的主配置
+     * @return 空闲三十分钟、绝对八小时且只从 Cookie 读取身份的主配置
      */
     @Bean
     @Primary
     public SaTokenConfig saTokenConfig(BrowserSecurityProperties properties) {
-        return new SaTokenConfig().setTokenName(properties.sessionCookie()).setTimeout(28800)
-                .setActiveTimeout(-1).setIsShare(false).setIsReadBody(false).setIsReadHeader(false)
+        return new SaTokenConfig().setTokenName(properties.sessionCookie()).setTimeout(BrowserSessions.ABSOLUTE_TIMEOUT_SECONDS)
+                .setActiveTimeout(BrowserSessions.IDLE_TIMEOUT_SECONDS).setIsShare(false).setIsReadBody(false).setIsReadHeader(false)
                 .setIsReadCookie(true).setIsPrint(false).setIsLog(false).setAutoRenew(false);
     }
 
