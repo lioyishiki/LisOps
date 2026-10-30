@@ -34,15 +34,8 @@
     <!-- 聚合入口：IDEA 只需导入本 POM，即可将以下服务展示为父工程下的模块。 -->
     <modules>
         <module>lisops-shared-contracts</module>
-        <module>lisops-platform-starter</module>
-        <module>lisops-starter-discovery-remote</module>
-        <module>lisops-starter-redis</module>
-        <module>lisops-starter-amqp</module>
-        <module>lisops-starter-persistence</module>
-        <module>lisops-starter-ai-grpc</module>
-        <module>lisops-starter-object-storage</module>
-        <module>lisops-starter-timeseries</module>
-        <module>lisops-starter-browser-security</module>
+        <module>lisops-common</module>
+        <module>lisops-infrastructure</module>
         <module>lisops-api-gateway</module>
         <module>lisops-control-plane</module>
         <module>lisops-agent-gateway</module>
@@ -111,6 +104,36 @@
                 <groupId>com.tngtech.archunit</groupId>
                 <artifactId>archunit-junit5</artifactId>
                 <version>${archunit.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>io.minio</groupId>
+                <artifactId>minio</artifactId>
+                <version>8.5.17</version>
+            </dependency>
+
+            <dependency>
+                <groupId>cn.dev33</groupId>
+                <artifactId>sa-token-spring-boot3-starter</artifactId>
+                <version>1.46.0</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.bouncycastle</groupId>
+                <artifactId>bcprov-jdk18on</artifactId>
+                <version>1.83</version>
+            </dependency>
+
+            <dependency>
+                <groupId>io.opentelemetry.instrumentation</groupId>
+                <artifactId>opentelemetry-grpc-1.6</artifactId>
+                <version>2.15.0-alpha</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.squareup.okhttp3</groupId>
+                <artifactId>okhttp</artifactId>
+                <version>4.12.0</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

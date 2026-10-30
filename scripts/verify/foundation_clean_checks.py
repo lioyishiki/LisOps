@@ -37,10 +37,7 @@ ENTRYPOINTS = {"api-gateway": "io.lisops.apigateway.ApiGatewayApplication",
                "task-worker": "io.lisops.taskworker.TaskWorkerApplication"}
 
 
-SHARED_MODULES = ("lisops-shared-contracts", "lisops-platform-starter",
-                  "lisops-starter-discovery-remote", "lisops-starter-redis", "lisops-starter-amqp",
-                  "lisops-starter-persistence", "lisops-starter-ai-grpc", "lisops-starter-object-storage",
-                  "lisops-starter-timeseries", "lisops-starter-browser-security")
+SHARED_MODULES = ("lisops-shared-contracts", "lisops-common", "lisops-infrastructure")
 REACTOR_MODULES = (*SHARED_MODULES, *("lisops-" + role for role in ENTRYPOINTS))
 
 

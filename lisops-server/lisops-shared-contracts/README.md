@@ -4,4 +4,4 @@
 
 本模块不承载 Spring 配置、数据库迁移、认证授权或基础设施客户端。Maven Enforcer 同时检查直接与传递依赖，阻止已列出的运行框架和基础设施依赖进入契约模块。协议源统一维护在 `contracts/`，不直接修改生成文件。
 
-服务运行基础见 [lisops-platform-starter](../lisops-platform-starter/README.md)。
+服务共同运行基础见 [lisops-common](../lisops-common/README.md)，运行角色的设施选择见[后端说明](../README.md)。

@@ -550,24 +550,32 @@ class IdentityPersistenceIntegrationTest {
          */
         @Override public Instant instant() { return instant.get(); }
     }
-    private static final java.util.List<org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory> testConnections = new java.util.ArrayList<>();
+    private static final java.util.List<org.springframework.context.annotation.AnnotationConfigApplicationContext> testRedisContexts = new java.util.ArrayList<>();
 
     /**
-     * 创建本测试拥有的真实 Redis 连接，供统一清理顺序关闭。
+     * 由官方自动配置创建真实 Redis 模板，登记上下文以统一释放其工厂和客户端资源。
      * @param dependencies 隔离 Redis 配置
-     * @return 使用该连接的 Redis 模板
+     * @return 由本测试上下文管理连接生命周期的官方字符串模板
      */
     private static org.springframework.data.redis.core.StringRedisTemplate testRedisTemplate(DependencyProperties dependencies) {
-        var connection = new io.lisops.foundation.integration.RedisInfrastructureConfiguration().redisConnectionFactory(dependencies);
-        connection.afterPropertiesSet();
-        testConnections.add(connection);
-        return new org.springframework.data.redis.core.StringRedisTemplate(connection);
+        var settings = dependencies.redis();
+        var redisContext = new org.springframework.context.annotation.AnnotationConfigApplicationContext();
+        org.springframework.boot.test.util.TestPropertyValues.of(
+                "spring.data.redis.host=" + settings.host(), "spring.data.redis.port=" + settings.port(),
+                "spring.data.redis.password=" + settings.password(), "spring.data.redis.timeout=" + settings.timeout(),
+                "spring.data.redis.connect-timeout=" + settings.timeout(),
+                "spring.data.redis.lettuce.shutdown-timeout=100ms", "spring.data.redis.lettuce.pool.enabled=false")
+                .applyTo(redisContext);
+        redisContext.register(org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration.class);
+        testRedisContexts.add(redisContext);
+        redisContext.refresh();
+        return redisContext.getBean(org.springframework.data.redis.core.StringRedisTemplate.class);
     }
 
-    /** 在撤销令牌、清理隔离命名空间后关闭本测试拥有的连接。 */
+    /** 在撤销令牌、清理隔离命名空间后关闭本测试拥有的官方 Redis 上下文。 */
     private static void closeTestConnections() {
-        testConnections.forEach(org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory::destroy);
-        testConnections.clear();
+        testRedisContexts.forEach(org.springframework.context.annotation.AnnotationConfigApplicationContext::close);
+        testRedisContexts.clear();
     }
 
 }

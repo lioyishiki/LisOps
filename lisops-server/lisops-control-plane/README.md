@@ -4,6 +4,8 @@
 
 使用上级工程的 Maven Wrapper 构建，运行 `target/lisops-control-plane-0.1.0-SNAPSHOT.jar`。启动前通过环境变量注入运行设置，配置项见 [后端说明](../README.md)。
 
+运行依赖由本模块 POM 直接声明官方 starter 和 SDK。共享配置通过显式 `@Import` 装配；AI gRPC、VictoriaMetrics 和对象存储适配放在本服务的 `infrastructure` 包中。MinIO 基础存取和证据对象存储复用同一个 Spring 管理的 `MinioClient`，证据业务继续独立执行私有桶、对象大小、哈希与读取授权约束。
+
 ## 身份与浏览器配置
 
 配置由 `application-browser.properties`、`application-recovery.properties`、`application-bootstrap.properties` 分别承载。服务只读取运行环境中的值，仓库不保存真实地址、账户、密码或密钥。

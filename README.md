@@ -21,7 +21,7 @@ MinIO 首次运行需要从锁定源码构建。完整端口、认证、诊断�
 
 ## 服务基础
 
-Java 角色提供健康、就绪、实例身份和 OpenAPI 导出；共享基础包括配置校验、数据库迁移、基础客户端、结构化日志及指标。control-plane 提供身份、权限、资产、指标、告警与受控证据管理，API gateway 转发浏览器业务并校验请求边界。agent-gateway 管理主动 WSS 连接、路由租约和类型化采集请求。Python 通过 gRPC 返回确定的合成诊断结果，并提供 LangGraph 最小图验证。Go 探针支持 Linux amd64 和 Windows amd64 的主机采集，Vue 提供对应管理、监控和诊断页面。
+Java 角色提供健康、就绪、实例身份和 OpenAPI 导出；`lisops-common` 保存共同运行能力，`lisops-infrastructure` 保存共享项目适配和数据库迁移，各服务在自身 POM 中直接选择所需官方 starter 或 SDK。control-plane 提供身份、权限、资产、指标、告警与受控证据管理，API gateway 转发浏览器业务并校验请求边界。agent-gateway 管理主动 WSS 连接、路由租约和类型化采集请求。Python 通过 gRPC 返回确定的合成诊断结果，并提供 LangGraph 最小图验证。Go 探针支持 Linux amd64 和 Windows amd64 的主机采集，Vue 提供对应管理、监控和诊断页面。
 
 浏览器通过 HttpOnly Cookie 登录，写操作使用会话绑定 CSRF 和精确 Origin 校验。动作权限与主机资源授权共同生效，管理员也须获得主机范围授权。主机建档保持“未注册”，注册凭证绑定单台主机、10 分钟有效且只能消费一次。探针通过 HTTPS 注册后保存独立身份，以 WSS 主动连接；只有首个有效心跳才确认在线。平台每 10 秒接收心跳，最后有效心跳达到 30 秒后判离线，支持身份轮换和吊销。Linux、Windows 支持 CPU、内存、磁盘、网络和运行时间采集；不支持的观测明确标为缺失。
 
@@ -53,7 +53,7 @@ Go 探针主动建立 WSS 连接，上报主机数据并接收任务；Java 服�
 
 | 领域 | 当前实现 | 使用边界与后续工作 |
 | --- | --- | --- |
-| Java 工程 | JDK 21、Maven Wrapper 3.9.11、Spring Boot 3.5.16、Spring MVC、Bean Validation | 四个运行角色；Cloud 2025.0.0 / Alibaba 2025.0.0.0；OpenFeign / LoadBalancer、Nacos 官方发现集成与 Servlet Gateway MVC |
+| Java 工程 | JDK 21、Maven Wrapper 3.9.11、Spring Boot 3.5.16、Spring MVC、Bean Validation | 四个运行角色直接声明官方 starter；三个普通共享库；Cloud 2025.0.0 / Alibaba 2025.0.0.0；OpenFeign / LoadBalancer、Nacos 官方发现集成与 Servlet Gateway MVC |
 | 认证授权 | Sa-Token 1.46.0、会话 Cookie、CSRF、服务端动作及主机授权 | 业务授权由 control-plane 裁决 |
 | 数据访问 | PostgreSQL、Flyway、MyBatis-Plus 3.5.17、CosId 4.1.1 | 实体使用 BIGINT 雪花主键与逻辑关联，API 使用十进制字符串；官方 PostgreSQL 租约协调节点，保留事务、行锁和乐观锁边界 |
 | 服务通信 | OpenFeign / LoadBalancer / OkHttp、Nacos Discovery Starter、gRPC Java 1.84.0 / Protobuf 4.35.1、WSS | 探针内部 HTTP 使用官方声明式客户端与发现；精确连接归属由业务核验；Java → Python 使用 gRPC，探针主动连接 WSS |
@@ -63,7 +63,7 @@ Go 探针主动建立 WSS 连接，上报主机数据并接收任务；Java 服�
 | 缓存与连接路由 | Redis、Spring Data Redis / Lettuce | 缓存、认证与路由租约共用 Spring 管理的单一连接工厂和字符串模板；键命名空间及 Lua 栅栏保留 |
 | 消息 | RabbitMQ、Spring AMQP | 官方 RabbitTemplate 确认与监听容器；outbox / inbox 保留持久重试、去重和提交后 ACK |
 | 指标与观测 | VictoriaMetrics、Actuator、Micrometer / Prometheus、OpenTelemetry | VM 保存主机时序值；Java HTTP / gRPC 与 Python 使用标准 SDK，默认没有外部 trace exporter |
-| 证据对象 | MinIO Java SDK 8.5.17 | 私有证据对象；权限与读取期限由业务接口核验 |
+| 证据对象 | MinIO Java SDK 8.5.17 | control-plane 统一管理一个 MinioClient；私有证据对象的权限与读取期限由业务接口核验 |
 | 本地部署 | Docker Compose、PostgreSQL + pgvector、Redis、RabbitMQ、Nacos、VictoriaMetrics、MinIO | pgvector 环境已准备，向量检索业务尚未实现 |
 
 版本以各模块 POM 和锁文件为准。后续框架接入需单独完成兼容性与行为验证；当前技术基线不代表所有依赖组合均已完成生产维护期评估。
@@ -72,7 +72,7 @@ Go 探针主动建立 WSS 连接，上报主机数据并接收任务；Java 服�
 
 | 目录 | 职责 |
 | --- | --- |
-| `lisops-server` | Java 后端，包括四个运行角色、纯协议契约与共享运行基础；[模块及依赖说明](lisops-server/README.md) |
+| `lisops-server` | Java 后端，包括四个运行角色、纯协议契约、共同运行库和共享基础设施适配库；[模块及依赖说明](lisops-server/README.md) |
 | `lisops-agent` | HTTPS 注册、WSS 心跳、主机指标、持久补传和受控进程/日志采集 |
 | `lisops-ai-service` | Python gRPC 合成诊断和 LangGraph 最小图；后续接入真实诊断工作流 |
 | `lisops-web` | 登录、资产、权限、审计、探针连接、指标图表、规则告警和证据查询界面 |

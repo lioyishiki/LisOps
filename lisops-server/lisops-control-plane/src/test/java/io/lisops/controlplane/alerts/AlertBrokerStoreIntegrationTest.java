@@ -5,6 +5,7 @@ import com.rabbitmq.client.Channel;
 import io.lisops.controlplane.alerts.dto.AlertPublishLease;
 import io.lisops.controlplane.alerts.integration.AlertBroker;
 import io.lisops.controlplane.evidence.integration.EvidenceObjectStore;
+import io.lisops.controlplane.infrastructure.storage.ObjectStorageConfiguration;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.integration.DependencyProperties;
 import io.lisops.foundation.integration.RabbitInfrastructureConfiguration;
@@ -30,6 +31,11 @@ import org.springframework.amqp.core.DirectExchange;
 import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitAdmin;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.boot.autoconfigure.amqp.RabbitAutoConfiguration;
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
+import org.springframework.boot.test.util.TestPropertyValues;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import static io.lisops.controlplane.support.TestEntityIds.nextId;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -41,6 +47,7 @@ import static org.mockito.Mockito.when;
 class AlertBrokerStoreIntegrationTest {
     private AlertBroker broker;
     private CachingConnectionFactory messageFactory;
+    private AnnotationConfigApplicationContext messageContext;
     private EvidenceObjectStore objects;
     private MinioClient minio;
     private String storeEndpoint;
@@ -55,16 +62,16 @@ class AlertBrokerStoreIntegrationTest {
         storeEndpoint="http://127.0.0.1:"+required("LISOPS_TEST_EVIDENCE_STORE_PORT");
         when(dependencies.store()).thenReturn(new DependencyProperties.Store(URI.create(storeEndpoint),required("LISOPS_TEST_EVIDENCE_STORE_ACCESS_KEY"),
                 required("LISOPS_TEST_EVIDENCE_STORE_SECRET_KEY"),Duration.ofSeconds(2)));
-        messageFactory=new RabbitInfrastructureConfiguration().rabbitConnectionFactory(dependencies);
-        var template=new RabbitInfrastructureConfiguration().rabbitTemplate(messageFactory);
+        initializeBroker(dependencies);
+        var template=messageContext.getBean(RabbitTemplate.class);
         var admin=new RabbitAdmin(messageFactory);
         String queue="lisops.local.alerts";
         admin.declareExchange(new DirectExchange(queue,true,false));
         admin.declareQueue(new Queue(queue,true,false,false));
         admin.declareBinding(new Binding(queue,Binding.DestinationType.QUEUE,queue,"alert",java.util.Map.of()));
         broker=new AlertBroker(runtime,dependencies,new ObjectMapper().registerModule(new io.lisops.foundation.http.EntityIdJsonModule()),template,"http://127.0.0.1:"+required("LISOPS_TEST_ALERT_MQ_MANAGEMENT_PORT"));
-        objects=new EvidenceObjectStore(runtime,dependencies);
-        minio=MinioClient.builder().endpoint(storeEndpoint).credentials(required("LISOPS_TEST_EVIDENCE_STORE_ACCESS_KEY"),required("LISOPS_TEST_EVIDENCE_STORE_SECRET_KEY")).build();
+        minio=new ObjectStorageConfiguration(dependencies).minioClient(dependencies);
+        objects=new EvidenceObjectStore(runtime,minio);
     }
 
     /**
@@ -77,9 +84,30 @@ class AlertBrokerStoreIntegrationTest {
             objects.delete(objectKey);
         }
         if (minio!=null) minio.close();
-        if (objects!=null) objects.close();
         if (broker!=null) broker.close();
-        if (messageFactory!=null) messageFactory.destroy();
+        if (messageContext!=null) messageContext.close();
+    }
+
+    /**
+     * 使用官方装配创建真实消息资源，测试结束统一关闭上下文，避免维护另一套工厂配置。
+     *
+     * @param dependencies 仅包含本次隔离依赖的连接及期限配置
+     */
+    private void initializeBroker(DependencyProperties dependencies) {
+        messageContext=new AnnotationConfigApplicationContext();
+        var settings=dependencies.broker();
+        TestPropertyValues.of("spring.config.import=classpath:foundation-broker.properties",
+                "lisops.dependencies.broker.host="+settings.host(),
+                "lisops.dependencies.broker.port="+settings.port(),
+                "lisops.dependencies.broker.username="+settings.username(),
+                "lisops.dependencies.broker.password="+settings.password(),
+                "lisops.dependencies.broker.vhost="+settings.vhost(),
+                "lisops.dependencies.broker.timeout="+settings.timeout()).applyTo(messageContext);
+        new ConfigDataApplicationContextInitializer().initialize(messageContext);
+        messageContext.registerBean(DependencyProperties.class,()->dependencies);
+        messageContext.register(RabbitAutoConfiguration.class,RabbitInfrastructureConfiguration.class);
+        messageContext.refresh();
+        messageFactory=messageContext.getBean(CachingConnectionFactory.class);
     }
 
     /**

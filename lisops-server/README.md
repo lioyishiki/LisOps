@@ -7,30 +7,27 @@ Java 21、Maven Wrapper 3.9.11 后端工程。四个角色分别打包、运行�
 | 模块 | 职责 |
 | --- | --- |
 | `lisops-shared-contracts` | protobuf / gRPC 生成类型、实体身份值对象、OpenAPI 与协议指纹；不包含 Spring 或基础设施客户端 |
-| `lisops-platform-starter` | 共同运行配置、HTTP、观测、健康聚合和无设施安全边界，依赖纯契约 |
-| `lisops-starter-discovery-remote` | Nacos 注册发现、OpenFeign 内部调用与 LoadBalancer |
-| `lisops-starter-redis` | 唯一 Redis 工厂、严格文档缓存与环境命名空间 |
-| `lisops-starter-amqp` | Spring AMQP 模板、基础消费者及消息探测 |
-| `lisops-starter-persistence` | PostgreSQL、Flyway、MyBatis-Plus、事务与迁移资源 |
-| `lisops-starter-ai-grpc` | AI gRPC 客户端、TLS 和健康 RPC |
-| `lisops-starter-object-storage` | 受路径及大小边界保护的 MinIO 客户端 |
-| `lisops-starter-timeseries` | 有总期限与响应预算的时序 HTTP 客户端 |
-| `lisops-starter-browser-security` | 浏览器会话、Sa-Token、恢复信任与共享 Redis 认证状态 |
+| `lisops-common` | 共同运行配置、HTTP、观测、健康聚合和无设施安全边界，依赖纯契约；普通共享库 |
+| `lisops-infrastructure` | 服务发现、Redis、消息、数据库及浏览器安全的项目适配和迁移资源；普通共享库 |
 | `lisops-api-gateway` | 浏览器入口校验与 HTTP 业务转发 |
 | `lisops-control-plane` | 身份、主机、探针、指标、告警及证据业务裁决 |
 | `lisops-agent-gateway` | WSS 身份、连接代次、租约、上报与采集请求路由 |
 | `lisops-task-worker` | 独立进程与基础探测；业务任务消费和执行待实现 |
 
-依赖方向为运行角色 → 选择的设施 starter → `lisops-platform-starter` → `lisops-shared-contracts`。浏览器安全额外依赖 Redis starter；设施不反向依赖业务角色。运行角色之间通过协议交互，不互相依赖业务实现。Boot 自动配置只注册所选模块，业务入口只扫描本角色包。
+后端共七个子模块：四个运行角色和三个共享库。依赖方向为运行角色 → `lisops-infrastructure` → `lisops-common` → `lisops-shared-contracts`，共享库不反向依赖业务角色。运行角色之间通过协议交互，不互相依赖业务实现。
+
+各角色在自身 POM 中直接声明实际使用的官方 starter 或 SDK，由 Spring Boot / Spring Cloud 的官方自动配置管理通用设施。`lisops-common` 和 `lisops-infrastructure` 不提供自定义 starter 或 `AutoConfiguration.imports`；角色通过显式 `@Import` 选择普通配置类，只扫描自己的业务包。基础设施库的设施依赖声明为 optional，不会因引用该库而把全部客户端带入运行角色。
 
 | 角色 | 显式选择的设施 |
 | --- | --- |
-| API gateway | discovery-remote、redis、browser-security；另使用 Gateway MVC |
-| agent gateway | discovery-remote、redis |
-| control-plane | 上述全部八类设施 |
-| task-worker | discovery-remote、amqp、persistence |
+| API gateway | Nacos、OpenFeign / LoadBalancer、Redis、Sa-Token、Gateway MVC |
+| agent gateway | Nacos、OpenFeign / LoadBalancer、Redis、WebSocket |
+| control-plane | Nacos、OpenFeign / LoadBalancer、Redis、AMQP、MyBatis-Plus / Flyway、Sa-Token、gRPC、MinIO SDK |
+| task-worker | Nacos、OpenFeign / LoadBalancer、AMQP、MyBatis-Plus / Flyway |
 
 两个 gateway 的运行依赖不包含 JDBC、Flyway、AMQP、MinIO 或 AI gRPC 传输客户端。
+
+AI gRPC、VictoriaMetrics 和 MinIO 仅由 control-plane 使用，代码分别放在其 `infrastructure.ai`、`infrastructure.timeseries`、`infrastructure.storage` 包中。MinIO 使用一个由 Spring 管理的 `MinioClient`，基础存取探测和证据存储共同复用；证据私有桶、哈希、读取期限及权限仍由业务层校验。
 
 主机资产模块已按业务内分层：
 
@@ -52,7 +49,7 @@ io.lisops.controlplane.hosts
 
 运行框架为 Spring Boot 3.5.16 / Spring MVC / Validation，身份使用 Sa-Token 1.46.0，数据库变更使用 Flyway。MyBatis-Plus 3.5.17 提供分页、乐观锁和业务 mapper 装配；保留需要行锁、条件更新及 PostgreSQL 特性的显式参数化 SQL。Spring Cloud 2025.0.0 / Alibaba 2025.0.0.0 管理兼容版本；探针内部 HTTP 已使用 OpenFeign 4.3.0 与 LoadBalancer，浏览器网关使用 Spring Cloud Gateway Server Web MVC 的功能路由与官方代理交换。
 
-探针身份、连接、指标、探测和证据 HTTP 调用使用 OpenFeign + 官方 LoadBalancer + Feign OkHttp；连接归属转发使用发现后核验的精确实例 URI。Nacos Starter 负责自动注册、发现与注销，项目仅保留环境/角色白名单及就绪适配。AI 调用使用 grpc-java 1.84.0 / Protobuf 4.35.1。所有内部 Feign 禁止自动重试与重定向，保留业务独立总期限、响应字节上限、服务身份与追踪传播。缓存、认证与租约共用由 Spring 管理的单一 Spring Data Redis / Lettuce 工厂和字符串模板，业务适配不关闭共享资源，消息链路使用 Spring AMQP 官方模板与监听容器，证据对象使用 MinIO SDK。Actuator / Micrometer 提供进程观测；HTTP 与 AI RPC 已共用真实 OpenTelemetry SDK 与官方传播；默认未配置外部 exporter。
+探针身份、连接、指标、探测和证据 HTTP 调用使用 OpenFeign + 官方 LoadBalancer + Feign OkHttp；连接归属转发使用发现后核验的精确实例 URI。Nacos 官方 starter 负责自动注册、发现与注销，项目仅保留环境/角色白名单及就绪适配。AI 调用使用 grpc-java 1.84.0 / Protobuf 4.35.1。所有内部 Feign 禁止自动重试与重定向，保留业务独立总期限、响应字节上限、服务身份与追踪传播。缓存、认证与租约共用由 Spring 管理的单一 Spring Data Redis / Lettuce 工厂和字符串模板，业务适配不关闭共享资源，消息链路使用 Spring AMQP 官方模板与监听容器，证据对象使用 MinIO SDK。Actuator / Micrometer 提供进程观测；HTTP 与 AI RPC 已共用真实 OpenTelemetry SDK 与官方传播；默认未配置外部 exporter。
 
 ## 构建与运行
 
@@ -75,7 +72,7 @@ Windows使用 `mvnw.cmd`。集成验证使用 `./mvnw -Pintegration verify`，�
 | `LISOPS_DB_SCHEMA`, `LISOPS_DB_POOL_SIZE` | 业务schema和连接池上限 |
 | `LISOPS_DB_CONNECTION_TIMEOUT`, `LISOPS_DB_MIGRATION_LOCK_TIMEOUT` | 连接和迁移锁等待上限 |
 
-依赖连接配置分别位于共享资源的 `foundation-nacos.properties`、`foundation-redis.properties`、`foundation-broker.properties`、`foundation-storage.properties`、`foundation-metrics.properties` 和 `foundation-management.properties`。按角色选择的设施注入以下变量；实际配置文件应保存在 Git 忽略目录，通过部署工具加载到进程环境。
+共同运行和日志配置位于 `lisops-common`；Nacos、Redis、RabbitMQ 及浏览器安全配置位于 `lisops-infrastructure`；AI、MinIO 和时序连接配置位于 control-plane。各角色的 `application.yaml` 显式导入所需配置资源；数据库迁移 SQL 位于 `lisops-infrastructure/src/main/resources/db/migration`。按角色选择的设施注入以下变量；实际配置文件应保存在 Git 忽略目录，通过部署工具加载到进程环境。
 
 | 环境变量 | 用途 |
 | --- | --- |

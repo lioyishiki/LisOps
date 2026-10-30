@@ -1,7 +1,6 @@
 package io.lisops.controlplane.evidence.integration;
 
 import io.lisops.foundation.config.RuntimeProperties;
-import io.lisops.foundation.integration.DependencyProperties;
 import io.minio.BucketExistsArgs;
 import io.minio.GetBucketPolicyArgs;
 import io.minio.GetObjectArgs;
@@ -11,12 +10,10 @@ import io.minio.PutObjectArgs;
 import io.minio.RemoveObjectArgs;
 import io.minio.errors.ErrorResponseException;
 import io.minio.errors.MinioException;
-import jakarta.annotation.PreDestroy;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.security.GeneralSecurityException;
 import java.util.Map;
-import okhttp3.OkHttpClient;
 import org.springframework.stereotype.Component;
 
 /** 证据专用私有桶；对象只允许条件创建，不提供覆盖或预签名下载入口。 */
@@ -25,15 +22,13 @@ public class EvidenceObjectStore {
     private final MinioClient client;
     private final String bucket;
     /**
-     * 绑定环境隔离桶和有界客户端。
+     * 绑定环境隔离桶，并复用容器统一管理的有界客户端。
      * @param runtime 当前部署环境
-     * @param dependencies 外部MinIO身份
-     * @throws IllegalArgumentException 对象存储端点、身份或客户端超时配置不符合 SDK 约束
+     * @param client 由对象存储配置统一创建和关闭的共享客户端
      */
-    public EvidenceObjectStore(RuntimeProperties runtime,DependencyProperties dependencies) {
-        var configuration=dependencies.store(); bucket="lisops-"+runtime.environment()+"-evidence";
-        var transport=new OkHttpClient.Builder().callTimeout(configuration.timeout()).connectTimeout(configuration.timeout()).readTimeout(configuration.timeout()).build();
-        client=MinioClient.builder().endpoint(configuration.endpoint().toString()).credentials(configuration.accessKey(),configuration.secretKey()).httpClient(transport,true).build();
+    public EvidenceObjectStore(RuntimeProperties runtime,MinioClient client) {
+        bucket="lisops-"+runtime.environment()+"-evidence";
+        this.client=client;
     }
     /**
      * 验证无桶策略后以If-None-Match创建唯一对象。
@@ -94,9 +89,4 @@ public class EvidenceObjectStore {
             if (!"NoSuchBucketPolicy".equals(absent.errorResponse().code())) throw absent;
         }
     }
-    /**
-     * 停止对象存储传输。
-     * @throws Exception 关闭客户端失败
-     */
-    @PreDestroy public void close() throws Exception { client.close(); }
 }
