@@ -1,5 +1,6 @@
 package io.lisops.apigateway.browser;
 
+import io.lisops.contracts.EntityId;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -57,8 +58,19 @@ public final class BoundedGatewayRequestFactory implements ClientHttpRequestFact
      * @return 可以对外写出前完整预读的最大字节数
      */
     static int maximumResponse(URI uri) {
-        if (uri.getPath().equals("/foundation/ai/diagnose")) return 262144;
-        return uri.getPath().matches("/api/v1/hosts/[a-fA-F0-9-]{36}/metrics/query") ? 16777216 : 1048576;
+        String path = uri.getPath();
+        if (path.equals("/foundation/ai/diagnose")) return 262144;
+        String prefix = "/api/v1/hosts/";
+        String suffix = "/metrics/query";
+        if (!path.startsWith(prefix) || !path.endsWith(suffix)
+                || path.length() <= prefix.length() + suffix.length()) return 1048576;
+        try {
+            // 复用实体身份合同，只有规范雪花 ID 的精确指标路径获得批量响应预算。
+            EntityId.parse(path.substring(prefix.length(), path.length() - suffix.length()));
+            return 16777216;
+        } catch (IllegalArgumentException invalidIdentity) {
+            return 1048576;
+        }
     }
 
     /** 关闭时取消未完成调用并释放共享连接池，官方代理不拥有这些底层资源。 */

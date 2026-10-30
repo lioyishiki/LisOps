@@ -50,7 +50,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 /** 以真实 HTTP 上游验证官方代理与 Servlet 安全链的公开合同及完整正文预算。 */
 class GatewayForwardingTest {
     private static final String ORIGIN = "http://localhost:5173";
-    private static final String METRICS_PATH = "/api/v1/hosts/11111111-1111-4111-8111-111111111111/metrics/query";
+    private static final String METRICS_PATH = "/api/v1/hosts/9007199254740993/metrics/query";
     private HttpServer upstream;
     private ExecutorService responses;
     private AnnotationConfigWebApplicationContext context;
@@ -220,6 +220,21 @@ class GatewayForwardingTest {
         assertFailure(mvc.perform(get(METRICS_PATH)).andReturn().getResponse(), 503, "ROUTE_UNAVAILABLE");
         response = exchange -> respondChunked(exchange, 1048577);
         assertFailure(mvc.perform(get(METRICS_PATH + "/extra")).andReturn().getResponse(), 503, "ROUTE_UNAVAILABLE");
+    }
+
+    /** 验证指标预算复用正 BIGINT 身份边界，旧 UUID 和非规范文本不会获得额外额度。 */
+    @Test void metricsBudgetRequiresCanonicalSnowflakeIdentity() {
+        for (String id : List.of("1", "9007199254740993", "9223372036854775807")) {
+            assertEquals(16777216, BoundedGatewayRequestFactory.maximumResponse(
+                    URI.create("https://localhost/api/v1/hosts/" + id + "/metrics/query")), id);
+        }
+        for (String id : List.of("", "0", "01", "-1", "+1", "1.0", "9223372036854775808",
+                "10000000000000000000", "11111111-1111-4111-8111-111111111111", "1/extra")) {
+            assertEquals(1048576, BoundedGatewayRequestFactory.maximumResponse(
+                    URI.create("https://localhost/api/v1/hosts/" + id + "/metrics/query")), id);
+        }
+        assertEquals(1048576, BoundedGatewayRequestFactory.maximumResponse(
+                URI.create("https://localhost/api/v1/hosts/metrics/query")));
     }
 
     /**
