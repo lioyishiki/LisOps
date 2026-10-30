@@ -28,6 +28,25 @@ class AgentProtocolTest {
     }
 
     /**
+     * 验证雪花实体身份精度及严格字符串类型，随机消息身份仍维持原合同。
+     *
+     * @throws Exception 读取协议夹具或解析 JSON 边界输入失败
+     */
+    @Test void entityIdsPreserveBigintDigitsAndRejectLegacyOrRoundedValues() throws Exception {
+        for (String id : List.of("9007199254740993", "9223372036854775807")) {
+            ObjectNode envelope = heartbeat(); envelope.put("agentId", id);
+            assertEquals(id, router.incoming(envelope.toString()).agentId());
+        }
+        for (String id : List.of("0", "01", "+1", "1e3", "1.0", "9223372036854775808",
+                "00000000-0000-0000-0000-000000000001", "1\n")) {
+            ObjectNode envelope = heartbeat(); envelope.put("agentId", id);
+            assertThrows(ProtocolFailure.class, () -> router.incoming(envelope.toString()), id);
+        }
+        ObjectNode numeric = heartbeat(); numeric.put("agentId", 9007199254740993L);
+        assertThrows(ProtocolFailure.class, () -> router.incoming(numeric.toString()));
+    }
+
+    /**
      * 逐字段删除并添加额外字段，验证信封必须恰好满足九字段契约。
      *
      * @throws Exception 协议夹具文件读取、JSON 解析或等待关联结果失败
@@ -160,7 +179,7 @@ class AgentProtocolTest {
      */
     private ObjectNode heartbeat() throws Exception {
         return (ObjectNode) json.readTree("""
-                {"protocolVersion":1,"messageId":"message-1","agentId":"agent-1","connectionEpoch":1,"sequence":1,
+                {"protocolVersion":1,"messageId":"message-1","agentId":"9007199254740993","connectionEpoch":1,"sequence":1,
                  "correlationId":null,"type":"HEARTBEAT","sentAt":"2026-10-26T00:00:00Z",
                  "payload":{"platform":"windows-amd64","hostname":"host","agentVersion":"0.1.0","capabilities":["HEARTBEAT","BASIC_INFO"]}}
                 """);

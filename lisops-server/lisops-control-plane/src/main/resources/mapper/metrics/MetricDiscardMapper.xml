@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.lisops.controlplane.metrics.mapper.MetricDiscardMapper">
+    <resultMap id="generation" type="io.lisops.controlplane.metrics.dto.MetricPersistenceRows$GenerationRow">
+        <constructor>
+            <arg column="spool_generation" javaType="java.util.UUID"/>
+            <arg column="last_loss_seq" javaType="java.lang.Long"/>
+        </constructor>
+    </resultMap>
+    <select id="lockAgent" resultType="io.lisops.contracts.EntityId">
+        SELECT id FROM agents WHERE id=#{agentId} FOR UPDATE
+    </select>
+    <select id="summaryHashes" resultType="java.lang.String">
+        SELECT summary_hash FROM metric_discard_summaries WHERE agent_id=#{agentId} AND spool_generation=#{generation} AND loss_seq=#{sequence}
+    </select>
+    <select id="summaryCount" resultType="long">
+        SELECT count(*) FROM metric_discard_summaries WHERE agent_id=#{agentId} AND expires_at&gt;clock_timestamp()
+    </select>
+    <insert id="insertSummary">
+        INSERT INTO metric_discard_summaries(agent_id,spool_generation,loss_seq,summary_hash,point_count,reason,incomplete,missing_summary_count)
+        VALUES (#{agentId},#{summary.spoolGeneration},#{summary.lossSeq},#{hash},#{summary.count},#{summary.reason},#{summary.summaryIncomplete},#{summary.missingSummaryCount})
+    </insert>
+    <insert id="insertPoint">
+        INSERT INTO metric_discard_points(agent_id,spool_generation,loss_seq,sample_id,point_key_hash) VALUES (#{agentId},#{summary.spoolGeneration},#{summary.lossSeq},#{point.sampleId},#{point.pointKeyHash})
+    </insert>
+    <select id="lockGeneration" resultMap="generation">
+        SELECT spool_generation,last_loss_seq FROM metric_loss_generations WHERE agent_id=#{agentId} FOR UPDATE
+    </select>
+    <select id="retiredCount" resultType="int">
+        SELECT count(*) FROM metric_loss_generation_history WHERE agent_id=#{agentId} AND spool_generation=#{generation}
+    </select>
+    <select id="retiredGenerationCount" resultType="long">
+        SELECT count(*) FROM metric_loss_generation_history WHERE agent_id=#{agentId}
+    </select>
+    <insert id="retireGeneration">
+        INSERT INTO metric_loss_generation_history(agent_id,spool_generation) VALUES (#{agentId},#{generation}) ON CONFLICT DO NOTHING
+    </insert>
+    <insert id="advanceGeneration">
+        INSERT INTO metric_loss_generations(agent_id,spool_generation,last_loss_seq) VALUES (#{agentId},#{summary.spoolGeneration},#{summary.lossSeq}) ON CONFLICT(agent_id) DO UPDATE SET spool_generation=excluded.spool_generation,last_loss_seq=excluded.last_loss_seq
+    </insert>
+    <select id="associationKeys" resultType="java.lang.String">
+        SELECT point_key FROM metric_sample_associations WHERE agent_id=#{agentId} AND sample_id=#{sampleId}
+    </select>
+    <select id="pointOwners" resultType="io.lisops.contracts.EntityId">
+        SELECT agent_id FROM metric_point_keys WHERE point_key=#{pointKey}
+    </select>
+</mapper>

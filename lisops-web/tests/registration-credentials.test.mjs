@@ -7,10 +7,12 @@ import { compileScript, parse } from '@vue/compiler-sfc';
 import ts from 'typescript';
 import * as vue from 'vue';
 import { createServer } from 'vite';
+import { apiModuleFactory } from './api-module.mjs';
 
 let compiler;
 let operation;
 let client;
+let credentialsApi;
 let componentScript;
 let dialog;
 const originalDocument = globalThis.document;
@@ -22,11 +24,12 @@ before(async () => {
         configFile: false,
         root: fileURLToPath(new URL('..', import.meta.url)),
         logLevel: 'error',
-        server: { middlewareMode: true },
+        server: { middlewareMode: true, hmr: false, ws: false },
         appType: 'custom'
     });
     operation = await compiler.ssrLoadModule('/src/composables/operation.ts');
     client = await compiler.ssrLoadModule('/src/api/client.ts');
+    credentialsApi = await apiModuleFactory(new URL('../src/api/credentials.ts', import.meta.url), client);
     const filename = fileURLToPath(new URL('../src/components/RegistrationCredentials.vue', import.meta.url));
     const source = await readFile(filename, 'utf8');
     const { descriptor } = parse(source, { filename });
@@ -78,7 +81,7 @@ function issuedCredential() {
 function componentWithTransport(request) {
     const imports = {
         vue,
-        '../api/client': { ...client, request },
+        '../api/credentials': credentialsApi(request),
         '../composables/operation': operation,
         '../composables/session': { useSession: () => ({ can: () => true }) }
     };

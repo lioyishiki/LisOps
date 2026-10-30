@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // 主机资产入口：管理筛选分页、资产编辑、批量分组、资源授权与注册凭证。
+import ValidatedForm from '../components/ValidatedForm.vue';
 import { computed, onMounted, reactive, ref, shallowRef } from 'vue';
-import { queryString, request } from '../api/client';
+import { listHostGroups } from '../api/groups';
+import { deleteHost as removeHost, listHosts, moveHostsToGroup } from '../api/hosts';
 import DialogPanel from '../components/DialogPanel.vue';
 import HostEditor from '../components/HostEditor.vue';
 import HostGrants from '../components/HostGrants.vue';
@@ -9,6 +11,7 @@ import OperationFeedback from '../components/OperationFeedback.vue';
 import PageControls from '../components/PageControls.vue';
 import RegistrationCredentials from '../components/RegistrationCredentials.vue';
 import { useOperation } from '../composables/operation';
+import { availablePage } from '../composables/page-range';
 import { useSession } from '../composables/session';
 import type { Host, HostGroup, HostPage } from '../generated/identity-hosts-api';
 
@@ -38,10 +41,10 @@ const hasCredentialAction = computed(() =>
 
 /** 查询当前资产页，修正越界页码，并清除不再适用的批量选择。 */
 async function loadHosts(): Promise<void> {
-  hosts.value = await request('/hosts' + queryString({ ...filters, page: page.value }), 'HostPage');
-  const lastPage = Math.max(1, Math.ceil(hosts.value.total / hosts.value.size));
-  if (page.value > lastPage) {
-    page.value = lastPage;
+  hosts.value = await listHosts({ ...filters, page: page.value });
+  const nextAvailablePage = availablePage(page.value, hosts.value.total, hosts.value.size);
+  if (page.value > nextAvailablePage) {
+    page.value = nextAvailablePage;
     await loadHosts();
   }
   selectedIds.value = [];
@@ -50,7 +53,7 @@ async function loadHosts(): Promise<void> {
 /** 加载主机列表，并在有权限时同步分组选项。 */
 async function loadPage(): Promise<void> {
   await loadHosts();
-  if (can('group:read')) groups.value = await request('/host-groups', 'HostGroups');
+  if (can('group:read')) groups.value = await listHostGroups();
 }
 
 onMounted(() => execute(loadPage));
@@ -81,9 +84,7 @@ function deleteHost(): void {
   const host = deleteTarget.value;
   if (!host) return;
   void execute(async () => {
-    await request(`/hosts/${host.id}` + queryString({ version: host.version }), 'NullResult', {
-      method: 'DELETE'
-    });
+    await removeHost(host.id, host.version);
     deleteTarget.value = null;
     await loadPage();
     success.value = '主机资产已删除。';
@@ -94,16 +95,18 @@ function deleteHost(): void {
 function batchMove(): void {
   void execute(async () => {
     const selection = hosts.value.items.filter((host) => selectedIds.value.includes(host.id));
-    await request('/hosts/batch-group', 'NullResult', {
-      method: 'POST',
-      body: {
-        hosts: selection.map((host) => ({ id: host.id, version: host.version })),
-        groupId: batchGroupId.value || null
-      }
+    await moveHostsToGroup({
+      hosts: selection.map((host) => ({ id: host.id, version: host.version })),
+      groupId: batchGroupId.value || null
     });
     await loadPage();
     success.value = '所选主机分组已更新。分组不会改变主机授权。';
   });
+}
+
+/** 表格选择仅属于当前页，刷新列表后由组件清除，禁止跨页批量操作。 */
+function selectHosts(selection: Host[]): void {
+  selectedIds.value = selection.map((host) => host.id);
 }
 
 /** 将分组 ID 转成可见名称，未分组与无法解析的 ID 分别展示。 */
@@ -120,14 +123,15 @@ function groupLabel(groupId: string | null): string {
         <h1>主机资产</h1>
         <p class="muted">当前账户获授权的主机。资产登记与探针连接状态分别管理。</p>
       </div>
-      <button
+      <el-button
+        type="primary"
         v-if="can('host:write')"
         class="primary"
-        type="button"
+        native-type="button"
         @click="editor = { host: null }"
       >
         ＋ 登记主机
-      </button>
+      </el-button>
     </header>
     <div class="summary-row">
       <div class="summary-card">
@@ -138,124 +142,145 @@ function groupLabel(groupId: string | null): string {
       </div>
     </div>
     <div class="card">
-      <form class="filter-row" @submit.prevent="applyFilters">
-        <label
-          >主机名称<input v-model="filters.name" placeholder="按名称筛选" maxlength="128"
-        /></label>
-        <label v-if="can('group:read')"
-          >分组<select v-model="filters.groupId">
-            <option value="">全部分组</option>
-            <option v-for="group in groups" :key="group.id" :value="group.id">
-              {{ group.name }}
-            </option>
-          </select></label
+      <ValidatedForm :model="filters" class="filter-row" @submit.prevent="applyFilters">
+        <el-form-item
+          label="主机名称"
+          prop="name"
+          :rules="[{ max: 128, message: '主机名称最多128个字符', trigger: 'blur' }]"
+          ><el-input v-model="filters.name" placeholder="按名称筛选" maxlength="128"
+        /></el-form-item>
+        <el-form-item v-if="can('group:read')" label="分组" prop="groupId"
+          ><el-select v-model="filters.groupId">
+            <el-option value="" :label="'全部分组'" />
+            <el-option
+              v-for="group in groups"
+              :key="group.id"
+              :value="group.id"
+              :label="`${group.name}`"
+            /> </el-select
+        ></el-form-item>
+        <el-form-item label="注册状态" prop="status"
+          ><el-select v-model="filters.status">
+            <el-option value="" :label="'全部状态'" />
+            <el-option value="UNREGISTERED" :label="'未注册'" />
+            <el-option value="REGISTERED" :label="'已注册'" /> </el-select
+        ></el-form-item>
+        <el-form-item label="排序字段" prop="sort"
+          ><el-select v-model="filters.sort">
+            <el-option value="name" :label="'名称'" />
+            <el-option value="identifier" :label="'唯一标识'" />
+            <el-option value="address" :label="'地址'" />
+            <el-option value="createdAt" :label="'创建时间'" /> </el-select
+        ></el-form-item>
+        <el-form-item label="顺序" prop="order"
+          ><el-select v-model="filters.order">
+            <el-option value="asc" :label="'升序'" />
+            <el-option value="desc" :label="'降序'" /> </el-select
+        ></el-form-item>
+        <el-form-item label="每页" prop="size"
+          ><el-select v-model.number="filters.size">
+            <el-option :value="10" :label="'10 条'" />
+            <el-option :value="20" :label="'20 条'" />
+            <el-option :value="50" :label="'50 条'" /> </el-select
+        ></el-form-item>
+        <el-button native-type="submit" :disabled="pending">查询</el-button>
+        <el-button native-type="button" :disabled="pending" @click="execute(loadPage)"
+          >刷新</el-button
         >
-        <label
-          >注册状态<select v-model="filters.status">
-            <option value="">全部状态</option>
-            <option value="UNREGISTERED">未注册</option>
-            <option value="REGISTERED">已注册</option>
-          </select></label
-        >
-        <label
-          >排序字段<select v-model="filters.sort">
-            <option value="name">名称</option>
-            <option value="identifier">唯一标识</option>
-            <option value="address">地址</option>
-            <option value="createdAt">创建时间</option>
-          </select></label
-        >
-        <label
-          >顺序<select v-model="filters.order">
-            <option value="asc">升序</option>
-            <option value="desc">降序</option>
-          </select></label
-        >
-        <label
-          >每页<select v-model.number="filters.size">
-            <option :value="10">10 条</option>
-            <option :value="20">20 条</option>
-            <option :value="50">50 条</option>
-          </select></label
-        >
-        <button type="submit" :disabled="pending">查询</button>
-        <button type="button" :disabled="pending" @click="execute(loadPage)">刷新</button>
-      </form>
+      </ValidatedForm>
       <OperationFeedback :failure="failure" :success="success" />
       <div v-if="can('host:write')" class="bulk-actions">
         <span>已选择 {{ selectedIds.length }} 台</span
-        ><select v-model="batchGroupId" aria-label="批量目标分组">
-          <option value="">移出分组</option>
-          <option v-for="group in groups" :key="group.id" :value="group.id">
-            移入 {{ group.name }}
-          </option></select
-        ><button type="button" :disabled="pending || !selectedIds.length" @click="batchMove">
+        ><el-select v-model="batchGroupId" aria-label="批量目标分组">
+          <el-option value="" :label="'移出分组'" />
+          <el-option
+            v-for="group in groups"
+            :key="group.id"
+            :value="group.id"
+            :label="`移入 ${group.name}`" /></el-select
+        ><el-button
+          native-type="button"
+          :disabled="pending || !selectedIds.length"
+          @click="batchMove"
+        >
           调整分组
-        </button>
+        </el-button>
       </div>
       <div class="table-scroll" :aria-busy="pending">
-        <table>
-          <thead>
-            <tr>
-              <th v-if="can('host:write')">选择</th>
-              <th>主机</th>
-              <th>地址</th>
-              <th>平台</th>
-              <th>分组</th>
-              <th>注册状态</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="host in hosts.items" :key="host.id">
-              <td v-if="can('host:write')">
-                <input
-                  v-model="selectedIds"
-                  type="checkbox"
-                  :value="host.id"
-                  :aria-label="`选择 ${host.name}`"
-                  :disabled="pending"
-                />
-              </td>
-              <td>
-                <button class="text-link" type="button" @click="detailHost = host">
-                  {{ host.name }}</button
-                ><small class="muted mono">{{ host.identifier }}</small>
-              </td>
-              <td class="mono">{{ host.address }}</td>
-              <td>{{ host.platform === 'LINUX' ? 'Linux' : 'Windows' }}</td>
-              <td>{{ groupLabel(host.groupId) }}</td>
-              <td>
-                <span class="status-pill">{{
-                  host.registrationStatus === 'UNREGISTERED' ? '未注册' : '已注册'
-                }}</span>
-              </td>
-              <td>
-                <div class="row-actions">
-                  <button v-if="can('host:write')" type="button" @click="editor = { host }">
-                    编辑</button
-                  ><button v-if="can('host:grant')" type="button" @click="grantHost = host">
-                    授权</button
-                  ><button v-if="hasCredentialAction" type="button" @click="credentialHost = host">
-                    凭证</button
-                  ><button
-                    v-if="can('host:write')"
-                    class="danger-link"
-                    type="button"
-                    @click="deleteTarget = host"
-                  >
-                    删除
-                  </button>
-                </div>
-              </td>
-            </tr>
-            <tr v-if="!pending && !failure && !hosts.items.length">
-              <td :colspan="can('host:write') ? 7 : 6" class="empty-cell">
-                暂无符合条件的授权主机
-              </td>
-            </tr>
-          </tbody>
-        </table>
+        <el-table :data="hosts.items" row-key="id" @selection-change="selectHosts">
+          <el-table-column
+            v-if="can('host:write')"
+            type="selection"
+            :selectable="() => !pending"
+            :reserve-selection="false"
+          />
+          <!-- @vue-generic {Host} -->
+          <el-table-column label="主机"
+            ><template #default="{ row: host }">
+              <el-button link class="text-link" native-type="button" @click="detailHost = host">
+                {{ host.name }}</el-button
+              ><small class="muted mono">{{ host.identifier }}</small>
+            </template></el-table-column
+          >
+          <!-- @vue-generic {Host} -->
+          <el-table-column label="地址"
+            ><template #default="{ row: host }"
+              ><span class="mono">{{ host.address }}</span></template
+            ></el-table-column
+          >
+          <!-- @vue-generic {Host} -->
+          <el-table-column label="平台"
+            ><template #default="{ row: host }">{{
+              host.platform === 'LINUX' ? 'Linux' : 'Windows'
+            }}</template></el-table-column
+          >
+          <!-- @vue-generic {Host} -->
+          <el-table-column label="分组"
+            ><template #default="{ row: host }">{{
+              groupLabel(host.groupId)
+            }}</template></el-table-column
+          >
+          <!-- @vue-generic {Host} -->
+          <el-table-column label="注册状态"
+            ><template #default="{ row: host }">
+              <span class="status-pill">{{
+                host.registrationStatus === 'UNREGISTERED' ? '未注册' : '已注册'
+              }}</span>
+            </template></el-table-column
+          >
+          <!-- @vue-generic {Host} -->
+          <el-table-column label="操作"
+            ><template #default="{ row: host }">
+              <div class="row-actions">
+                <el-button v-if="can('host:write')" native-type="button" @click="editor = { host }">
+                  编辑</el-button
+                ><el-button v-if="can('host:grant')" native-type="button" @click="grantHost = host">
+                  授权</el-button
+                ><el-button
+                  v-if="hasCredentialAction"
+                  native-type="button"
+                  @click="credentialHost = host"
+                >
+                  凭证</el-button
+                ><el-button
+                  link
+                  type="danger"
+                  v-if="can('host:write')"
+                  class="danger-link"
+                  native-type="button"
+                  @click="deleteTarget = host"
+                >
+                  删除
+                </el-button>
+              </div>
+            </template></el-table-column
+          >
+          <template #empty
+            ><span v-if="!pending &amp;&amp; !failure &amp;&amp; !hosts.items.length">
+              暂无符合条件的授权主机
+            </span></template
+          >
+        </el-table>
       </div>
       <PageControls
         :page="page"
@@ -304,10 +329,17 @@ function groupLabel(groupId: string | null): string {
       ><p>将删除「{{ deleteTarget.name }}」的资产记录，请核对主机信息。</p>
       <OperationFeedback :failure="failure" />
       <div class="form-actions">
-        <button type="button" :disabled="pending" @click="deleteTarget = null">取消</button
-        ><button class="danger-button" type="button" :disabled="pending" @click="deleteHost">
+        <el-button native-type="button" :disabled="pending" @click="deleteTarget = null"
+          >取消</el-button
+        ><el-button
+          type="danger"
+          class="danger-button"
+          native-type="button"
+          :disabled="pending"
+          @click="deleteHost"
+        >
           确认删除
-        </button>
+        </el-button>
       </div></DialogPanel
     >
   </section>

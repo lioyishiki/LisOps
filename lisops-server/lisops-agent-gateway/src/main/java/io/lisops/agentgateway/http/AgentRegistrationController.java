@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lisops.agentgateway.auth.AgentControlClient;
+import io.lisops.contracts.EntityId;
 import io.lisops.foundation.http.ApiException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
@@ -42,8 +43,10 @@ public final class AgentRegistrationController {
             JsonNode registration = strictJson.readTree(parser);
             if (registration == null || !registration.isObject() || registration.size() != FIELDS.size() || parser.nextToken() != null) throw invalid();
             for (String field : FIELDS) if (!registration.has(field)) throw invalid();
+            if (!registration.path("hostId").isTextual()) throw invalid();
+            EntityId.parse(registration.path("hostId").textValue());
             return control.registration(registration);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException malformed) { throw invalid(); }
+        } catch (com.fasterxml.jackson.core.JsonProcessingException | IllegalArgumentException malformed) { throw invalid(); }
     }
     /**
      * 创建稳定注册参数错误，不回显一次性令牌或原始载荷。

@@ -1,0 +1,453 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lisops.invalid/contracts/agent/evidence-v1.schema.json",
+  "title": "LisOps typed evidence-v1.schema.json",
+  "$defs": {
+    "EVIDENCE_REQUEST": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hostId": {
+          "$ref": "#/$defs/EntityId"
+        },
+        "agentId": {
+          "$ref": "#/$defs/EntityId"
+        },
+        "connectionEpoch": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "correlationId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+        },
+        "evidenceType": {
+          "type": "string",
+          "enum": [
+            "PROCESS_SNAPSHOT",
+            "LOG_WINDOW"
+          ]
+        },
+        "deadline": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64,
+          "pattern": "Z$"
+        },
+        "authorization": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "userId": {
+              "$ref": "#/$defs/EntityId"
+            },
+            "hostId": {
+              "$ref": "#/$defs/EntityId"
+            },
+            "action": {
+              "const": "evidence:read"
+            },
+            "recoveryGeneration": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{43}$"
+            },
+            "permissionVersion": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "policyVersion": {
+              "const": "evidence-v1"
+            }
+          },
+          "required": [
+            "userId",
+            "hostId",
+            "action",
+            "recoveryGeneration",
+            "permissionVersion",
+            "policyVersion"
+          ]
+        },
+        "parameters": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "hostId",
+        "agentId",
+        "connectionEpoch",
+        "correlationId",
+        "evidenceType",
+        "deadline",
+        "authorization",
+        "parameters"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "evidenceType": {
+                "const": "PROCESS_SNAPSHOT"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "parameters": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100
+                  },
+                  "sampleWindowMs": {
+                    "type": "integer",
+                    "minimum": 250,
+                    "maximum": 1000
+                  }
+                },
+                "required": [
+                  "limit",
+                  "sampleWindowMs"
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "parameters": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 200
+                  },
+                  "sourceId": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                  },
+                  "start": {
+                    "type": "string",
+                    "format": "date-time",
+                    "maxLength": 64,
+                    "pattern": "Z$"
+                  },
+                  "end": {
+                    "type": "string",
+                    "format": "date-time",
+                    "maxLength": 64,
+                    "pattern": "Z$"
+                  }
+                },
+                "required": [
+                  "limit",
+                  "sourceId",
+                  "start",
+                  "end"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "EVIDENCE_RESPONSE": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "evidenceType": {
+          "type": "string",
+          "enum": [
+            "PROCESS_SNAPSHOT",
+            "LOG_WINDOW"
+          ]
+        },
+        "hostId": {
+          "$ref": "#/$defs/EntityId"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "AVAILABLE",
+            "UNAVAILABLE",
+            "REJECTED"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+        },
+        "collectedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64,
+          "pattern": "Z$"
+        },
+        "source": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "quality": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+          },
+          "maxItems": 32
+        },
+        "content": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "evidenceType",
+        "hostId",
+        "status",
+        "reason",
+        "collectedAt",
+        "source",
+        "truncated",
+        "quality",
+        "content"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "AVAILABLE"
+              }
+            }
+          },
+          "then": {
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "evidenceType": {
+                      "const": "PROCESS_SNAPSHOT"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "content": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "processes": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "pid": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "ppid": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "name": {
+                                "type": "string",
+                                "maxLength": 128
+                              },
+                              "cpuPercent": {
+                                "anyOf": [
+                                  {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 100
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "rssBytes": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "maxLength": 256
+                              },
+                              "startedAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "maxLength": 64,
+                                    "pattern": "Z$"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "pid",
+                              "ppid",
+                              "name",
+                              "cpuPercent",
+                              "rssBytes",
+                              "status",
+                              "startedAt"
+                            ]
+                          },
+                          "maxItems": 100
+                        },
+                        "sampleStart": {
+                          "type": "string",
+                          "format": "date-time",
+                          "maxLength": 64,
+                          "pattern": "Z$"
+                        },
+                        "sampleEnd": {
+                          "type": "string",
+                          "format": "date-time",
+                          "maxLength": 64,
+                          "pattern": "Z$"
+                        },
+                        "sampleWindowMs": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "cpuNormalization": {
+                          "const": "MACHINE_CAPACITY_PERCENT"
+                        },
+                        "logicalCores": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "processes",
+                        "sampleStart",
+                        "sampleEnd",
+                        "sampleWindowMs",
+                        "cpuNormalization",
+                        "logicalCores"
+                      ]
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "content": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "lines": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "timestamp": {
+                                "type": "string",
+                                "format": "date-time",
+                                "maxLength": 64,
+                                "pattern": "Z$"
+                              },
+                              "text": {
+                                "type": "string",
+                                "maxLength": 65536
+                              }
+                            },
+                            "required": [
+                              "timestamp",
+                              "text"
+                            ]
+                          },
+                          "maxItems": 200
+                        },
+                        "sourceId": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                        },
+                        "windowStart": {
+                          "type": "string",
+                          "format": "date-time",
+                          "maxLength": 64,
+                          "pattern": "Z$"
+                        },
+                        "windowEnd": {
+                          "type": "string",
+                          "format": "date-time",
+                          "maxLength": 64,
+                          "pattern": "Z$"
+                        },
+                        "unparseableLines": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "lines",
+                        "sourceId",
+                        "windowStart",
+                        "windowEnd",
+                        "unparseableLines"
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "else": {
+            "properties": {
+              "content": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {},
+                "required": []
+              }
+            }
+          }
+        }
+      ]
+    },
+    "EntityId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 19,
+      "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$(?![\\s\\S])",
+      "description": "Canonical positive decimal entity ID, at most 9223372036854775807. JSON numbers, signs, leading zeros and UUIDs are not accepted."
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/EVIDENCE_REQUEST"
+    },
+    {
+      "$ref": "#/$defs/EVIDENCE_RESPONSE"
+    }
+  ]
+}

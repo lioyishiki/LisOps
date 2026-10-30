@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -22,16 +23,23 @@ const MaxFrameBytes = 262144
 const MaxSafeInteger uint64 = 9007199254740991
 
 var identifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+var canonicalUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 var generation = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 var nonce = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 var capabilityName = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 var timestampPattern = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?Z$`)
-var payloadValidators = map[string]func(Envelope) error{
-	"CONNECTION_READY": validateReady,
-	"HEARTBEAT":        validateHeartbeat,
-	"HEARTBEAT_ACK":    validateAck,
-	"PROBE_REQUEST":    validateProbeRequest,
-	"PROBE_RESPONSE":   validateProbeResponse,
+var payloadValidators = map[string]func(*DecodedMessage) error{
+	"CONNECTION_READY":    validateReady,
+	"HEARTBEAT":           validateHeartbeat,
+	"HEARTBEAT_ACK":       validateAck,
+	"PROBE_REQUEST":       validateProbeRequest,
+	"PROBE_RESPONSE":      validateProbeResponse,
+	"METRICS_BATCH":       validateMetricBatch,
+	"METRICS_ACK":         validateMetricAck,
+	"METRICS_DISCARD":     validateDiscard,
+	"METRICS_DISCARD_ACK": validateDiscardAck,
+	"EVIDENCE_REQUEST":    validateEvidenceRequest,
+	"EVIDENCE_RESPONSE":   validateEvidenceResponse,
 }
 
 // Ready 承载网关为当前连接确认的正式心跳周期和恢复代际。
@@ -69,30 +77,55 @@ type HeartbeatAck struct {
 // encoded 是一条完整消息的原始 JSON 字节；任一结构或语义约束失败都会返回错误。
 // 错误返回时信封可能已经部分解码，调用方必须先检查错误再使用结果。
 func Decode(encoded []byte) (Envelope, error) {
-	var envelope Envelope
+	message, err := DecodeMessage(encoded)
+	return message.Envelope, err
+}
+
+// DecodedMessage 保存已校验信封与类型化回执，供会话关联检查直接复用。
+//
+// 回执指针仅在对应消息类型且解码成功时有效；调用方必须先检查解码错误。
+type DecodedMessage struct {
+	Envelope   Envelope
+	MetricAck  *MetricAck
+	SummaryAck *SummaryAck
+}
+
+// DecodeMessage 校验完整消息，并保留协议层已严格解码的回执，避免会话层重复解析。
+//
+// 大小、严格字段、信封与负载语义沿用 Decode 的约束；返回错误时不得使用消息内容。
+func DecodeMessage(encoded []byte) (DecodedMessage, error) {
+	var message DecodedMessage
 	if len(encoded) > MaxFrameBytes {
-		return envelope, errors.New("FRAME_TOO_LARGE")
+		return message, errors.New("FRAME_TOO_LARGE")
 	}
-	if err := strictjson.Decode(encoded, &envelope); err != nil {
-		return envelope, errors.New("INVALID_JSON")
+	if err := strictjson.Decode(encoded, &message.Envelope); err != nil {
+		return message, errors.New("INVALID_JSON")
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &fields); err != nil || len(fields) != 9 {
-		return envelope, errors.New("INVALID_ENVELOPE")
+		return message, errors.New("INVALID_ENVELOPE")
 	}
 	for name, field := range fields {
 		if name != "correlationId" && string(field) == "null" {
-			return envelope, errors.New("INVALID_ENVELOPE")
+			return message, errors.New("INVALID_ENVELOPE")
 		}
 	}
-	return envelope, Validate(envelope)
+	err := validateMessage(&message)
+	return message, err
 }
 
 // Validate 验证协议版本、标识、UTC 时间和安全整数，随后按消息类型校验负载。
 //
 // 所有约束满足时返回 nil；本方法不验证连接归属、当前身份或消息是否重放。
 func Validate(envelope Envelope) error {
-	if envelope.ProtocolVersion != Version || !ValidID(envelope.MessageID) || !ValidID(envelope.AgentID) {
+	message := DecodedMessage{Envelope: envelope}
+	return validateMessage(&message)
+}
+
+// validateMessage 按既有顺序校验信封与负载，并把已解析回执保存在当前消息内。
+func validateMessage(message *DecodedMessage) error {
+	envelope := message.Envelope
+	if envelope.ProtocolVersion != Version || !ValidID(envelope.MessageID) || !ValidEntityID(envelope.AgentID) {
 		return errors.New("INVALID_ENVELOPE")
 	}
 	if !safePositive(envelope.ConnectionEpoch) || !safePositive(envelope.Sequence) || !ValidUTC(envelope.SentAt) {
@@ -101,11 +134,20 @@ func Validate(envelope Envelope) error {
 	if envelope.CorrelationID != nil && !ValidID(*envelope.CorrelationID) {
 		return errors.New("INVALID_CORRELATION")
 	}
-	return validatePayload(envelope)
+	return validatePayload(message)
 }
 
-// ValidID 判断消息、探针或关联标识是否满足协议允许的字符与长度。
+// ValidID 判断消息或关联标识是否满足协议允许的字符与长度。
 func ValidID(candidate string) bool { return identifier.MatchString(candidate) }
+
+// ValidEntityID 仅接受正 int64 的规范十进制文本，避免实体身份经过浮点数或非规范别名。
+func ValidEntityID(candidate string) bool {
+	identity, err := strconv.ParseInt(candidate, 10, 64)
+	return err == nil && identity > 0 && strconv.FormatInt(identity, 10) == candidate
+}
+
+// ValidUUID 只接受随机样本、代际和关联使用的小写连字符形式。
+func ValidUUID(candidate string) bool { return canonicalUUID.MatchString(candidate) }
 
 // ValidUTC 同时校验真实日期时间与 Z 结尾格式，拒绝非 UTC 或非约定精度的时间。
 func ValidUTC(candidate string) bool {
@@ -128,16 +170,18 @@ func NewMessageID() (string, error) {
 func safePositive(integer uint64) bool { return integer > 0 && integer <= MaxSafeInteger }
 
 // validatePayload 只分派协议明确支持的消息类型，拒绝扩展或未知操作。
-func validatePayload(envelope Envelope) error {
+func validatePayload(message *DecodedMessage) error {
+	envelope := message.Envelope
 	validator, supported := payloadValidators[envelope.Type]
 	if !supported {
 		return errors.New("UNSUPPORTED_MESSAGE")
 	}
-	return validator(envelope)
+	return validator(message)
 }
 
 // validateReady 校验 READY 的十秒正式心跳、恢复代际及无关联请求约束。
-func validateReady(envelope Envelope) error {
+func validateReady(message *DecodedMessage) error {
+	envelope := message.Envelope
 	var ready Ready
 	if err := strictjson.Decode(envelope.Payload, &ready); err != nil || ready.HeartbeatSeconds != 10 || !ValidGeneration(ready.RecoveryGeneration) || envelope.CorrelationID != nil {
 		return errors.New("INVALID_READY")
@@ -146,7 +190,8 @@ func validateReady(envelope Envelope) error {
 }
 
 // validateHeartbeat 校验心跳基础信息，并禁止把主动心跳伪装为关联响应。
-func validateHeartbeat(envelope Envelope) error {
+func validateHeartbeat(message *DecodedMessage) error {
+	envelope := message.Envelope
 	var basic BasicInfo
 	if err := strictjson.Decode(envelope.Payload, &basic); err != nil || !validBasic(basic) || envelope.CorrelationID != nil {
 		return errors.New("INVALID_HEARTBEAT")
@@ -155,7 +200,8 @@ func validateHeartbeat(envelope Envelope) error {
 }
 
 // validateAck 校验平台接收时间，并要求 ACK 关联一个先前心跳。
-func validateAck(envelope Envelope) error {
+func validateAck(message *DecodedMessage) error {
+	envelope := message.Envelope
 	var ack HeartbeatAck
 	if err := strictjson.Decode(envelope.Payload, &ack); err != nil || !ValidUTC(ack.ReceivedAt) || envelope.CorrelationID == nil {
 		return errors.New("INVALID_ACK")
@@ -164,7 +210,8 @@ func validateAck(envelope Envelope) error {
 }
 
 // validateProbeRequest 校验探测随机值，并要求请求本身没有响应关联标识。
-func validateProbeRequest(envelope Envelope) error {
+func validateProbeRequest(message *DecodedMessage) error {
+	envelope := message.Envelope
 	var probe ProbeRequest
 	if err := strictjson.Decode(envelope.Payload, &probe); err != nil || !nonce.MatchString(probe.Nonce) || envelope.CorrelationID != nil {
 		return errors.New("INVALID_PROBE")
@@ -173,7 +220,8 @@ func validateProbeRequest(envelope Envelope) error {
 }
 
 // validateProbeResponse 校验探测基础信息、有效能力和随机值，并要求关联原请求。
-func validateProbeResponse(envelope Envelope) error {
+func validateProbeResponse(message *DecodedMessage) error {
+	envelope := message.Envelope
 	var probe ProbeResponse
 	if err := strictjson.Decode(envelope.Payload, &probe); err != nil || !validBasic(probe.BasicInfo) || !effectiveCapabilities(probe.Capabilities) || !nonce.MatchString(probe.Nonce) || envelope.CorrelationID == nil {
 		return errors.New("INVALID_PROBE")
@@ -202,13 +250,13 @@ func validBasic(basic BasicInfo) bool {
 // ValidGeneration 判断恢复代际是否为固定长度的 URL 安全标识。
 func ValidGeneration(candidate string) bool { return generation.MatchString(candidate) }
 
-// effectiveCapabilities 限制探测响应只携带当前实现的两类有效能力。
+// effectiveCapabilities 限制探测响应只携带当前实现的只读能力。
 func effectiveCapabilities(capabilities []string) bool {
-	if len(capabilities) > 2 {
+	if len(capabilities) > 5 {
 		return false
 	}
 	for _, capability := range capabilities {
-		if capability != "BASIC_INFO" && capability != "HEARTBEAT" {
+		if capability != "BASIC_INFO" && capability != "HEARTBEAT" && capability != "METRICS" && capability != "PROCESS_SNAPSHOT" && capability != "LOG_WINDOW" {
 			return false
 		}
 	}

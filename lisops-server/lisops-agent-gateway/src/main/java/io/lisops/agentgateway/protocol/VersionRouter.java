@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.HashSet;
 import java.util.Set;
+import io.lisops.agentgateway.evidence.EvidenceRequestGuard;
 import org.springframework.stereotype.Component;
 
 /** 严格解析协议版本及消息载荷，在进入连接业务前统一拒绝歧义和越界输入。 */
@@ -38,8 +39,10 @@ public final class VersionRouter {
         String type = text(envelope, "type", 64);
         validatePayload(type, envelope.get("payload"));
         String correlation = correlation(envelope);
-        if ("HEARTBEAT".equals(type) && correlation != null || "PROBE_RESPONSE".equals(type) && correlation == null)
+        if (Set.of("HEARTBEAT", "METRICS_BATCH", "METRICS_DISCARD").contains(type) && correlation != null
+                || Set.of("PROBE_RESPONSE", "EVIDENCE_RESPONSE").contains(type) && correlation == null)
             throw new ProtocolFailure("INVALID_CORRELATION");
+        MetricPayloadGuard.entityId(envelope.path("agentId"));
         return new AgentEnvelope(1, identifier(envelope, "messageId"), identifier(envelope, "agentId"),
                 positiveInteger(envelope, "connectionEpoch"), positiveInteger(envelope, "sequence"),
                 correlation, type, timestamp(envelope, "sentAt"), envelope.get("payload"));
@@ -61,16 +64,19 @@ public final class VersionRouter {
     }
 
     /**
-     * 按消息类型选择载荷契约；仅接受心跳与探测响应。
+     * 按消息类型选择已实现的心跳、探测、指标或只读证据契约。
      *
-     * @param type 严格协议类型，当前入站仅支持心跳和探测响应
+     * @param type 已登记且当前允许入站的协议类型
      * @param payload 已经由当前契约规定结构的 JSON 内容
-     * @throws ProtocolFailure 消息类型不是允许入站的心跳或探测响应，或类型载荷不符合契约
+     * @throws ProtocolFailure 类型不在当前白名单或载荷违反固定契约
      */
     private static void validatePayload(String type, JsonNode payload) {
         switch (type) {
             case "HEARTBEAT" -> { fields(payload, BASIC); basicInformation(payload); offeredCapabilities(payload); }
             case "PROBE_RESPONSE" -> { fields(payload, PROBE); basicInformation(payload); effectiveCapabilities(payload); nonce(payload); }
+            case "METRICS_BATCH" -> MetricPayloadGuard.batch(payload);
+            case "METRICS_DISCARD" -> MetricPayloadGuard.discard(payload);
+            case "EVIDENCE_RESPONSE" -> EvidenceRequestGuard.response(payload);
             default -> throw new ProtocolFailure("UNSUPPORTED_TYPE");
         }
     }
@@ -88,17 +94,17 @@ public final class VersionRouter {
     }
 
     /**
-     * 限制探测结果仅返回平台已启用的两种能力，并拒绝重复项。
+     * 限制探测结果只返回平台已实现能力，并拒绝重复项。
      *
      * @param payload 已经由当前契约规定结构的 JSON 内容
-     * @throws ProtocolFailure 能力不是数组、超过两项、重复或不是当前已启用能力
+     * @throws ProtocolFailure 能力不是数组、超过五项、重复或不是当前已启用能力
      */
     private static void effectiveCapabilities(JsonNode payload) {
         JsonNode capabilities = payload.get("capabilities");
-        if (!capabilities.isArray() || capabilities.size() > 2) throw new ProtocolFailure("INVALID_PAYLOAD");
+        if (!capabilities.isArray() || capabilities.size() > 5) throw new ProtocolFailure("INVALID_PAYLOAD");
         Set<String> unique = new HashSet<>();
         for (JsonNode capability : capabilities) {
-            if (!capability.isTextual() || !Set.of("HEARTBEAT", "BASIC_INFO").contains(capability.textValue())
+            if (!capability.isTextual() || !Set.of("HEARTBEAT", "BASIC_INFO", "METRICS", "PROCESS_SNAPSHOT", "LOG_WINDOW").contains(capability.textValue())
                     || !unique.add(capability.textValue())) throw new ProtocolFailure("INVALID_PAYLOAD");
         }
     }

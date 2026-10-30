@@ -19,13 +19,15 @@ import (
 
 // Config 保存注册端点、连接端点与秘密文件路径，所有外部值在启动边界统一校验。
 type Config struct {
-	RegistrationURL    string `json:"registrationUrl"`
-	GatewayURL         string `json:"gatewayUrl"`
-	HostID             string `json:"hostId"`
-	Name               string `json:"name"`
-	IdentityFile       string `json:"identityFile"`
-	BootstrapTokenFile string `json:"bootstrapTokenFile"`
-	CAFile             string `json:"caFile"`
+	RegistrationURL    string      `json:"registrationUrl"`
+	GatewayURL         string      `json:"gatewayUrl"`
+	HostID             string      `json:"hostId"`
+	Name               string      `json:"name"`
+	IdentityFile       string      `json:"identityFile"`
+	BootstrapTokenFile string      `json:"bootstrapTokenFile"`
+	CAFile             string      `json:"caFile"`
+	Metrics            Metrics     `json:"metrics"`
+	LogSources         []LogSource `json:"logSources"`
 }
 
 // Load 限长读取严格 JSON 配置，解析相对文件路径后执行边界校验。
@@ -57,13 +59,13 @@ func (configuration Config) Validate() error {
 	if !ValidEndpoint(configuration.RegistrationURL, "https", "/agent/v1/register") || !ValidEndpoint(configuration.GatewayURL, "wss", "/agent/v1/connect") {
 		return errors.New("CONFIG_TLS_ENDPOINT_REQUIRED")
 	}
-	if !protocol.ValidID(configuration.HostID) || strings.TrimSpace(configuration.Name) == "" || len(configuration.Name) > 128 || strings.ContainsAny(configuration.Name, "\r\n\x00") {
+	if !protocol.ValidEntityID(configuration.HostID) || strings.TrimSpace(configuration.Name) == "" || len(configuration.Name) > 128 || strings.ContainsAny(configuration.Name, "\r\n\x00") {
 		return errors.New("CONFIG_HOST_INVALID")
 	}
 	if configuration.IdentityFile == "" {
 		return errors.New("CONFIG_IDENTITY_FILE_REQUIRED")
 	}
-	return nil
+	return configuration.validateCollection()
 }
 
 // ValidEndpoint 只接受指定协议和路径的端点，拒绝 URL 凭据、查询参数及片段。
@@ -81,6 +83,25 @@ func (configuration *Config) resolveFiles(directory string) {
 			*path = filepath.Join(directory, *path)
 		}
 	}
+	if configuration.Metrics.SpoolDirectory == "" {
+		configuration.Metrics.SpoolDirectory = configuration.SpoolDirectory()
+	}
+	if !filepath.IsAbs(configuration.Metrics.SpoolDirectory) {
+		configuration.Metrics.SpoolDirectory = filepath.Join(directory, configuration.Metrics.SpoolDirectory)
+	}
+	for index := range configuration.LogSources {
+		if !filepath.IsAbs(configuration.LogSources[index].Directory) {
+			configuration.LogSources[index].Directory = filepath.Join(directory, configuration.LogSources[index].Directory)
+		}
+	}
+}
+
+// SpoolDirectory 为每份身份文件分配独立缓冲，模拟器同目录多身份不能交叉改绑。
+func (configuration Config) SpoolDirectory() string {
+	if configuration.Metrics.SpoolDirectory != "" {
+		return configuration.Metrics.SpoolDirectory
+	}
+	return filepath.Join(filepath.Dir(configuration.IdentityFile), "lisops-spool", filepath.Base(configuration.IdentityFile)+".spool")
 }
 
 // HTTPClient 创建执行证书与主机名校验的 TLS 客户端，并限制握手、响应与空闲连接时间。

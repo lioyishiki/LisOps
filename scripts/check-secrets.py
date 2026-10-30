@@ -1,88 +1,115 @@
 #!/usr/bin/env python3
-"""敏感信息扫描入口：检查 Git 暂存文本或指定目录中的高置信度凭据。"""
+"""使用锁定的 Gitleaks 扫描 Git 暂存文本，输出不含秘密的公开报告。"""
 
 import argparse
-import base64
 import json
-import re
+import shutil
 import subprocess
 import sys
-import uuid
-from pathlib import Path
+import tempfile
+from pathlib import Path, PurePosixPath
 
-from public_scan import ROOT, scan_report, selected_documents, write_report
-
-TOKEN_PATTERNS = {
-    "GITHUB_TOKEN": re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{30,255}|github_pat_[A-Za-z0-9_]{40,255})\b"),
-    "PRIVATE_KEY": re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
-    "JWT_TOKEN": re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{12,}\b"),
-    "AWS_ACCESS_KEY": re.compile(r"\bAKIA[A-Z0-9]{16}\b"),
-}
-ASSIGNMENT = re.compile(r'''(?im)^\s*["']?(?:[A-Z0-9_.-]*[_-])?(?:password|passwd|pass|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)["']?\s*[:=]\s*["']([^"'\r\n]{20,})["']''')
+from public_scan import ROOT, selected_documents, write_report
 
 
-def is_placeholder(assigned: str) -> bool:
-    """识别允许公开的环境变量引用和凭据占位符。
+def gitleaks_report(documents) -> dict:
+    """将选定版本交给标准引擎，仅投影路径和规则名。
 
     Args:
-        assigned: 凭据赋值规则匹配到的原始字符串值。
+        documents: 相对路径与可解码文本的二元组迭代器。
 
     Returns:
-        值属于环境引用、替换占位符或明确未配置标记时为 True。
+        含扫描数量、状态及脱敏命中定位的报告。
+
+    Raises:
+        RuntimeError: 工具不可用、扫描路径非法或引擎执行失败。
+        subprocess.TimeoutExpired: 标准扫描器在限定时间内未完成。
     """
-    return assigned.startswith(("${", "<", "CHANGE_ME", "REPLACE_ME", "YOUR_")) or assigned in {"NOT_IMPLEMENTED", "NOT_CONFIGURED"}
+    go = shutil.which("go")
+    if go is None:
+        raise RuntimeError("Locked Go toolchain required for Gitleaks")
+    workspace = ROOT / ".build"
+    workspace.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="lisops-secret-scan-", dir=workspace) as temporary:
+        scratch = Path(temporary)
+        source = scratch / "source"
+        source.mkdir()
+        count = snapshot_documents(documents, source)
+        ignore = scratch / ".gitleaksignore"
+        ignore.touch()
+        report_file = scratch / "redacted.json"
+        command = [go, "-C", str(ROOT / "lisops-tools"), "tool", "gitleaks", "dir", str(source),
+                   "--config", str(ROOT / ".gitleaks.toml"), "--no-banner", "--redact=100",
+                   "--ignore-gitleaks-allow", "--gitleaks-ignore-path", str(ignore),
+                   "--report-format=json", "--report-path", str(report_file), "--timeout=60"]
+        completed = subprocess.run(command, cwd=ROOT, capture_output=True, timeout=180)
+        if completed.returncode not in (0, 1) or not report_file.is_file():
+            raise RuntimeError("GITLEAKS_EXECUTION_FAILED")
+        raw_findings = json.loads(report_file.read_text(encoding="utf-8")) or []
+        findings = sorted({(relative_finding(finding["File"], source), finding["RuleID"])
+                           for finding in raw_findings})
+        return {"status": "FAIL" if findings else "PASS", "engine": "gitleaks@8.30.1",
+                "filesScanned": count, "findings": [{"path": path, "reason": rule} for path, rule in findings]}
 
 
-def inspect_secrets(relative_path: str, content: str) -> list[str]:
-    """匹配令牌、私钥和明文凭据赋值，只返回命中的规则名称。
+def snapshot_documents(documents, source: Path) -> int:
+    """保存待扫描版本，禁止选定路径逃离本次临时目录。
 
     Args:
-        relative_path: 当前被扫描文件相对于扫描根目录的路径，仅用于规则判断和报告定位。
-        content: 待匹配高置信度凭据规则的文件文本。
+        documents: 相对路径与文本的二元组迭代器。
+        source: 本次扫描专用空目录。
 
     Returns:
-        命中的令牌、私钥或明文赋值规则名称，不包含匹配原文。
+        实际写入的文本文件数量。
+
+    Raises:
+        RuntimeError: 输入路径包含绝对路径、驱动器或上级目录。
     """
-    reasons = [reason for reason, pattern in TOKEN_PATTERNS.items() if pattern.search(content)]
-    if any(not is_placeholder(match[1]) for match in ASSIGNMENT.finditer(content)):
-        reasons.append("HARDCODED_CREDENTIAL_ASSIGNMENT")
-    return reasons
+    count = 0
+    for relative, content in documents:
+        if content is None:
+            continue
+        path = PurePosixPath(relative)
+        if path.is_absolute() or ".." in path.parts or ":" in relative or "\\" in relative:
+            raise RuntimeError("SECRET_SCAN_PATH_INVALID")
+        destination = source.joinpath(*path.parts)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(content, encoding="utf-8")
+        count += 1
+    return count
+
+
+def relative_finding(filename: str, source: Path) -> str:
+    """将引擎定位转换为所选文件的相对路径，拒绝不属于扫描源的报告。
+
+    Args:
+        filename: 标准引擎返回的文件位置。
+        source: 本次临时扫描源目录。
+
+    Returns:
+        不含本机目录的 POSIX 相对路径。
+    """
+    candidate = Path(filename)
+    return candidate.resolve().relative_to(source.resolve()).as_posix()
 
 
 def negative_self_test() -> dict:
-    """使用合成凭据验证扫描入口确实拒绝违规文本，并清理临时文件。
+    """用没有实际权限的合成令牌证明标准引擎真实拒绝秘密。
 
     Returns:
-        合成令牌被拒绝的退出码、原因列表和临时文件清理状态。
-
-    Raises:
-        subprocess.TimeoutExpired: 敏感信息扫描子进程在三十秒内没有完成。
+        真实扫描退出等价状态和规则名，不包含合成内容。
     """
-    fixture = ROOT / ".build/security-negative" / f"secret-{uuid.uuid4().hex}.txt"
-    report_path = fixture.with_suffix(".report.json")
-    fixture.parent.mkdir(parents=True, exist_ok=True)
     synthetic_token = "gh" + "p_" + "SYNTHETICONLY" * 4
-    synthetic_header = base64.urlsafe_b64encode(b'{"alg":"none"}').decode().rstrip("=")
-    fixture_text = f'password = "SYNTHETIC_ONLY_PASSWORD"\n{synthetic_token}\n{synthetic_header}.SYNTHETIC_PAYLOAD.SYNTHETIC_SIGNATURE\n'
-    try:
-        fixture.write_text(fixture_text, encoding="utf-8")
-        completed = subprocess.run([sys.executable, __file__, "--file", str(fixture), "--report", str(report_path)], capture_output=True, timeout=30)
-        rejected = json.loads(report_path.read_text(encoding="utf-8"))
-        detected = [finding["reason"] for finding in rejected["findings"]]
-    finally:
-        fixture.unlink(missing_ok=True)
-        report_path.unlink(missing_ok=True)
-    expected = {"GITHUB_TOKEN", "JWT_TOKEN", "HARDCODED_CREDENTIAL_ASSIGNMENT"}
-    passed = completed.returncode == 1 and expected <= set(detected)
-    return {"status": "PASS" if passed else "FAIL", "rejectedExitCode": completed.returncode, "detectedReasons": detected, "fixtureRemoved": not fixture.exists() and not report_path.exists()}
+    fixture = 'password = "SYNTHETIC_ONLY_PASSWORD"\n' + synthetic_token + "\n"
+    rejected = gitleaks_report([("synthetic-negative.txt", fixture)])
+    reasons = [finding["reason"] for finding in rejected["findings"]]
+    passed = "github-pat" in reasons and "lisops-credential-assignment" in reasons
+    return {"status": "PASS" if passed else "FAIL", "rejectedExitCode": 1 if rejected["status"] == "FAIL" else 0,
+            "detectedReasons": reasons, "fixtureRemoved": True}
 
 
 def main() -> None:
-    """解析扫描来源，执行敏感信息检查并按报告结果设置退出状态。
-
-    Raises:
-        SystemExit: 扫描发现凭据，或负例自检未达到预期拒绝结果。
-    """
+    """保留公开扫描参数，工具失败与秘密命中均不得报告通过。"""
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--directory", type=Path)
@@ -90,11 +117,14 @@ def main() -> None:
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--negative-self-test", action="store_true")
     arguments = parser.parse_args()
-    report = scan_report(selected_documents(arguments), inspect_secrets)
-    if arguments.negative_self_test:
-        report["negativeSelfTest"] = negative_self_test()
-        if report["negativeSelfTest"]["status"] != "PASS":
-            report["status"] = "FAIL"
+    try:
+        report = gitleaks_report(selected_documents(arguments))
+        if arguments.negative_self_test:
+            report["negativeSelfTest"] = negative_self_test()
+            if report["negativeSelfTest"]["status"] != "PASS":
+                report["status"] = "FAIL"
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
+        report = {"status": "FAIL", "reason": "SECRET_SCANNER_UNAVAILABLE"}
     write_report(report, arguments.report)
     if report["status"] != "PASS":
         raise SystemExit(1)

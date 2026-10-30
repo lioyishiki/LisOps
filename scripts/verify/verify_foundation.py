@@ -18,7 +18,7 @@ import urllib.request
 
 from foundation_support import ConnectionFaultProxy, ExistingInfrastructure, private_environment
 from foundation_build_checks import BuildContractChecks
-from foundation_clean_checks import CleanBuildChecks
+from foundation_clean_checks import CleanBuildChecks, SHARED_MODULES
 from foundation_role_checks import RoleChecks
 from foundation_adapter_checks import AdapterChecks
 from foundation_observability_checks import ObservabilityChecks
@@ -380,7 +380,12 @@ class FoundationRunner(RoleChecks, AdapterChecks, ObservabilityChecks, Persisten
         Returns:
             已确认所有公共模块 class 文件均为 JDK 21 后返回主版本号 65。
         """
-        classes = list((ROOT / "lisops-server/lisops-shared-contracts/target/classes").rglob("*.class"))
+        classes = []
+        for module in SHARED_MODULES:
+            compiled = list((ROOT / "lisops-server" / module / "target/classes").rglob("*.class"))
+            if not compiled:
+                raise VerificationFailure("JAVA_BYTECODE_MODULE_MISSING")
+            classes.extend(compiled)
         if not classes or any(int.from_bytes(path.read_bytes()[6:8], "big") != 65 for path in classes):
             raise VerificationFailure("JAVA_BYTECODE_RELEASE_MISMATCH")
         return 65

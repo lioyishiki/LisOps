@@ -6,6 +6,8 @@ import io.lisops.agentgateway.connection.AgentConnections;
 import io.lisops.agentgateway.connection.AgentRoute;
 import io.lisops.agentgateway.connection.RouteLeaseRepository;
 import io.lisops.foundation.config.RuntimeProperties;
+import io.lisops.contracts.EntityId;
+import jakarta.validation.constraints.NotNull;
 import io.lisops.foundation.http.ApiException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -44,7 +46,7 @@ public final class AgentProbeController {
      */
     @PostMapping(value = "/internal/agent/v1/probe", consumes = "application/json")
     public JsonNode probe(@Valid @RequestBody ProbeRequest request) {
-        AgentRoute owner = routes.current(request.agentId());
+        AgentRoute owner = routes.current(request.agentId().toString());
         if (owner == null) throw offline();
         if (owner.gatewayId().equals(runtime.instanceId())) return connections.probe(owner, request.nonce());
         return control.remoteProbe(owner, Map.of("agentId", owner.agentId(), "nonce", request.nonce(),
@@ -60,7 +62,7 @@ public final class AgentProbeController {
      */
     @PostMapping(value = "/internal/agent/v1/probe/local", consumes = "application/json")
     public JsonNode local(@Valid @RequestBody LocalProbeRequest request) {
-        AgentRoute owner = routes.current(request.agentId());
+        AgentRoute owner = routes.current(request.agentId().toString());
         if (owner == null || !owner.gatewayId().equals(runtime.instanceId()) || !owner.connectionId().equals(request.connectionId())
                 || !owner.epoch().equals(request.epoch()) || !owner.recoveryGeneration().equals(request.recoveryGeneration())) throw offline();
         return connections.probe(owner, request.nonce());
@@ -72,7 +74,7 @@ public final class AgentProbeController {
      * @param agentId 当前探针的协议标识
      * @param nonce 与本次探测响应绑定的随机挑战文本
      */
-    public record ProbeRequest(@NotBlank @Pattern(regexp = "[A-Za-z0-9][A-Za-z0-9._:-]{0,127}") String agentId,
+    public record ProbeRequest(@NotNull EntityId agentId,
                                @NotBlank @Pattern(regexp = "[A-Za-z0-9._:-]{1,128}") String nonce) {}
     /**
      * 跨网关转发的探测请求，额外携带连接、代次和恢复世代防止误投。
@@ -83,7 +85,7 @@ public final class AgentProbeController {
      * @param epoch 目标连接的十进制代次字符串，必须与共享路由精确一致
      * @param recoveryGeneration 连接所属的可信恢复世代，参与身份栅栏比较
      */
-    public record LocalProbeRequest(@NotBlank @Pattern(regexp = "[A-Za-z0-9][A-Za-z0-9._:-]{0,127}") String agentId,
+    public record LocalProbeRequest(@NotNull EntityId agentId,
                                     @NotBlank @Pattern(regexp = "[A-Za-z0-9._:-]{1,128}") String nonce,
                                     @NotBlank @Pattern(regexp = "[A-Za-z0-9._:-]{1,128}") String connectionId,
                                     @NotBlank @Pattern(regexp = "[1-9][0-9]{0,15}") String epoch,

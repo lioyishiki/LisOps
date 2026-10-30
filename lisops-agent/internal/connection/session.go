@@ -20,13 +20,19 @@ type session struct {
 	heartbeats        map[string]time.Time
 	lastAck           time.Time
 	heartbeatInterval time.Duration
+	metricPending     *metricFlight
+	summaryPending    *summaryFlight
+	evidenceResults   chan evidenceResult
+	evidenceBusy      bool
 }
 
 // receivedFrame 在读取协程和会话循环之间传递解码信封、原始字节或固定失败原因。
 type receivedFrame struct {
-	envelope protocol.Envelope
-	encoded  []byte
-	err      error
+	envelope   protocol.Envelope
+	metricAck  *protocol.MetricAck
+	summaryAck *protocol.SummaryAck
+	encoded    []byte
+	err        error
 }
 
 // ready 校验 READY 的身份、恢复代际和递增连接代次，拒绝旧连接上下文。
@@ -42,7 +48,7 @@ func (client *Client) ready(ctx context.Context, socket *websocket.Conn) (*sessi
 	if err := json.Unmarshal(frame.envelope.Payload, &ready); err != nil || ready.RecoveryGeneration != client.Identity.RecoveryGeneration {
 		return nil, errors.New("READY_INVALID")
 	}
-	session := &session{client: client, socket: socket, epoch: frame.envelope.ConnectionEpoch, heartbeats: make(map[string]time.Time), lastAck: time.Now()}
+	session := &session{client: client, socket: socket, epoch: frame.envelope.ConnectionEpoch, heartbeats: make(map[string]time.Time), lastAck: time.Now(), evidenceResults: make(chan evidenceResult, 1)}
 	if err := session.receiveWindow.Accept(frame.envelope, frame.encoded); err != nil {
 		return nil, err
 	}
@@ -69,15 +75,31 @@ func (session *session) run(ctx context.Context) error {
 
 // exchange 串行处理定时心跳与入站帧，三十秒无有效确认时结束会话并交由上层重连。
 func (session *session) exchange(ctx context.Context, ticks <-chan time.Time, frames <-chan receivedFrame) error {
+	upload := time.NewTicker(250 * time.Millisecond)
+	defer upload.Stop()
 	for {
+		// 低优先级补传前先消费已到期心跳，采集与证据读取均不占用此循环。
+		select {
+		case <-ticks:
+			if err := session.maintainHeartbeat(ctx); err != nil {
+				return err
+			}
+		default:
+		}
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-ticks:
-			if time.Since(session.lastAck) >= 30*time.Second {
-				return errors.New("HEARTBEAT_ACK_TIMEOUT")
+			if err := session.maintainHeartbeat(ctx); err != nil {
+				return err
 			}
-			if err := session.heartbeat(ctx); err != nil {
+		case <-upload.C:
+			if err := session.flushObservations(ctx); err != nil {
+				return err
+			}
+		case completed := <-session.evidenceResults:
+			session.evidenceBusy = false
+			if err := session.sendEvidence(ctx, completed); err != nil {
 				return err
 			}
 		case frame := <-frames:
@@ -114,6 +136,12 @@ func (session *session) accept(ctx context.Context, frame receivedFrame) error {
 		}
 		_, err := session.send(ctx, "PROBE_RESPONSE", &envelope.MessageID, protocol.ProbeResponse{BasicInfo: session.client.Basic, Nonce: probe.Nonce})
 		return err
+	case "METRICS_ACK":
+		return session.acceptMetricAck(envelope, *frame.metricAck)
+	case "METRICS_DISCARD_ACK":
+		return session.acceptSummaryAck(envelope, *frame.summaryAck)
+	case "EVIDENCE_REQUEST":
+		return session.startEvidence(ctx, envelope)
 	default:
 		return errors.New("FRAME_REJECTED")
 	}
@@ -149,7 +177,7 @@ func (session *session) send(ctx context.Context, messageType string, correlatio
 	return messageID, session.write(ctx, envelope)
 }
 
-// write 校验出站协议与聚合大小，并以五秒写超时避免发送永久占用会话。
+// write 校验完整帧大小，心跳限时五秒，补传和证据限时一秒以保护心跳调度。
 func (session *session) write(ctx context.Context, envelope protocol.Envelope) error {
 	if err := protocol.Validate(envelope); err != nil {
 		return err
@@ -158,7 +186,11 @@ func (session *session) write(ctx context.Context, envelope protocol.Envelope) e
 	if err != nil || len(encoded) > protocol.MaxFrameBytes {
 		return errors.New("CONNECTION_WRITE_FAILED")
 	}
-	writeContext, cancel := context.WithTimeout(ctx, 5*time.Second)
+	deadline := 5 * time.Second
+	if envelope.Type == "METRICS_BATCH" || envelope.Type == "METRICS_DISCARD" || envelope.Type == "EVIDENCE_RESPONSE" {
+		deadline = time.Second
+	}
+	writeContext, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
 	if session.socket.Write(writeContext, websocket.MessageText, encoded) != nil {
 		return errors.New("CONNECTION_WRITE_FAILED")
@@ -175,11 +207,11 @@ func readFrame(ctx context.Context, socket *websocket.Conn) receivedFrame {
 	if messageType != websocket.MessageText {
 		return receivedFrame{err: errors.New("FRAME_REJECTED")}
 	}
-	envelope, err := protocol.Decode(encoded)
+	message, err := protocol.DecodeMessage(encoded)
 	if err != nil {
 		return receivedFrame{err: errors.New("FRAME_REJECTED")}
 	}
-	return receivedFrame{envelope: envelope, encoded: encoded}
+	return receivedFrame{envelope: message.Envelope, metricAck: message.MetricAck, summaryAck: message.SummaryAck, encoded: encoded}
 }
 
 // readFrames 持续读取会话帧，通过可取消通道交给会话循环；读取失败后停止。

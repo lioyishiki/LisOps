@@ -1,21 +1,24 @@
 """AI 基础能力的配置、LangGraph 与异步 gRPC 回归测试入口。"""
 import asyncio
 import importlib.metadata
-import json
 import unittest
 from unittest.mock import patch
 
 import grpc
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from langgraph.errors import GraphRecursionError
 from langgraph.graph import START, StateGraph
 
 from lisops.ai.v1 import diagnosis_pb2 as protocol
 from lisops.ai.v1.diagnosis_pb2_grpc import DiagnosisServiceStub, add_DiagnosisServiceServicer_to_server
 from lisops_ai.configuration import ServerConfiguration, configuration_from_environment
-from lisops_ai.diagnostic_service import DiagnosticService
-from lisops_ai.server import build_server
-from lisops_ai.synthetic_graph import SyntheticState, compile_synthetic_graph, prepare_synthetic
-from lisops_ai.telemetry import RpcTelemetry, RpcTrace
+from lisops_ai.rpc.diagnostic_service import DiagnosticService
+from lisops_ai.runtime.server import build_server
+from lisops_ai.observability.telemetry import RpcTelemetry
+from lisops_ai.observability.tracing import RpcTrace
+from lisops_ai.rpc.interceptor import RpcBoundaryInterceptor
+from lisops_ai.workflows.synthetic_graph import SyntheticState, compile_synthetic_graph, prepare_synthetic
 
 TRACE_ID = "1234567890abcdef1234567890abcdef"
 METADATA = (("traceparent", f"00-{TRACE_ID}-1234567890abcdef-01"), ("x-request-id", "synthetic-request"))
@@ -104,16 +107,17 @@ class ConfigurationTests(unittest.TestCase):
     def test_server_logs_keep_deployment_environment_with_test_profile(self):
         """验证测试运行模式下启动与完成日志仍记录真实部署环境。"""
         configuration = ServerConfiguration("test", "127.0.0.1", 50051, environment="g02-runtime")
-        with patch("lisops_ai.server.grpc.aio.server") as create_server:
+        with patch("lisops_ai.runtime.server.grpc.aio.server") as create_server:
             create_server.return_value.add_insecure_port.return_value = configuration.port
-            _, service = build_server(configuration)
+            _, service, telemetry = build_server(configuration)
         self.assertEqual("test", service.profile)
         with self.assertLogs("lisops.ai", level="INFO") as captured:
-            service.telemetry.log_startup()
-            service.telemetry.record("Diagnose", "success", 0.01, RpcTrace.child(TRACE_ID, "synthetic-request"))
-        log_entries = [json.loads(record.getMessage()) for record in captured.records]
+            telemetry.log_startup()
+            telemetry.record("Diagnose", "success", 0.01, RpcTrace(TRACE_ID, "synthetic-request", "1234567890abcdef"))
+        log_entries = [record.msg for record in captured.records]
         self.assertEqual(["service.started", "diagnosis.rpc.completed"], [entry["event"] for entry in log_entries])
         self.assertTrue(all(entry["environment"] == "g02-runtime" for entry in log_entries))
+        telemetry.close()
 
 
 class RpcTests(unittest.IsolatedAsyncioTestCase):
@@ -122,8 +126,8 @@ class RpcTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         """为每个用例创建独立的本地 gRPC 服务与客户端通道。"""
         self.telemetry = RpcTelemetry("test")
-        self.service = DiagnosticService("test", self.telemetry, None)
-        self.server = grpc.aio.server(options=(("grpc.max_receive_message_length", 65536),))
+        self.service = DiagnosticService("test")
+        self.server = grpc.aio.server(interceptors=[RpcBoundaryInterceptor(self.telemetry, None)], options=(("grpc.max_receive_message_length", 65536),))
         add_DiagnosisServiceServicer_to_server(self.service, self.server)
         port = self.server.add_insecure_port("127.0.0.1:0")
         await self.server.start()
@@ -134,6 +138,7 @@ class RpcTests(unittest.IsolatedAsyncioTestCase):
         """关闭本用例创建的通道和服务，避免后台任务或监听泄漏。"""
         await self.channel.close()
         await self.server.stop(0)
+        self.telemetry.close()
 
     async def collect(self, request, metadata=METADATA, timeout=0.5):
         """在有界截止时间内收集诊断事件，供 RPC 结果断言使用。
@@ -317,6 +322,76 @@ class RpcTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(grpc.aio.AioRpcError) as failure:
             await self.collect(synthetic_request(), METADATA + (("x-lisops-test-delay-ms", "2000"),))
         self.assertEqual(grpc.StatusCode.INVALID_ARGUMENT, failure.exception.code())
+
+    async def test_rejected_headers_are_counted_without_untrusted_identity(self):
+        """缺失、重复和全零追踪头均拒绝并计数，未验证的身份不进入日志。"""
+        invalid = [(), METADATA + (("x-request-id", "duplicate"),),
+                   (("traceparent", f"00-{'0' * 32}-1234567890abcdef-01"), METADATA[1]),
+                   (("traceparent", f"00-{TRACE_ID}-{'0' * 16}-01"), METADATA[1])]
+        for metadata in invalid:
+            with self.assertRaises(grpc.aio.AioRpcError) as failure:
+                await self.collect(synthetic_request(), metadata)
+            self.assertEqual(grpc.StatusCode.INVALID_ARGUMENT, failure.exception.code())
+        labels = {"service": "ai-service", "rpc": "Diagnose", "outcome": "rejected"}
+        self.assertEqual(4, self.telemetry.registry.get_sample_value("lisops_ai_rpc_requests_total", labels))
+        self.assertEqual(0, len(self.service.active))
+
+    async def test_standard_span_preserves_parent_and_closes_stream(self):
+        """实际 SDK span 继承上游身份并在流完成后结束，不泄露节点异常。"""
+        exporter = InMemorySpanExporter()
+        self.telemetry.provider.add_span_processor(SimpleSpanProcessor(exporter))
+        await self.collect(synthetic_request())
+        spans = exporter.get_finished_spans()
+        self.assertEqual(1, len(spans))
+        self.assertEqual(int(TRACE_ID, 16), spans[0].context.trace_id)
+        self.assertEqual(int("1234567890abcdef", 16), spans[0].parent.span_id)
+        self.assertEqual("Diagnose", spans[0].name)
+        self.assertGreater(spans[0].end_time, spans[0].start_time)
+
+    async def test_single_response_methods_measure_actual_duration(self):
+        """健康与取消方法通过同一拦截器记录非零实际耗时。"""
+        await self.stub.Health(protocol.HealthRequest(), metadata=METADATA, timeout=1)
+        request = protocol.CancelRequest(diagnosis_id="d", run_id="r", request_id="synthetic-request")
+        await self.stub.Cancel(request, metadata=METADATA, timeout=1)
+        for method in ("Health", "Cancel"):
+            labels = {"service": "ai-service", "rpc": method, "outcome": "success"}
+            elapsed = self.telemetry.registry.get_sample_value("lisops_ai_rpc_duration_seconds_sum", labels)
+            self.assertGreater(elapsed, 0)
+
+    async def test_deadline_contract_still_rejects_unbounded_or_excessive_call(self):
+        """标准拦截器仍拒绝缺失和超过各方法上限的调用期限。"""
+        for timeout in (None, 4):
+            with self.assertRaises(grpc.aio.AioRpcError) as failure:
+                await self.stub.Health(protocol.HealthRequest(), metadata=METADATA, timeout=timeout)
+            self.assertEqual("BOUNDED_DEADLINE_REQUIRED", failure.exception.details())
+
+    async def test_cancelled_stream_ends_span_and_records_cancelled(self):
+        """取消仍释放活动槽，完整流 span 结束且仅记录一次取消结果。"""
+        exporter = InMemorySpanExporter()
+        self.telemetry.provider.add_span_processor(SimpleSpanProcessor(exporter))
+        call = self.stub.Diagnose(synthetic_request(), metadata=METADATA +
+                                 (("x-lisops-test-delay-ms", "2000"),), timeout=5)
+        await call.initial_metadata()
+        call.cancel()
+        await self.wait_active(0)
+        deadline = asyncio.get_running_loop().time() + 1
+        while not exporter.get_finished_spans() and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(0.005)
+        self.assertEqual(1, len(exporter.get_finished_spans()))
+        labels = {"service": "ai-service", "rpc": "Diagnose", "outcome": "cancelled"}
+        self.assertEqual(1, self.telemetry.registry.get_sample_value("lisops_ai_rpc_requests_total", labels))
+
+    async def test_parallel_requests_keep_independent_standard_trace_context(self):
+        """并发 RPC 使用各自上游上下文，ContextVar 不泄漏到其他调用。"""
+        exporter = InMemorySpanExporter()
+        self.telemetry.provider.add_span_processor(SimpleSpanProcessor(exporter))
+        other_trace_id = "abcdef0123456789abcdef0123456789"
+        second = synthetic_request("parallel-second")
+        second.trace_id = other_trace_id
+        other_metadata = (("traceparent", f"00-{other_trace_id}-1234567890abcdef-01"), METADATA[1])
+        await asyncio.gather(self.collect(synthetic_request()), self.collect(second, other_metadata))
+        self.assertEqual({int(TRACE_ID, 16), int(other_trace_id, 16)},
+                         {span.context.trace_id for span in exporter.get_finished_spans()})
 
 
 if __name__ == "__main__":

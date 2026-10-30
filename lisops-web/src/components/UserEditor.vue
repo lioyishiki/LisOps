@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // 用户编辑入口：创建账号或更新启用状态与角色分配，提交后清除表单密码。
+import ValidatedForm from './ValidatedForm.vue';
 import { reactive } from 'vue';
-import { request } from '../api/client';
+import { createUser, updateUser } from '../api/identity';
 import { useOperation } from '../composables/operation';
 import type { Role, User } from '../generated/identity-hosts-api';
 import DialogPanel from './DialogPanel.vue';
@@ -21,15 +22,9 @@ const form = reactive({
 function saveUser(): void {
   void execute(async () => {
     if (props.user)
-      await request(`/users/${props.user.id}`, 'User', {
-        method: 'PATCH',
-        body: { enabled: form.enabled, roleIds: form.roleIds }
-      });
+      await updateUser(props.user.id, { enabled: form.enabled, roleIds: form.roleIds });
     else
-      await request('/users', 'User', {
-        method: 'POST',
-        body: { username: form.username, password: form.password, roleIds: form.roleIds }
-      });
+      await createUser({ username: form.username, password: form.password, roleIds: form.roleIds });
     form.password = '';
     emit('saved');
   });
@@ -38,9 +33,21 @@ function saveUser(): void {
 
 <template>
   <DialogPanel :title="user ? '编辑用户' : '新建用户'" :busy="pending" @close="emit('close')">
-    <form class="form-stack" @submit.prevent="saveUser">
-      <label
-        >用户名<input
+    <ValidatedForm :model="form" class="form-stack" @submit.prevent="saveUser">
+      <el-form-item
+        label="用户名"
+        prop="username"
+        :rules="[
+          { required: true, message: '请填写用户名', trigger: 'change' },
+          { min: 3, message: '用户名至少3个字符', trigger: 'blur' },
+          { max: 64, message: '用户名最多64个字符', trigger: 'blur' },
+          {
+            pattern: '^(?:[a-z0-9][a-z0-9_.-]{2,63})$',
+            message: '用户名格式不符合要求',
+            trigger: 'blur'
+          }
+        ]"
+        ><el-input
           v-model="form.username"
           required
           minlength="3"
@@ -48,27 +55,35 @@ function saveUser(): void {
           pattern="[a-z0-9][a-z0-9_.-]{2,63}"
           autocomplete="off"
           :disabled="!!user"
-      /></label>
-      <label v-if="!user"
-        >初始密码<input
+      /></el-form-item>
+      <el-form-item
+        v-if="!user"
+        label="初始密码"
+        prop="password"
+        :rules="[
+          { required: true, message: '请填写初始密码', trigger: 'change' },
+          { min: 12, message: '初始密码至少12个字符', trigger: 'blur' },
+          { max: 256, message: '初始密码最多256个字符', trigger: 'blur' }
+        ]"
+        ><el-input
           v-model="form.password"
           type="password"
           required
           minlength="12"
           maxlength="256"
           autocomplete="new-password"
-        /><small class="muted">12–128 个 Unicode 字符，UTF-8 编码最多 512 字节。</small></label
+        /><small class="muted"
+          >12–128 个 Unicode 字符，UTF-8 编码最多 512 字节。</small
+        ></el-form-item
       >
-      <label v-else class="checkbox-label"
-        ><input v-model="form.enabled" type="checkbox" /> 启用此账户</label
-      >
+      <el-checkbox v-else v-model="form.enabled">启用此账户</el-checkbox>
       <fieldset>
         <legend>分配角色</legend>
-        <div class="checkbox-grid">
-          <label v-for="role in roles" :key="role.id" class="checkbox-label"
-            ><input v-model="form.roleIds" type="checkbox" :value="role.id" />{{ role.name }}</label
-          >
-        </div>
+        <el-checkbox-group v-model="form.roleIds" class="checkbox-grid">
+          <el-checkbox v-for="role in roles" :key="role.id" :value="role.id">{{
+            role.name
+          }}</el-checkbox>
+        </el-checkbox-group>
         <p v-if="!roles.length" class="muted">暂无可分配角色。</p>
       </fieldset>
       <p class="fine-print">
@@ -76,9 +91,11 @@ function saveUser(): void {
       </p>
       <OperationFeedback :failure="failure" />
       <div class="form-actions">
-        <button type="button" :disabled="pending" @click="emit('close')">取消</button
-        ><button class="primary" type="submit" :disabled="pending">保存用户</button>
+        <el-button native-type="button" :disabled="pending" @click="emit('close')">取消</el-button
+        ><el-button type="primary" class="primary" native-type="submit" :disabled="pending"
+          >保存用户</el-button
+        >
       </div>
-    </form>
+    </ValidatedForm>
   </DialogPanel>
 </template>

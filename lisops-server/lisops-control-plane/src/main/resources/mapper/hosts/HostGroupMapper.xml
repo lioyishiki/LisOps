@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.lisops.controlplane.hosts.mapper.HostGroupMapper">
+    <resultMap id="groupRow" type="io.lisops.controlplane.hosts.entity.HostGroupEntity">
+        <constructor>
+            <idArg column="id" javaType="io.lisops.contracts.EntityId" typeHandler="io.lisops.foundation.persistence.id.EntityIdTypeHandler"/>
+            <arg column="name" javaType="java.lang.String"/>
+            <arg column="member_count" javaType="java.lang.Long"/>
+            <arg column="version" javaType="java.lang.Long"/>
+            <arg column="created_at" javaType="java.time.Instant"/>
+            <arg column="updated_at" javaType="java.time.Instant"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="groupsWithVisibleMembers">
+        SELECT g.*, (SELECT COUNT(*) FROM hosts h WHERE h.group_id=g.id AND h.deleted_at IS NULL AND
+        <choose>
+            <when test="!visibleHosts.isEmpty()">
+                h.id IN <foreach collection="visibleHosts" item="hostId" open="(" separator="," close=")">#{hostId}</foreach>
+            </when>
+            <otherwise>FALSE</otherwise>
+        </choose>) AS member_count FROM host_groups g
+    </sql>
+
+    <select id="listVisible" resultMap="groupRow">
+        <include refid="groupsWithVisibleMembers"/> ORDER BY g.name,g.id
+    </select>
+
+    <select id="findVisible" resultMap="groupRow">
+        <include refid="groupsWithVisibleMembers"/> WHERE g.id=#{groupId}
+    </select>
+
+    <select id="lockGroup" resultMap="groupRow">
+        SELECT id,name,0::bigint AS member_count,version,created_at,updated_at FROM host_groups WHERE id=#{groupId} FOR UPDATE
+    </select>
+
+    <update id="updateVersioned">
+        UPDATE host_groups SET name=#{group.name},version=version+1,updated_at=CURRENT_TIMESTAMP
+        WHERE id=#{group.id} AND version=#{group.version}
+    </update>
+
+    <select id="countActiveMembers" resultType="long">
+        SELECT COUNT(*) FROM hosts WHERE group_id=#{groupId} AND deleted_at IS NULL
+    </select>
+
+    <delete id="deleteVersioned">
+        DELETE FROM host_groups WHERE id=#{groupId} AND version=#{version}
+    </delete>
+</mapper>

@@ -26,12 +26,16 @@
         <spring-cloud-alibaba.version>2025.0.0.0</spring-cloud-alibaba.version>
         <grpc.version>1.84.0</grpc.version>
         <mybatis-plus.version>3.5.17</mybatis-plus.version>
+        <cosid.version>4.1.1</cosid.version>
+        <archunit.version>1.4.1</archunit.version>
         <project.build.outputTimestamp>2026-10-23T00:00:00Z</project.build.outputTimestamp>
     </properties>
 
     <!-- 聚合入口：IDEA 只需导入本 POM，即可将以下服务展示为父工程下的模块。 -->
     <modules>
         <module>lisops-shared-contracts</module>
+        <module>lisops-common</module>
+        <module>lisops-infrastructure</module>
         <module>lisops-api-gateway</module>
         <module>lisops-control-plane</module>
         <module>lisops-agent-gateway</module>
@@ -82,6 +86,54 @@
                 <groupId>com.baomidou</groupId>
                 <artifactId>mybatis-plus-jsqlparser</artifactId>
                 <version>${mybatis-plus.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>me.ahoo.cosid</groupId>
+                <artifactId>cosid-core</artifactId>
+                <version>${cosid.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>me.ahoo.cosid</groupId>
+                <artifactId>cosid-jdbc</artifactId>
+                <version>${cosid.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.tngtech.archunit</groupId>
+                <artifactId>archunit-junit5</artifactId>
+                <version>${archunit.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>io.minio</groupId>
+                <artifactId>minio</artifactId>
+                <version>8.5.17</version>
+            </dependency>
+
+            <dependency>
+                <groupId>cn.dev33</groupId>
+                <artifactId>sa-token-spring-boot3-starter</artifactId>
+                <version>1.46.0</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.bouncycastle</groupId>
+                <artifactId>bcprov-jdk18on</artifactId>
+                <version>1.83</version>
+            </dependency>
+
+            <dependency>
+                <groupId>io.opentelemetry.instrumentation</groupId>
+                <artifactId>opentelemetry-grpc-1.6</artifactId>
+                <version>2.15.0-alpha</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.squareup.okhttp3</groupId>
+                <artifactId>okhttp</artifactId>
+                <version>4.12.0</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

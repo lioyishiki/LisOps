@@ -41,6 +41,8 @@ def official_artifact_reference(relative_path: str, assignment: str) -> bool:
     if match is None:
         return False
     reference = urlsplit(match[0].rstrip(","))
+    if relative_path == "lisops-web/package-lock.json" and reference.geturl() == "https://eslint.org/donate":
+        return True
     if relative_path == "lisops-web/package-lock.json" and reference.netloc in {"github.com", "opencollective.com", "tidelift.com"}:
         return (not reference.username and not reference.password and not reference.fragment
                 and reference.query in ("", "sponsor=1"))

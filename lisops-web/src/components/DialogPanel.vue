@@ -1,23 +1,20 @@
 <script setup lang="ts">
-// 通用模态容器：挂载时打开原生对话框，并将关闭意图交给父组件处理。
-import { onMounted, ref } from 'vue';
+// 对话框统一管理焦点和销毁；等待期间禁止关闭，避免遗失进行中的操作。
 defineProps<{ title: string; busy?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
-const dialog = ref<HTMLDialogElement | null>(null);
-onMounted(() => dialog.value?.showModal());
 </script>
 
 <template>
-  <dialog
-    ref="dialog"
+  <el-dialog
+    :model-value="true"
+    :title="title"
     class="dialog-panel"
-    aria-labelledby="dialog-title"
-    @cancel.prevent="!busy && emit('close')"
-  >
-    <header class="panel-heading">
-      <h2 id="dialog-title">{{ title }}</h2>
-      <button type="button" :disabled="busy" aria-label="关闭" @click="emit('close')">关闭</button>
-    </header>
-    <slot />
-  </dialog>
+    :show-close="!busy"
+    :close-on-press-escape="!busy"
+    :close-on-click-modal="false"
+    destroy-on-close
+    append-to-body
+    @close="emit('close')"
+    ><slot
+  /></el-dialog>
 </template>

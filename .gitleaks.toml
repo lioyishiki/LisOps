@@ -1,0 +1,15 @@
+title = "LisOps public content secrets policy"
+
+[extend]
+useDefault = true
+
+# 保留项目既有的明确长凭据赋值规则；通用服务令牌由 Gitleaks 默认规则维护。
+[[rules]]
+id = "lisops-credential-assignment"
+description = "Explicit long credential assignment"
+regex = '''(?im)^\s*["']?(?:[a-z0-9_.-]*[_-])?(?:password|passwd|pass|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)["']?\s*[:=]\s*["']([^"'\r\n]{20,})["']'''
+secretGroup = 1
+
+[[rules.allowlists]]
+regexTarget = "secret"
+regexes = ['''^(?:\$\{|<|CHANGE_ME|REPLACE_ME|YOUR_)''', '''^(?:NOT_IMPLEMENTED|NOT_CONFIGURED)$''']

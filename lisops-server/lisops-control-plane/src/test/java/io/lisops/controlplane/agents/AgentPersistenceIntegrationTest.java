@@ -1,18 +1,34 @@
 package io.lisops.controlplane.agents;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
-
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
-import io.lisops.controlplane.audit.AuditWriter;
-import io.lisops.controlplane.identity.SecurityAccess;
-import io.lisops.controlplane.registration.RegistrationCredentialConsumer;
-import io.lisops.controlplane.registration.RegistrationCredentialRepository;
+import io.lisops.contracts.EntityId;
+import io.lisops.controlplane.agents.dto.AgentTypes;
+import io.lisops.controlplane.agents.mapper.AgentEpochMapper;
+import io.lisops.controlplane.agents.mapper.AgentMapper;
+import io.lisops.controlplane.agents.mapper.AgentPresenceMapper;
+import io.lisops.controlplane.agents.repository.AgentConnectionRepository;
+import io.lisops.controlplane.agents.repository.AgentRepository;
+import io.lisops.controlplane.agents.service.AgentCredentialService;
+import io.lisops.controlplane.agents.service.AgentEpochAllocator;
+import io.lisops.controlplane.agents.service.AgentManagementService;
+import io.lisops.controlplane.agents.service.AgentPresenceService;
+import io.lisops.controlplane.agents.service.AgentRouteVerifier;
+import io.lisops.controlplane.agents.service.impl.AgentCredentialServiceImpl;
+import io.lisops.controlplane.agents.service.impl.AgentEpochAllocatorImpl;
+import io.lisops.controlplane.agents.service.impl.AgentManagementServiceImpl;
+import io.lisops.controlplane.agents.service.impl.AgentPresenceServiceImpl;
+import io.lisops.controlplane.audit.mapper.AuditMapper;
+import io.lisops.controlplane.audit.repository.AuditRepository;
+import io.lisops.controlplane.audit.service.impl.AuditWriterImpl;
+import io.lisops.controlplane.identity.dto.IdentityDtos;
+import io.lisops.controlplane.identity.service.SecurityAccess;
+import io.lisops.controlplane.registration.mapper.RegistrationCredentialMapper;
+import io.lisops.controlplane.registration.repository.RegistrationCredentialRepository;
+import io.lisops.controlplane.registration.service.impl.RegistrationCredentialConsumerImpl;
+import io.lisops.controlplane.support.MybatisPersistenceTestSupport;
 import io.lisops.foundation.http.ApiException;
+import io.lisops.foundation.persistence.id.SnowflakeIds;
 import io.lisops.foundation.security.SecuritySecrets;
 import io.lisops.foundation.security.TrustedRecovery;
 import java.sql.Connection;
@@ -40,12 +56,18 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /** 用隔离 PostgreSQL 验证探针注册并发、连接栅栏、在线状态与事务回滚。 */
 class AgentPersistenceIntegrationTest {
     private final String generation=SecuritySecrets.randomToken();
-    private final UUID user=UUID.randomUUID();
-    private final UUID host=UUID.randomUUID();
+    private final EntityId user=nextId();
+    private final EntityId host=nextId();
     private final MutableClock clock=new MutableClock(Instant.now().minusSeconds(1).truncatedTo(java.time.temporal.ChronoUnit.MICROS));
     private String schema;
     private HikariDataSource pool;
@@ -70,24 +92,37 @@ class AgentPersistenceIntegrationTest {
                 .schemas(schema).defaultSchema(schema).load().migrate();
         var config=new HikariConfig(); config.setJdbcUrl(required("LISOPS_TEST_DB_URL"));config.setUsername(runtimeRole());
         config.setPassword(required("LISOPS_TEST_DB_PASSWORD"));config.setSchema(schema);config.setMaximumPoolSize(12);
-        pool=new HikariDataSource(config);jdbc=new JdbcTemplate(pool);seed();configure();
+        pool=new HikariDataSource(config);jdbc=MybatisPersistenceTestSupport.jdbc(pool);seed();configure();
     }
 
-    /** 装配真实事务服务及可控恢复权威、主机权限和路由校验依赖。 */
-    private void configure() {
+    /**
+     * 装配真实事务服务及可控恢复权威、主机权限和路由校验依赖。
+     *
+     * @throws Exception 解析真实 MyBatis 映射或创建事务测试上下文失败
+     */
+    private void configure() throws Exception {
         context=new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource("isolated-role",java.util.Map.of("lisops.role","control-plane")));
+        context.registerBean(SnowflakeIds.class,()->new SnowflakeIds(pool),definition->definition.setDestroyMethodName("close"));
         context.register(Transactions.class);
         context.registerBean(JdbcTemplate.class,()->jdbc);context.registerBean(Clock.class,()->clock);
+        var sql=MybatisPersistenceTestSupport.sqlSession(pool,AgentMapper.class,AgentEpochMapper.class,AgentPresenceMapper.class,
+                RegistrationCredentialMapper.class,AuditMapper.class);
+        context.registerBean(AgentMapper.class,()->sql.getMapper(AgentMapper.class));
+        context.registerBean(AgentEpochMapper.class,()->sql.getMapper(AgentEpochMapper.class));
+        context.registerBean(AgentPresenceMapper.class,()->sql.getMapper(AgentPresenceMapper.class));
+        context.registerBean(RegistrationCredentialMapper.class,()->sql.getMapper(RegistrationCredentialMapper.class));
+        context.registerBean(AuditMapper.class,()->sql.getMapper(AuditMapper.class));
+        context.register(AuditRepository.class,AgentConnectionRepository.class);
         recovery=mock(TrustedRecovery.class);when(recovery.current()).thenReturn(new TrustedRecovery.Current(generation,1));
-        var manifest=new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode().put("epochHighWaterH",0).put("businessOpen",true);
+        var manifest=new com.fasterxml.jackson.databind.ObjectMapper().registerModule(new io.lisops.foundation.http.EntityIdJsonModule()).createObjectNode().put("epochHighWaterH",0).put("businessOpen",true);
         when(recovery.snapshot()).thenReturn(new TrustedRecovery.Snapshot(new TrustedRecovery.Current(generation,1),manifest,"0".repeat(64)));
         context.registerBean(TrustedRecovery.class,()->recovery);
-        var access=mock(SecurityAccess.class);when(access.current()).thenReturn(new SecurityAccess.Principal(user,"agenttester",Set.of("host:read","credential:issue","credential:revoke"),generation));
+        var access=mock(SecurityAccess.class);when(access.current()).thenReturn(new IdentityDtos.Principal(user,"agenttester",Set.of("host:read","credential:issue","credential:revoke"),generation));
         when(access.visibleHostIds()).thenReturn(Set.of(host));context.registerBean(SecurityAccess.class,()->access);
         routes=mock(AgentRouteVerifier.class);when(routes.current(any())).thenReturn(true);context.registerBean(AgentRouteVerifier.class,()->routes);
-        context.register(AuditWriter.class,RegistrationCredentialRepository.class,RegistrationCredentialConsumer.class,AgentRepository.class,
-                AgentCredentialService.class,AgentEpochAllocator.class,AgentPresenceService.class,AgentManagementService.class);
+        context.register(AuditWriterImpl.class,RegistrationCredentialRepository.class,RegistrationCredentialConsumerImpl.class,AgentRepository.class,
+                AgentCredentialServiceImpl.class,AgentEpochAllocatorImpl.class,AgentPresenceServiceImpl.class,AgentManagementServiceImpl.class);
         context.refresh();
     }
 
@@ -99,6 +134,14 @@ class AgentPersistenceIntegrationTest {
     @AfterEach void cleanup() throws Exception {
         if (context!=null) context.close(); if (pool!=null) pool.close();
         if (schema!=null) try (var connection=migration();var sql=connection.createStatement()) { sql.execute("DROP SCHEMA IF EXISTS "+schema+" CASCADE"); }
+    }
+
+    /** 无数据库外键时，未消费或缺失的注册绑定仍不能建立探针身份。 */
+    @Test void registrationRequiresAnExistingConsumedBinding() {
+        var repository=context.getBean(AgentRepository.class);
+        var forged=new AgentRepository.NewAgent(nextId(),nextId(),registration("synthetic"),"a".repeat(64),generation,List.of("HEARTBEAT"));
+        assertThatThrownBy(()->repository.insert(forged)).isInstanceOf(ApiException.class);
+        assertThat(count("agents")).isZero();
     }
 
     /**
@@ -128,7 +171,7 @@ class AgentPersistenceIntegrationTest {
         assertThatThrownBy(()->context.getBean(AgentCredentialService.class).register(registration(bootstrap))).isInstanceOf(ApiException.class);
         assertThat(jdbc.queryForObject("SELECT status FROM registration_credentials",String.class)).isEqualTo("ISSUED");
         assertThat(count("agents")).isZero();
-        jdbc.update("INSERT INTO host_grants(id,host_id,user_id,recovery_generation,created_by) VALUES (?,?,?,?,?)",UUID.randomUUID(),host,user,generation,user);
+        jdbc.update("INSERT INTO host_grants(id,host_id,user_id,recovery_generation,created_by) VALUES (?,?,?,?,?)",nextId(),host,user,generation,user);
         jdbc.update("UPDATE iam_users SET enabled=false WHERE id=?",user);
         assertThatThrownBy(()->context.getBean(AgentCredentialService.class).register(registration(bootstrap))).isInstanceOf(ApiException.class);
         assertThat(count("agents")).isZero();
@@ -137,6 +180,7 @@ class AgentPersistenceIntegrationTest {
     /** 验证幂等分配及新旧连接栅栏，旧心跳和关闭请求不能覆盖新连接。 */
     @Test void epochsAreIdempotentAndOldHeartbeatCloseCannotReplaceNewConnection() {
         var identity=register();var allocator=context.getBean(AgentEpochAllocator.class);var presence=context.getBean(AgentPresenceService.class);
+        jdbc.update("UPDATE agent_epoch_allocator SET high_water=200");
         var firstRequest=allocation(identity,"gateway-a");var first=allocator.allocate(firstRequest);
         assertThat(allocator.allocate(firstRequest)).isEqualTo(first);
         assertThat(agent(identity).status()).isEqualTo(AgentTypes.Status.OFFLINE);
@@ -148,6 +192,25 @@ class AgentPersistenceIntegrationTest {
         assertThat(presence.close(new AgentTypes.Close(identity.agentId(),firstRequest.gatewayId(),firstRequest.connectionId(),first.connectionEpoch(),generation,"CONNECTION_CLOSED")).accepted()).isFalse();
         assertThat(agent(identity).status()).isEqualTo(AgentTypes.Status.ONLINE);
         assertThatThrownBy(()->allocator.allocate(firstRequest)).isInstanceOf(ApiException.class);
+    }
+
+    /** 验证 Unicode 名称、空原生能力数组、授权分页与并发新心跳的条件保护。 */
+    @Test void nativeArraysAndConditionalPresenceKeepRegistrationAndQuerySemantics() {
+        var identity=context.getBean(AgentCredentialService.class).register(new AgentTypes.Registration(host,bootstrap(),
+                "\u2003agent\u2003",AgentTypes.Platform.LINUX,List.of()));
+        var repository=context.getBean(AgentRepository.class);
+        assertThat(repository.find(identity.agentId()).name()).isEqualTo("agent");
+        assertThat(repository.find(identity.agentId()).capabilities()).isEmpty();
+        var filter=new AgentTypes.Filter(1,1,AgentTypes.Status.OFFLINE,"lastValidHeartbeatAt","desc");
+        assertThat(repository.page(filter,Set.of()).total()).isZero();
+        assertThat(repository.page(filter,Set.of(host)).items()).extracting(AgentTypes.Agent::id).containsExactly(identity.agentId());
+        var request=allocation(identity,"gateway-a");
+        long epoch=context.getBean(AgentEpochAllocator.class).allocate(request).connectionEpoch();
+        context.getBean(AgentPresenceService.class).heartbeat(heartbeat(request,epoch));
+        var earlier=repository.find(identity.agentId());
+        jdbc.update("UPDATE agents SET last_valid_heartbeat_at=? WHERE id=?",Timestamp.from(clock.instant().plusSeconds(1)),identity.agentId());
+        assertThat(repository.markOffline(earlier,"HEARTBEAT_TIMEOUT",clock.instant().plusSeconds(30))).isZero();
+        assertThat(repository.find(identity.agentId()).status()).isEqualTo(AgentTypes.Status.ONLINE);
     }
 
     /**
@@ -267,17 +330,17 @@ class AgentPersistenceIntegrationTest {
      * @return 供当前测试主机消费的完整一次性引导凭证
      */
     private String bootstrap() {
-        UUID id=UUID.randomUUID();String secret=SecuritySecrets.randomToken();
+        EntityId id=nextId();String secret=SecuritySecrets.randomToken();
         jdbc.update("INSERT INTO registration_credentials(id,host_id,secret_digest,recovery_generation,issued_by,issued_at,expires_at) VALUES (?,?,?,?,?,?,?)",
                 id,host,SecuritySecrets.sha256(secret),generation,user,Timestamp.from(clock.instant()),Timestamp.from(clock.instant().plusSeconds(600)));
-        return "lisreg1."+generation+"."+id+"."+secret;
+        return "lisreg2."+generation+"."+id+"."+secret;
     }
     /** 植入拥有签发动作和主机授权的测试用户与主机。 */
     private void seed() {
         jdbc.update("INSERT INTO iam_users(id,username,password_hash,recovery_generation) VALUES (?,'agenttester',?,?)",user,"$argon2id$v=19$SYNTHETIC_HASH_NOT_USED_FOR_LOGIN",generation);
-        jdbc.update("INSERT INTO iam_user_roles(user_id,role_id) VALUES (?,'00000000-0000-0000-0000-000000000002')",user);
+        jdbc.update("INSERT INTO iam_user_roles(user_id,role_id) SELECT ?,id FROM iam_roles WHERE code='OPERATOR'",user);
         jdbc.update("INSERT INTO hosts(id,identifier,name,address,platform) VALUES (?,'agent-host','agent host','host.invalid','LINUX')",host);
-        jdbc.update("INSERT INTO host_grants(id,host_id,user_id,recovery_generation,created_by) VALUES (?,?,?,?,?)",UUID.randomUUID(),host,user,generation,user);
+        jdbc.update("INSERT INTO host_grants(id,host_id,user_id,recovery_generation,created_by) VALUES (?,?,?,?,?)",nextId(),host,user,generation,user);
     }
     /**
      * 统计当前隔离 schema 中指定测试表的记录数。

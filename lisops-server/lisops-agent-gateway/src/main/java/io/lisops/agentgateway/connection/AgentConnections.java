@@ -4,18 +4,23 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lisops.agentgateway.auth.AgentControlClient;
 import io.lisops.agentgateway.auth.AgentCredentialVerifier.AuthenticatedConnection;
+import io.lisops.agentgateway.evidence.EvidenceRequestGuard;
 import io.lisops.agentgateway.protocol.AgentEnvelope;
 import io.lisops.agentgateway.protocol.ProtocolFailure;
 import io.lisops.foundation.http.ApiException;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -31,6 +36,10 @@ public final class AgentConnections {
     private final ObjectMapper json;
     private final GatewayMetrics metrics;
     private final ExecutorService validations = Executors.newVirtualThreadPerTaskExecutor();
+    // 采集传输允许慢依赖，但不能占用套接字接收线程或无限创建后台任务。
+    private final ThreadPoolExecutor transfers = new ThreadPoolExecutor(4, 4, 0, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(32), Thread.ofPlatform().name("agent-metric-transfer-", 0).factory(),
+            new ThreadPoolExecutor.AbortPolicy());
 
     /**
      * 注入控制面、路由、序列化及指标组件，并注册活动会话数量指标。
@@ -97,9 +106,107 @@ public final class AgentConnections {
         connection.accept(envelope, serialized);
         switch (envelope.type()) {
             case "HEARTBEAT" -> heartbeat(connection, envelope);
-            case "PROBE_RESPONSE" -> connection.correlations().complete(envelope);
+            case "PROBE_RESPONSE", "EVIDENCE_RESPONSE" -> connection.correlations().complete(envelope);
+            case "METRICS_BATCH", "METRICS_DISCARD" -> scheduleTransfer(connection, envelope);
             default -> throw new ProtocolFailure("UNSUPPORTED_TYPE");
         }
+    }
+
+    /**
+     * 仅安排有界指标转发；忙时不发成功回执，原点仍保留在探针持久队列。
+     * @param connection 当前可信连接
+     * @param envelope 已严格校验的采集消息
+     */
+    private void scheduleTransfer(AgentSession connection, AgentEnvelope envelope) {
+        if (!connection.beginMetrics()) { metrics.rejected("METRICS_BACKPRESSURE"); return; }
+        try { transfers.execute(() -> transfer(connection, envelope)); }
+        catch (RejectedExecutionException full) { connection.endMetrics(); metrics.rejected("METRICS_BACKPRESSURE"); }
+    }
+
+    /**
+     * 在独立工人中转交采样，只有控制面明确提交后才向同一当前连接发出回执。
+     * @param connection 发起消息的原始连接
+     * @param envelope 输入批次或丢弃摘要
+     */
+    private void transfer(AgentSession connection, AgentEnvelope envelope) {
+        try {
+            if (!connection.active() || !routes.isCurrent(connection.route())) return;
+            boolean discard = "METRICS_DISCARD".equals(envelope.type());
+            JsonNode receipt = discard ? control.metricDiscard(connection.route(), connection.credential(), envelope.payload(), envelope.messageId())
+                    : control.metricBatch(connection.route(), connection.credential(), envelope.payload(), envelope.messageId());
+            if (!connection.active() || !routes.isCurrent(connection.route())
+                    || !control.valid(connection.route(), connection.credential())) return;
+            if (discard) {
+                if (!receipt.path("received").asBoolean(false)) return;
+                connection.send("METRICS_DISCARD_ACK", envelope.messageId(), json.valueToTree(Map.of(
+                        "spoolGeneration", envelope.payload().path("spoolGeneration").asText(),
+                        "lossSeq", envelope.payload().path("lossSeq").longValue())));
+            } else connection.send("METRICS_ACK", envelope.messageId(), receipt);
+        } catch (ApiException | IOException | ProtocolFailure failed) { metrics.rejected("METRICS_TRANSFER_UNAVAILABLE"); }
+        finally { connection.endMetrics(); }
+    }
+
+    /**
+     * 将有限类型诊断请求发给当前探针，按业务期限等待并重新验证身份与来源。
+     * @param expected 必须精确匹配的连接路由
+     * @param request 控制面从可信用户会话签发的类型化请求
+     * @return 已验证当前代次、关联和接收时间的诊断响应
+     * @throws ApiException 探针离线、期限失效、身份或响应绑定错误
+     */
+    public JsonNode evidence(AgentRoute expected, JsonNode request) {
+        Instant deadline = EvidenceRequestGuard.validate(request);
+        AgentSession connection = evidenceConnection(expected, request);
+        if (!connection.beginEvidence()) throw new ApiException("EVIDENCE_BUSY", "当前探针已有诊断请求", HttpStatus.TOO_MANY_REQUESTS);
+        try { return awaitEvidence(connection, request, deadline); }
+        catch (IOException | ExecutionException | ProtocolFailure failed) { throw offline(); }
+        catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); throw offline(); }
+        finally { connection.endEvidence(); }
+    }
+
+    /**
+     * 将内部可信授权绑定到当前实际会话，连接世代或主机不符时拒绝分派。
+     * @param expected 共享存储确认的目标路由
+     * @param request 已完成结构校验的内部请求
+     * @return 已验证身份但尚未占用诊断名额的会话
+     * @throws ApiException 目标离线或请求身份失效
+     */
+    private AgentSession evidenceConnection(AgentRoute expected, JsonNode request) {
+        AgentSession connection = sessions.values().stream().filter(candidate -> sameConnection(candidate.route(), expected))
+                .findFirst().orElseThrow(AgentConnections::offline);
+        JsonNode identity = control.authenticate(expected.agentId(), connection.credential());
+        if (!routes.isCurrent(expected) || !control.valid(expected, connection.credential())
+                || !expected.agentId().equals(request.path("agentId").asText())
+                || !identity.path("hostId").asText().equals(request.path("hostId").asText())
+                || !expected.epoch().equals(request.path("connectionEpoch").asText())
+                || !expected.recoveryGeneration().equals(request.path("authorization").path("recoveryGeneration").asText())) throw offline();
+        return connection;
+    }
+
+    /**
+     * 等待唯一关联响应，取消或任何失败都必须回收等待项。
+     * @param connection 已持有诊断名额的会话
+     * @param request 带稳定关联标识的可信请求
+     * @param deadline 原始业务期限
+     * @return 交付前重新验证的证据响应
+     * @throws IOException 套接字发送失败
+     * @throws ExecutionException 响应超时或连接关闭
+     * @throws InterruptedException 调用线程被取消
+     * @throws ProtocolFailure 剩余期限或响应协议非法
+     */
+    private JsonNode awaitEvidence(AgentSession connection, JsonNode request, Instant deadline)
+            throws IOException, ExecutionException, InterruptedException {
+        String messageId = request.path("correlationId").asText();
+        var response = connection.correlations().request(messageId, "EVIDENCE_RESPONSE", Duration.between(Instant.now(), deadline));
+        try {
+            connection.sendIdentified(new AgentSession.Outgoing(messageId, "EVIDENCE_REQUEST", null, request));
+            AgentEnvelope envelope = response.get();
+            Instant receivedAt = Instant.now();
+            if (!receivedAt.isBefore(deadline) || !routes.isCurrent(connection.route())
+                    || !control.valid(connection.route(), connection.credential())
+                    || !request.path("hostId").equals(envelope.payload().path("hostId"))
+                    || !request.path("evidenceType").equals(envelope.payload().path("evidenceType"))) throw offline();
+            return probeResponse(envelope, receivedAt);
+        } finally { response.cancel(false); }
     }
 
     /**
@@ -220,6 +327,7 @@ public final class AgentConnections {
     private static ApiException offline() { return new ApiException("AGENT_OFFLINE", "探针当前离线或连接正在恢复", HttpStatus.CONFLICT); }
     /** 并行关闭全部会话并限时等待资源释放，超时或中断后停止剩余任务。 */
     @PreDestroy public void close() {
+        transfers.shutdownNow();
         sessions.keySet().forEach(socketId -> validations.execute(() -> terminate(socketId, "GATEWAY_SHUTDOWN")));
         validations.shutdown();
         try { if (!validations.awaitTermination(9, TimeUnit.SECONDS)) validations.shutdownNow(); }

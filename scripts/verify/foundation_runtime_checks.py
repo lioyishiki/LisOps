@@ -155,7 +155,7 @@ class RuntimeChecks:
         Returns:
             本次启动的 Java 角色、AI 服务和合成诊断能力证据。
         """
-        self.start_process("ai-service", [self.ai_python, "-m", "lisops_ai.server"])
+        self.start_process("ai-service", [self.ai_python, "-m", "lisops_ai.runtime.server"])
         self.wait_for(lambda: self.http("http://127.0.0.1:50052/readyz")[0] == 200, 30)
         self.start_role("control-plane", 18082)
         self.wait_for(lambda: self.ready(18082), 120)

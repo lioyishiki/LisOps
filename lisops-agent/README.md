@@ -1,6 +1,12 @@
 # lisops-agent
 
-Go 主机探针，支持 Linux amd64 和 Windows amd64。通过一次性注册凭证交换独立身份，主动连接 Agent Gateway 的 WSS 服务，发送主机名、平台、版本和基础能力；处理无副作用的连通性探测。两种平台目前均只提供 `BASIC_INFO` 与 `HEARTBEAT`，不包含命令执行、终端、文件管理或 Docker 操作。
+Go 主机探针，支持 Linux amd64 和 Windows amd64。通过一次性注册凭证交换独立身份，主动连接 Agent Gateway 的 WSS 服务，提供心跳、基础信息、十五秒主机指标与按需只读进程快照。仅当管理员显式登记日志 source 时提供受限日志窗口；不提供命令执行、终端、文件管理或 Docker 操作。
+
+## 包职责
+
+`cmd/` 负责正式探针与模拟器入口；`internal/connection` 管理会话、重连和消息关联；`internal/protocol` 持有协议校验与类型化回执；`internal/metrics` 管理采样、持久缓冲及补传；`internal/evidence` 提供受控证据采集。`internal/hostsource` 固定本机系统接口来源，防止环境变量把统计库重定向到其他 proc/sys 树。`internal/identity` 管理身份内容，`internal/securefile` 统一受保护文件读取、平台权限、原子替换及遗留项清理，供身份和缓冲复用。
+
+系统 CPU、物理内存、磁盘 total/used、Linux 网络累计量及进程 CPU/RSS 复用 `gopsutil/v4 v4.26.9`；Linux 时钟频率复用 `go-sysconf`。项目适配层负责登记身份、采样口径、单飞、期限和缺失质量。严格 JSON 复用 `sigs.k8s.io/json` 的精确字段、重复字段及未知字段检查，并补充 UTF-8 拒绝、深度 32 和单值门禁；固定版本与摘要保存在 `go.mod` / `go.sum`。协议源仍由 `contracts/agent` 管理，连接与业务代码复用协议层已验证的回执模型。
 
 ## 构建
 
@@ -14,7 +20,22 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 GOTOOLCHAIN=local go build -o lisops-agent
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 GOTOOLCHAIN=local go build -o lisops-agent-windows-amd64.exe ./cmd/lisops-agent
 ```
 
-PowerShell 使用 `$env:GOTOOLCHAIN='local'` 等语法设置当前进程环境变量。WebSocket 实现使用锁定版本的 `github.com/coder/websocket`；Windows 文件 ACL 使用 `golang.org/x/sys/windows`，依赖摘要保存在 `go.sum`。协议模型由仓库根目录的 `python scripts/contracts-agent.py` 生成，`--check` 检查 schema 与模型是否一致。
+PowerShell 使用 `$env:GOTOOLCHAIN='local'` 等语法设置当前进程环境变量。WebSocket 实现使用锁定版本的 `github.com/coder/websocket`；Windows 文件 ACL 与必要的原生身份检查使用 `golang.org/x/sys/windows`，依赖摘要保存在 `go.sum`。协议模型由仓库根目录的 `python scripts/contracts-agent.py` 生成，`--check` 检查 schema 与模型是否一致。
+
+## 依赖边界检查
+
+官方 depguard v2.3.0 通过 Go `tool` 声明锁定；在本模块目录执行：
+
+```sh
+GOTOOLCHAIN=local go tool depguard -test=false ./cmd/... ./internal/...
+```
+
+`.depguard.json` 限制基础包向业务包反向依赖，固定协议、身份、采集和会话的允许依赖，并限制 WebSocket、严格 JSON 与系统采集库的能力所有者。PowerShell 脚本同时检查 Linux/Windows amd64 的实际源码，并要求故意违规的测试夹具被拒绝：
+
+```powershell
+$env:GOTOOLCHAIN='local'
+./tools/check-dependencies.ps1
+```
 
 ## 配置与启动
 
@@ -24,12 +45,18 @@ PowerShell 使用 `$env:GOTOOLCHAIN='local'` 等语法设置当前进程环境�
 | --- | --- |
 | `registrationUrl` | HTTPS 完整注册地址，路径必须为 `/agent/v1/register`。 |
 | `gatewayUrl` | WSS 完整连接地址，路径必须为 `/agent/v1/connect`。 |
-| `hostId`、`name` | 已授权主机 ID 与显示名称。 |
+| `hostId`、`name` | 已授权主机的正 int64 十进制字符串与显示名称；前导零、浮点数、UUID 和越界 ID 会被拒绝。 |
 | `identityFile` | 独立身份的持久化文件，父目录需预先创建。 |
 | `bootstrapTokenFile` | 初次注册读取的一次性凭证文件。已有身份时不再读取。 |
 | `caFile` | 可选 PEM CA 文件；空字符串使用系统信任库。 |
+| `metrics.spoolDirectory` | 私有持久缓冲目录；空值使用身份文件旁 `lisops-spool/<身份文件名>.spool`，不同身份不能共用。 |
+| `metrics.mounts` | 有限 `{alias,path,deviceIdentity}` 登记；空数组不采集磁盘，未知/变化设备不继续采集。 |
+| `metrics.networks` | 有限 `{alias,interfaces,interfaceIdentities}` 登记；接口名对应预登记小写 MAC，仅合并批准接口，空数组不枚举网络接口。 |
+| `logSources` | 有限 `{sourceId,directory,file}`，每个 source 绑定自定义目录中的单个固定文件；默认空数组。 |
 
 `bootstrapTokenFile` 仅保存平台签发的完整凭证原文。先保护空文件和父目录，再写入凭证；不把凭证放进配置、命令行、URL 或日志。Linux 文件归运行账户所有，权限为 `0600` 或更严格。Windows 用同一运行账户执行 `tools/protect-secret-windows.ps1 -Path <空凭证文件路径>`，ACL 仅保留当前账户、Administrators 与 SYSTEM，然后安全写入凭证。
+
+当前版本使用雪花实体身份及 `lisreg2`、`lisagent2` 凭据。服务端应启用未写业务数据的新 schema；含业务记录的旧 schema 会被迁移明确拒绝，原数据不会自动删除。探针须使用平台新签发的身份与独立缓冲目录。主机、探针和用户 ID 在数据库使用 `bigint`，接口始终以十进制字符串传输；sampleId、spoolGeneration 与证据 correlationId 继续使用随机 UUID。
 
 ```sh
 ./lisops-agent -version
@@ -48,6 +75,22 @@ TLS 始终验证信任链、有效期和主机名，最低 TLS 1.2，不提供�
 
 Linux 可由 systemd 以专用账户运行控制台程序，设置 `ExecStart` 指向二进制与 `-config` 参数、`Restart=on-failure`，运行目录仅允许该账户和管理员写入。Windows 可由任务计划程序在启动时以专用账户运行，同一账户创建并读取身份文件；当前二进制是控制台程序，接入 Windows SCM 需外部服务封装。
 
+## 指标与只读证据
+
+正式探针每十五秒采样，各来源独立单飞、最多两秒，整轮最多十秒；首次 CPU 样本、计数回退及不支持项使用明确 `UNAVAILABLE`。Linux 与 Windows 的 CPU、内存和磁盘原始统计复用 gopsutil，继续按项目定义计算 CPU 差分、内存 total-available、磁盘 used/total 和网络单调速率；Windows 不伪造 Linux load、swap 或 inode 数值。Linux load 保留逐字段缺值读取，uptime 保留小数秒；Windows uptime 保留毫秒精度，因为库的统一接口会整组回退或舍入。Linux 仍要求内核原生 MemAvailable，拒绝估算替代；挂载、接口和卷身份门禁继续使用只读原生接口。Windows 另用 x/sys 读取调用账户配额下的磁盘 available；库的 Free 仅表示卷总空闲。Windows 网络也保持逐登记接口读取，因为库会查询全部接口并可能被无关接口故障中断；Linux 网络累计量使用库，输出集合仍受登记限制。目录含二十二种指标语义；真实系列数按登记映射计算，最多二百条，容量模拟器的二十条画像单独固定。
+
+挂载别名、网络别名和 sourceId 使用 `[a-z][a-z0-9_]{0,63}`。Linux 磁盘 `deviceIdentity` 使用实际 `major:minor`；Windows 使用八位大写十六进制卷序列号。网络 `interfaceIdentities` 逐个绑定接口名与小写 MAC，例如 `{"eth0":"02:00:00:00:00:01"}` 只说明配置结构，不能直接当作实际设备身份。管理员须先在平台为相同主机/探针登记别名与身份，再将映射部署到本地配置。探针不自动将任意目录或接口加入指标标签，映射变化时返回 `UNAVAILABLE/MAPPING_CHANGED`。示例中的空映射须按部署需求填写，不能用模拟值代替实际设备身份。
+
+指标在当前身份专属缓冲中刷盘后上传，稳定 sampleId 与逻辑点键不包含连接 epoch。正常逐点 `STORED`、永久 `REJECTED` 和明确 `UNAVAILABLE` 才移除对应 payload，`RETRY` 或丢失 ack 继续保留。缓冲预算二十 MiB，其中摘要最多一 MiB，并预留五百一十二 KiB 临时写和目录开销；同时核算逻辑长度、OS 文件 allocation、真实分配单元和每文件四 KiB 元数据余量，不单按 JSON 长度计费。支持的文件系统分配单元为四至六十四 KiB，无法核算或超范围时明确拒绝；这份预算不承诺所有文件系统、快照或后台元数据开销的通用物理磁盘绝对上限。较大的分配单元会降低可容纳点数，部署时须核对实际成本。指标点最长十分钟，触限丢最旧点并持久记录精确身份摘要，摘要最长二十四小时；摘要缺失另报 `SUMMARY_INCOMPLETE`，摘要回执不能当作指标成功。后台完成采集、刷盘、到期与回执持久化，网络线程只读内存发送视图，补传和证据不会同步阻塞心跳。五分钟离线未触限时可补传，吞吐与追赶耗时仍取决于服务端和部署资源。
+
+进程证据仅返回 pid、ppid、短名称、整机归一化 CPU%、RSS、状态和启动时间。整批共享默认五百毫秒双样本窗口（允许二百五十至一千毫秒），按 CPU 降序与 PID 稳定排序，最多一百进程。缺少样本、PID 复用、新建/退出或权限不足保留 null CPU 与质量原因，不读取命令行、环境变量、cwd 或完整可执行路径。gopsutil 的 Linux Name/Status 可能补读命令行，Windows Name 会读取完整可执行路径，因此不使用这些 API；短名称、状态和未舍入启动身份保留最小平台适配。Linux 枚举、父 PID、CPU/RSS 读取及 Windows CPU/RSS 读取均复用库，仍在整批共享窗口内完成。
+
+缓冲继续使用受保护 JSON 文件：单文件 KV 删除后可能保留文件高水位，压缩又需要临时副本。在证明这些实际分配与存量迁移仍满足现有二十 MiB 预算之前，不切换存储引擎。
+
+持久缓冲年龄使用操作系统启动身份和包含休眠的 uptime：Linux 为内核 boot_id/CLOCK_BOOTTIME，Windows 为启动 GUID/GetTickCount64。同一次系统启动内，进程重启与系统时间回拨都不会延长指标或摘要 TTL。若操作系统重启、uptime 回退或旧记录缺少可信时钟锚点，年龄不能证明，探针会保守提前淘汰旧 payload 并生成精确 `TTL_EXPIRED` 摘要；旧摘要转为可见的 `SUMMARY_INCOMPLETE`。原 collectedAt 和 value 不会被改写。时钟来源不可读时明确停止缓冲操作，不退回墙上时钟。
+
+日志只读取管理员批准的一处自定义文件，不接受客户端路径，不自动扫描全机日志。行首时间解析器固定为 UTC RFC3339；无法解析的行仅计数，不发送原文。每次窗口最多十五分钟、二百行，脱敏后的 JSON 内容最多六十四 KiB，扫描原文最多四 MiB；超限返回截断或明确拒绝。安全句柄拒绝路径穿越、符号链接、Windows 重解析点、多硬链接及读取中身份变化；不提升操作系统权限。凭据键、Bearer、带口令 URI 和跨行私钥在编码前脱敏。每个主机和用户每分钟最多六次、同一主机最多一个在途采集，当前身份/epoch/授权上下文/deadline均会再次校验。
+
 ## 模拟器与资源采样
 
 `lisops-agent-simulator` 使用 `config/simulator.example.json` 指向恰好 10 份独立配置，每份配置有不同身份文件和对应一次性注册凭证。它使用真实 HTTPS/WSS 协议，不伪造在线状态。另启一个真实探针构成 11 个连接。Linux 运行器要求真实 Linux 主机；Windows 运行器用于原生 Windows 专项检查。
@@ -58,5 +101,7 @@ bash tools/baseline-linux.sh ./lisops-agent ./lisops-agent-simulator ./real.json
 ```
 
 默认 baseline 为 30 分钟、10 秒心跳。独立 `stress-1hz` 配置为 10 分钟，仅模拟器改为每秒心跳；真实探针仍保持正式默认值。脚本最后可选参数用于明确缩短开发自检时长。Windows 对应入口为 `tools/baseline-windows.ps1`，参数为二进制路径、真实配置、模拟器清单和输出目录，可选择 `-Profile stress-1hz`。
+
+显式指标模拟画像使用 `./lisops-agent-simulator -configs <清单路径> -profile metrics-fixture -duration 60m`，每个模拟身份每十五秒固定生成二十条合法模拟系列（`mount=root`、`device=aggregate` 仍须预登记），经过真实注册/WSS/持久缓冲通道。该画像不读取本机作为十台独立主机的事实，也不替代一个真实 Linux 探针或 Windows 采集对照。默认 baseline 和 stress 仅运行连接能力，不上传模拟指标。
 
 运行器采样 CPU、RSS、Linux FD/Windows handles、活动 socket；模拟器记录每个连接的尝试数、错误数、已发送与已确认心跳数，结束时记录已停止连接。运行器回收其启动的进程并写 `cleanup.json`。这些是原始测量工具，不会把缺失测量或未确认心跳自动判为成功。输出目录和运行配置应保存在部署者私有目录，不提交到仓库。

@@ -1,7 +1,14 @@
 <script setup lang="ts">
 // 主机分组入口：管理分组名称、删除确认以及组内资产的分页查看。
+import ValidatedForm from '../components/ValidatedForm.vue';
 import { onMounted, ref, shallowRef } from 'vue';
-import { queryString, request } from '../api/client';
+import {
+  createHostGroup,
+  deleteHostGroup,
+  listGroupMembers,
+  listHostGroups,
+  updateHostGroup
+} from '../api/groups';
 import DialogPanel from '../components/DialogPanel.vue';
 import OperationFeedback from '../components/OperationFeedback.vue';
 import PageControls from '../components/PageControls.vue';
@@ -21,7 +28,7 @@ const memberPage = ref(1);
 
 /** 读取可访问的主机分组供列表和成员查看使用。 */
 async function loadGroups(): Promise<void> {
-  groups.value = await request('/host-groups', 'HostGroups');
+  groups.value = await listHostGroups();
 }
 onMounted(() => execute(loadGroups));
 
@@ -37,16 +44,8 @@ function saveGroup(): void {
   if (!editor.value) return;
   const group = editor.value.group;
   void execute(async () => {
-    if (group)
-      await request(`/host-groups/${group.id}`, 'HostGroup', {
-        method: 'PUT',
-        body: { name: groupName.value, version: group.version }
-      });
-    else
-      await request('/host-groups', 'HostGroup', {
-        method: 'POST',
-        body: { name: groupName.value }
-      });
+    if (group) await updateHostGroup(group.id, { name: groupName.value, version: group.version });
+    else await createHostGroup({ name: groupName.value });
     editor.value = null;
     await loadGroups();
     success.value = '分组已保存。';
@@ -58,11 +57,7 @@ function deleteGroup(): void {
   const group = deleteTarget.value;
   if (!group) return;
   void execute(async () => {
-    await request(
-      `/host-groups/${group.id}` + queryString({ version: group.version }),
-      'NullResult',
-      { method: 'DELETE' }
-    );
+    await deleteHostGroup(group.id, group.version);
     deleteTarget.value = null;
     await loadGroups();
     success.value = '分组已删除。';
@@ -72,11 +67,10 @@ function deleteGroup(): void {
 /** 查询当前选定分组的指定成员页。 */
 async function loadMembers(): Promise<void> {
   if (!memberGroup.value) return;
-  members.value = await request(
-    `/host-groups/${memberGroup.value.id}/members` +
-      queryString({ page: memberPage.value, size: 10 }),
-    'HostPage'
-  );
+  members.value = await listGroupMembers(memberGroup.value.id, {
+    page: memberPage.value,
+    size: 10
+  });
 }
 
 /** 切换成员查看目标，清除旧组数据后从第一页加载。 */
@@ -102,60 +96,78 @@ function changeMemberPage(nextPage: number): void {
         <h1>主机分组</h1>
         <p class="muted">单层分组用于整理资产，不会向组成员隐式授予权限。</p>
       </div>
-      <button v-if="can('group:write')" class="primary" type="button" @click="editGroup(null)">
+      <el-button
+        type="primary"
+        v-if="can('group:write')"
+        class="primary"
+        native-type="button"
+        @click="editGroup(null)"
+      >
         ＋ 新建分组
-      </button>
+      </el-button>
     </header>
     <div class="card">
       <div class="panel-heading">
         <h2>全部分组</h2>
-        <button type="button" :disabled="pending" @click="execute(loadGroups)">刷新</button>
+        <el-button native-type="button" :disabled="pending" @click="execute(loadGroups)"
+          >刷新</el-button
+        >
       </div>
       <OperationFeedback :failure="failure" :success="success" />
       <div class="table-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>分组名称</th>
-              <th>可见主机数</th>
-              <th>创建时间</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="group in groups" :key="group.id">
-              <td>
-                <strong>{{ group.name }}</strong>
-              </td>
-              <td>{{ group.memberCount }}</td>
-              <td>{{ new Date(group.createdAt).toLocaleString() }}</td>
-              <td>
-                <div class="row-actions">
-                  <button
-                    v-if="can('host:read')"
-                    type="button"
-                    :disabled="pending"
-                    @click="openMembers(group)"
-                  >
-                    查看成员</button
-                  ><button v-if="can('group:write')" type="button" @click="editGroup(group)">
-                    编辑</button
-                  ><button
-                    v-if="can('group:write')"
-                    class="danger-link"
-                    type="button"
-                    @click="deleteTarget = group"
-                  >
-                    删除
-                  </button>
-                </div>
-              </td>
-            </tr>
-            <tr v-if="!pending && !failure && !groups.length">
-              <td colspan="4" class="empty-cell">暂无主机分组</td>
-            </tr>
-          </tbody>
-        </table>
+        <el-table :data="groups">
+          <!-- @vue-generic {HostGroup} -->
+          <el-table-column label="分组名称"
+            ><template #default="{ row: group }">
+              <strong>{{ group.name }}</strong>
+            </template></el-table-column
+          >
+          <!-- @vue-generic {HostGroup} -->
+          <el-table-column label="可见主机数"
+            ><template #default="{ row: group }">{{ group.memberCount }}</template></el-table-column
+          >
+          <!-- @vue-generic {HostGroup} -->
+          <el-table-column label="创建时间"
+            ><template #default="{ row: group }">{{
+              new Date(group.createdAt).toLocaleString()
+            }}</template></el-table-column
+          >
+          <!-- @vue-generic {HostGroup} -->
+          <el-table-column label="操作"
+            ><template #default="{ row: group }">
+              <div class="row-actions">
+                <el-button
+                  v-if="can('host:read')"
+                  native-type="button"
+                  :disabled="pending"
+                  @click="openMembers(group)"
+                >
+                  查看成员</el-button
+                ><el-button
+                  v-if="can('group:write')"
+                  native-type="button"
+                  @click="editGroup(group)"
+                >
+                  编辑</el-button
+                ><el-button
+                  link
+                  type="danger"
+                  v-if="can('group:write')"
+                  class="danger-link"
+                  native-type="button"
+                  @click="deleteTarget = group"
+                >
+                  删除
+                </el-button>
+              </div>
+            </template></el-table-column
+          >
+          <template #empty
+            ><span v-if="!pending &amp;&amp; !failure &amp;&amp; !groups.length"
+              >暂无主机分组</span
+            ></template
+          >
+        </el-table>
       </div>
       <p class="fine-print">
         在主机资产页编辑主机或批量调整分组。删除非空分组会被拒绝，请先显式迁移成员。
@@ -166,23 +178,39 @@ function changeMemberPage(nextPage: number): void {
       :title="editor.group ? '编辑分组' : '新建分组'"
       :busy="pending"
       @close="editor = null"
-      ><form class="form-stack" @submit.prevent="saveGroup">
-        <label>分组名称<input v-model="groupName" required maxlength="128" autofocus /></label
+      ><ValidatedForm :model="{ groupName }" class="form-stack" @submit.prevent="saveGroup">
+        <el-form-item
+          label="分组名称"
+          prop="groupName"
+          :rules="[
+            { required: true, message: '请填写分组名称', trigger: 'change' },
+            { max: 128, message: '分组名称最多128个字符', trigger: 'blur' }
+          ]"
+          ><el-input v-model="groupName" required maxlength="128" autofocus /></el-form-item
         ><OperationFeedback :failure="failure" />
         <div class="form-actions">
-          <button type="button" :disabled="pending" @click="editor = null">取消</button
-          ><button class="primary" type="submit" :disabled="pending">保存分组</button>
+          <el-button native-type="button" :disabled="pending" @click="editor = null">取消</el-button
+          ><el-button type="primary" class="primary" native-type="submit" :disabled="pending"
+            >保存分组</el-button
+          >
         </div>
-      </form></DialogPanel
+      </ValidatedForm></DialogPanel
     >
     <DialogPanel v-if="deleteTarget" title="删除分组" :busy="pending" @close="deleteTarget = null"
       ><p>确认删除「{{ deleteTarget.name }}」？只有空分组可以删除。</p>
       <OperationFeedback :failure="failure" />
       <div class="form-actions">
-        <button type="button" :disabled="pending" @click="deleteTarget = null">取消</button
-        ><button class="danger-button" type="button" :disabled="pending" @click="deleteGroup">
+        <el-button native-type="button" :disabled="pending" @click="deleteTarget = null"
+          >取消</el-button
+        ><el-button
+          type="danger"
+          class="danger-button"
+          native-type="button"
+          :disabled="pending"
+          @click="deleteGroup"
+        >
           确认删除
-        </button>
+        </el-button>
       </div></DialogPanel
     >
     <DialogPanel
@@ -192,25 +220,29 @@ function changeMemberPage(nextPage: number): void {
       @close="memberGroup = null"
       ><OperationFeedback :failure="failure" />
       <div class="table-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>主机名称</th>
-              <th>地址</th>
-              <th>注册状态</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="host in members.items" :key="host.id">
-              <td>{{ host.name }}</td>
-              <td class="mono">{{ host.address }}</td>
-              <td>{{ host.registrationStatus === 'UNREGISTERED' ? '未注册' : '已注册' }}</td>
-            </tr>
-            <tr v-if="!pending && !failure && !members.items.length">
-              <td colspan="3" class="empty-cell">暂无获授权的组成员</td>
-            </tr>
-          </tbody>
-        </table>
+        <el-table :data="members.items">
+          <!-- @vue-generic {HostPage['items'][number]} -->
+          <el-table-column label="主机名称"
+            ><template #default="{ row: host }">{{ host.name }}</template></el-table-column
+          >
+          <!-- @vue-generic {HostPage['items'][number]} -->
+          <el-table-column label="地址"
+            ><template #default="{ row: host }"
+              ><span class="mono">{{ host.address }}</span></template
+            ></el-table-column
+          >
+          <!-- @vue-generic {HostPage['items'][number]} -->
+          <el-table-column label="注册状态"
+            ><template #default="{ row: host }">{{
+              host.registrationStatus === 'UNREGISTERED' ? '未注册' : '已注册'
+            }}</template></el-table-column
+          >
+          <template #empty
+            ><span v-if="!pending &amp;&amp; !failure &amp;&amp; !members.items.length"
+              >暂无获授权的组成员</span
+            ></template
+          >
+        </el-table>
       </div>
       <PageControls
         :page="memberPage"

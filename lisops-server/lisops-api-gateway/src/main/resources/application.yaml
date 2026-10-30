@@ -1,16 +1,29 @@
+server:
+  netty:
+    # 为查询串预算外的路径和 HTTP 请求行保留空间，业务查询上限仍由网关策略校验。
+    max-initial-line-length: 16KB
 spring:
+  main:
+    web-application-type: reactive
+  cloud:
+    gateway:
+      server:
+        webflux:
+          filter:
+            json-to-grpc:
+              # 浏览器网关只转发 HTTP；AI 的 gRPC 调用由控制面负责。
+              enabled: false
   application:
     name: lisops-api-gateway
   config:
     import:
       - classpath:application-runtime.yaml
-      - classpath:application-ai.yaml
-      - classpath:application-ai-tls.yaml
-      - classpath:application-database.yaml
       - classpath:application-logging.yaml
       - classpath:application-browser.properties
       - classpath:application-recovery.properties
-      - optional:classpath:foundation-dependencies.properties
+      - classpath:foundation-dependencies.properties
+      - classpath:foundation-nacos.properties
+      - classpath:foundation-redis.properties
 lisops:
   role: api-gateway
   database:

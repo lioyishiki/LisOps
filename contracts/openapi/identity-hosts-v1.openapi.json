@@ -3,7 +3,7 @@
   "info": {
     "title": "LisOps identity and host assets API",
     "version": "0.1.0",
-    "description": "Cookie-authenticated identity and asset management. Every mutation requires a registered Origin and a session-bound X-CSRF-Token; public login instead requires a single-use pre-login nonce bound to its HttpOnly cookie. Host reads and mutations additionally enforce explicit user/role host grants. Group membership grants no permissions. No live Agent registration transport is exposed by this API."
+    "description": "Cookie-authenticated identity, host, metrics, alert and diagnostic APIs. Every operation rechecks current permissions and host scope. Mutations and typed read POST requests require session-bound CSRF proof. Raw host metric retention is seven days; thirty-day downsampling is unavailable. Entity IDs are canonical positive decimal strings bounded by signed 64-bit long; random correlation and session identities retain their own contracts."
   },
   "servers": [
     {
@@ -306,8 +306,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           },
           {
@@ -356,8 +355,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           },
           {
@@ -418,8 +416,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           },
           {
@@ -564,8 +561,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           },
           {
@@ -614,8 +610,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           },
           {
@@ -739,8 +734,7 @@
             "name": "groupId",
             "in": "query",
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           },
           {
@@ -852,8 +846,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           }
         ]
@@ -904,8 +897,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           },
           {
@@ -954,8 +946,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           },
           {
@@ -1150,8 +1141,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           }
         ]
@@ -1202,8 +1192,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           },
           {
@@ -1252,8 +1241,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           },
           {
@@ -1311,8 +1299,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           },
           {
@@ -1360,8 +1347,7 @@
             "name": "groupId",
             "in": "query",
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           },
           {
@@ -1425,8 +1411,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           }
         ]
@@ -1477,8 +1462,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           },
           {
@@ -1529,8 +1513,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           },
           {
@@ -1538,8 +1521,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           },
           {
@@ -1590,8 +1572,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           },
           {
@@ -1657,8 +1638,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           },
           {
@@ -1709,8 +1689,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           },
           {
@@ -1718,8 +1697,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           }
         ]
@@ -1760,8 +1738,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           },
           {
@@ -1769,8 +1746,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           },
           {
@@ -1868,8 +1844,7 @@
             "name": "actorId",
             "in": "query",
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           }
         ]
@@ -2009,8 +1984,7 @@
             "name": "actorId",
             "in": "query",
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           }
         ],
@@ -2142,8 +2116,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           }
         ]
@@ -2184,8 +2157,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           },
           {
@@ -2246,8 +2218,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           },
           {
@@ -2298,8 +2269,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           },
           {
@@ -2350,8 +2320,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           },
           {
@@ -2363,6 +2332,969 @@
             }
           }
         ]
+      }
+    },
+    "/api/v1/metrics/catalog": {
+      "get": {
+        "operationId": "getMetricCatalog",
+        "security": [
+          {
+            "browserSession": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetMetricCatalogResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hosts/{hostId}/metrics/query": {
+      "post": {
+        "operationId": "queryHostMetrics",
+        "security": [
+          {
+            "browserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "hostId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/EntityId"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryHostMetricsResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MetricQuery"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hosts/{hostId}/metrics/registrations": {
+      "get": {
+        "operationId": "getMetricRegistrations",
+        "security": [
+          {
+            "browserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "hostId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/EntityId"
+            }
+          },
+          {
+            "name": "agentId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/EntityId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetMetricRegistrationsResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "registerMetricDimension",
+        "security": [
+          {
+            "browserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "hostId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/EntityId"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisterMetricDimensionResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MetricRegisterRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hosts/{hostId}/metrics/budget": {
+      "get": {
+        "operationId": "getMetricBudget",
+        "security": [
+          {
+            "browserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "hostId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/EntityId"
+            }
+          },
+          {
+            "name": "agentId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/EntityId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetMetricBudgetResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/alert-rules": {
+      "get": {
+        "operationId": "getAlertRules",
+        "security": [
+          {
+            "browserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "hostId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/EntityId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetAlertRulesResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createAlertRule",
+        "security": [
+          {
+            "browserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateAlertRuleResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertRuleRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/alert-rules/{ruleId}": {
+      "put": {
+        "operationId": "updateAlertRule",
+        "security": [
+          {
+            "browserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ruleId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/EntityId"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateAlertRuleResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertRuleRequest"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteAlertRule",
+        "security": [
+          {
+            "browserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ruleId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/EntityId"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteAlertRuleResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/alerts": {
+      "get": {
+        "operationId": "getAlerts",
+        "security": [
+          {
+            "browserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "hostId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/EntityId"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetAlertsResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/alerts/{alertId}/acknowledge": {
+      "post": {
+        "operationId": "acknowledgeAlert",
+        "security": [
+          {
+            "browserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "alertId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/EntityId"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcknowledgeAlertResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notifications": {
+      "get": {
+        "operationId": "getAlertNotifications",
+        "security": [
+          {
+            "browserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetAlertNotificationsResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/alerts/{alertId}": {
+      "get": {
+        "operationId": "getAlert",
+        "security": [
+          {
+            "browserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "alertId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/EntityId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetAlertResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/alerts/{alertId}/evidence": {
+      "get": {
+        "operationId": "getAlertEvidence",
+        "security": [
+          {
+            "browserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "alertId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/EntityId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetAlertEvidenceResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hosts/{hostId}/evidence": {
+      "post": {
+        "operationId": "collectHostEvidence",
+        "security": [
+          {
+            "browserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "hostId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/EntityId"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectHostEvidenceResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvidenceCollect"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hosts/{hostId}/diagnostic-query": {
+      "post": {
+        "operationId": "queryHostEvidence",
+        "security": [
+          {
+            "browserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "hostId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/EntityId"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryHostEvidenceResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiagnosticQuery"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/evidence/{evidenceId}": {
+      "get": {
+        "operationId": "getEvidenceMetadata",
+        "security": [
+          {
+            "browserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "evidenceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/EntityId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetEvidenceMetadataResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/evidence/{evidenceId}/content": {
+      "get": {
+        "operationId": "getEvidenceDocument",
+        "security": [
+          {
+            "browserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "evidenceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/EntityId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetEvidenceDocumentResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/alerts/{alertId}/delivery-retry": {
+      "post": {
+        "operationId": "retryAlertDelivery",
+        "security": [
+          {
+            "browserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "alertId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/EntityId"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetryAlertDeliveryResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
       }
     }
   },
@@ -2409,8 +3341,7 @@
         "additionalProperties": false,
         "properties": {
           "userId": {
-            "type": "string",
-            "format": "uuid"
+            "$ref": "#/components/schemas/EntityId"
           },
           "username": {
             "type": "string"
@@ -2441,8 +3372,7 @@
         "additionalProperties": false,
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "$ref": "#/components/schemas/EntityId"
           },
           "username": {
             "type": "string"
@@ -2453,8 +3383,7 @@
           "roleIds": {
             "type": "array",
             "items": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           },
           "permissionVersion": {
@@ -2494,8 +3423,7 @@
           "roleIds": {
             "type": "array",
             "items": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             },
             "maxItems": 32
           }
@@ -2516,8 +3444,7 @@
           "roleIds": {
             "type": "array",
             "items": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/EntityId"
             }
           }
         },
@@ -2544,8 +3471,7 @@
         "additionalProperties": false,
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "$ref": "#/components/schemas/EntityId"
           },
           "code": {
             "type": "string"
@@ -2675,8 +3601,7 @@
           "groupId": {
             "anyOf": [
               {
-                "type": "string",
-                "format": "uuid"
+                "$ref": "#/components/schemas/EntityId"
               },
               {
                 "type": "null"
@@ -2732,8 +3657,7 @@
           "groupId": {
             "anyOf": [
               {
-                "type": "string",
-                "format": "uuid"
+                "$ref": "#/components/schemas/EntityId"
               },
               {
                 "type": "null"
@@ -2787,8 +3711,7 @@
           "groupId": {
             "anyOf": [
               {
-                "type": "string",
-                "format": "uuid"
+                "$ref": "#/components/schemas/EntityId"
               },
               {
                 "type": "null"
@@ -2796,8 +3719,7 @@
             ]
           },
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "$ref": "#/components/schemas/EntityId"
           },
           "registrationStatus": {
             "type": "string",
@@ -2864,8 +3786,7 @@
         "additionalProperties": false,
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "$ref": "#/components/schemas/EntityId"
           },
           "name": {
             "type": "string"
@@ -2939,8 +3860,7 @@
               "additionalProperties": false,
               "properties": {
                 "id": {
-                  "type": "string",
-                  "format": "uuid"
+                  "$ref": "#/components/schemas/EntityId"
                 },
                 "version": {
                   "type": "integer"
@@ -2955,8 +3875,7 @@
           "groupId": {
             "anyOf": [
               {
-                "type": "string",
-                "format": "uuid"
+                "$ref": "#/components/schemas/EntityId"
               },
               {
                 "type": "null"
@@ -2974,18 +3893,15 @@
         "additionalProperties": false,
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "$ref": "#/components/schemas/EntityId"
           },
           "hostId": {
-            "type": "string",
-            "format": "uuid"
+            "$ref": "#/components/schemas/EntityId"
           },
           "userId": {
             "anyOf": [
               {
-                "type": "string",
-                "format": "uuid"
+                "$ref": "#/components/schemas/EntityId"
               },
               {
                 "type": "null"
@@ -2995,8 +3911,7 @@
           "roleId": {
             "anyOf": [
               {
-                "type": "string",
-                "format": "uuid"
+                "$ref": "#/components/schemas/EntityId"
               },
               {
                 "type": "null"
@@ -3004,8 +3919,7 @@
             ]
           },
           "createdBy": {
-            "type": "string",
-            "format": "uuid"
+            "$ref": "#/components/schemas/EntityId"
           },
           "createdAt": {
             "type": "string",
@@ -3034,8 +3948,7 @@
           "userId": {
             "anyOf": [
               {
-                "type": "string",
-                "format": "uuid"
+                "$ref": "#/components/schemas/EntityId"
               },
               {
                 "type": "null"
@@ -3045,8 +3958,7 @@
           "roleId": {
             "anyOf": [
               {
-                "type": "string",
-                "format": "uuid"
+                "$ref": "#/components/schemas/EntityId"
               },
               {
                 "type": "null"
@@ -3063,8 +3975,7 @@
           {
             "properties": {
               "userId": {
-                "type": "string",
-                "format": "uuid"
+                "$ref": "#/components/schemas/EntityId"
               },
               "roleId": {
                 "type": "null"
@@ -3077,8 +3988,7 @@
                 "type": "null"
               },
               "roleId": {
-                "type": "string",
-                "format": "uuid"
+                "$ref": "#/components/schemas/EntityId"
               }
             }
           }
@@ -3089,12 +3999,10 @@
         "additionalProperties": false,
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "$ref": "#/components/schemas/EntityId"
           },
           "hostId": {
-            "type": "string",
-            "format": "uuid"
+            "$ref": "#/components/schemas/EntityId"
           },
           "status": {
             "type": "string",
@@ -3106,8 +4014,7 @@
             ]
           },
           "issuedBy": {
-            "type": "string",
-            "format": "uuid"
+            "$ref": "#/components/schemas/EntityId"
           },
           "issuedAt": {
             "type": "string",
@@ -3201,8 +4108,7 @@
         "additionalProperties": false,
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "$ref": "#/components/schemas/EntityId"
           },
           "occurredAt": {
             "type": "string",
@@ -3820,12 +4726,10 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "$ref": "#/components/schemas/EntityId"
           },
           "hostId": {
-            "type": "string",
-            "format": "uuid"
+            "$ref": "#/components/schemas/EntityId"
           },
           "name": {
             "type": "string",
@@ -3841,13 +4745,16 @@
           },
           "capabilities": {
             "type": "array",
-            "maxItems": 2,
+            "maxItems": 5,
             "uniqueItems": true,
             "items": {
               "type": "string",
               "enum": [
                 "BASIC_INFO",
-                "HEARTBEAT"
+                "HEARTBEAT",
+                "METRICS",
+                "PROCESS_SNAPSHOT",
+                "LOG_WINDOW"
               ]
             }
           },
@@ -3946,8 +4853,7 @@
         ],
         "properties": {
           "agentId": {
-            "type": "string",
-            "format": "uuid"
+            "$ref": "#/components/schemas/EntityId"
           },
           "credential": {
             "type": "string"
@@ -3972,8 +4878,7 @@
         ],
         "properties": {
           "agentId": {
-            "type": "string",
-            "format": "uuid"
+            "$ref": "#/components/schemas/EntityId"
           },
           "connectionEpoch": {
             "type": "integer",
@@ -4007,13 +4912,16 @@
           },
           "capabilities": {
             "type": "array",
-            "maxItems": 2,
+            "maxItems": 5,
             "uniqueItems": true,
             "items": {
               "type": "string",
               "enum": [
                 "BASIC_INFO",
-                "HEARTBEAT"
+                "HEARTBEAT",
+                "METRICS",
+                "PROCESS_SNAPSHOT",
+                "LOG_WINDOW"
               ]
             }
           }
@@ -4144,6 +5052,1613 @@
           "requestId",
           "traceId"
         ]
+      },
+      "MetricDimensions": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mount": {
+            "type": "string"
+          },
+          "device": {
+            "type": "string"
+          }
+        },
+        "required": []
+      },
+      "MetricDefinition": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "dimensions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "minimum": {
+            "type": "number"
+          },
+          "maximum": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "unit",
+          "dimensions",
+          "minimum",
+          "maximum"
+        ]
+      },
+      "MetricCatalog": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/MetricDefinition"
+        }
+      },
+      "MetricSeries": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metric": {
+            "type": "string"
+          },
+          "dimensions": {
+            "$ref": "#/components/schemas/MetricDimensions"
+          }
+        },
+        "required": [
+          "metric",
+          "dimensions"
+        ]
+      },
+      "MetricAggregation": {
+        "type": "string",
+        "enum": [
+          "RAW",
+          "AVG",
+          "MIN",
+          "MAX",
+          "SUM",
+          "COUNT",
+          "LAST"
+        ]
+      },
+      "MetricQuery": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "agentId": {
+            "$ref": "#/components/schemas/EntityId"
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MetricSeries"
+            }
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "stepSeconds": {
+            "type": "integer"
+          },
+          "aggregation": {
+            "$ref": "#/components/schemas/MetricAggregation"
+          }
+        },
+        "required": [
+          "agentId",
+          "series",
+          "from",
+          "to",
+          "stepSeconds",
+          "aggregation"
+        ]
+      },
+      "MetricChartPoint": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "collectedAt": {
+            "type": "integer"
+          },
+          "value": {
+            "type": "number"
+          },
+          "quality": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "logicalPoints": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "collectedAt",
+          "value",
+          "quality",
+          "logicalPoints"
+        ]
+      },
+      "MetricSeriesResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "series": {
+            "$ref": "#/components/schemas/MetricSeries"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MetricChartPoint"
+            }
+          },
+          "unconfirmedPoints": {
+            "type": "integer"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetricChartPoint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missingReasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "series",
+          "unit",
+          "points",
+          "unconfirmedPoints",
+          "latest",
+          "missingReasons"
+        ]
+      },
+      "MetricQueryResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MetricSeriesResult"
+            }
+          },
+          "rawRetentionSeconds": {
+            "type": "integer"
+          },
+          "downsampling30dAvailable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "series",
+          "rawRetentionSeconds",
+          "downsampling30dAvailable"
+        ]
+      },
+      "MetricRegistration": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "dimension": {
+            "type": "string",
+            "enum": [
+              "mount",
+              "device"
+            ]
+          },
+          "alias": {
+            "type": "string"
+          },
+          "canonicalTarget": {
+            "type": "string"
+          },
+          "deviceIdentity": {
+            "type": "string"
+          },
+          "filesystemBytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "registeredAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "dimension",
+          "alias",
+          "canonicalTarget",
+          "deviceIdentity",
+          "filesystemBytes",
+          "registeredAt"
+        ]
+      },
+      "MetricRegistrations": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/MetricRegistration"
+        }
+      },
+      "MetricRegisterRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "agentId": {
+            "$ref": "#/components/schemas/EntityId"
+          },
+          "dimension": {
+            "type": "string",
+            "enum": [
+              "mount",
+              "device"
+            ]
+          },
+          "alias": {
+            "type": "string"
+          },
+          "canonicalTarget": {
+            "type": "string"
+          },
+          "deviceIdentity": {
+            "type": "string"
+          },
+          "filesystemBytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "agentId",
+          "dimension",
+          "alias",
+          "canonicalTarget",
+          "deviceIdentity",
+          "filesystemBytes"
+        ]
+      },
+      "MetricBudget": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "perAgentSeries": {
+            "type": "integer"
+          },
+          "perAgentLimit": {
+            "type": "integer"
+          },
+          "fleetHostSeries": {
+            "type": "integer"
+          },
+          "fleetHostLimit": {
+            "type": "integer"
+          },
+          "appReserved": {
+            "type": "integer"
+          },
+          "vmLimit": {
+            "type": "integer"
+          },
+          "pendingRows": {
+            "type": "integer"
+          },
+          "pendingRowsLimit": {
+            "type": "integer"
+          },
+          "pendingBytes": {
+            "type": "integer"
+          },
+          "oldestPendingAgeSeconds": {
+            "type": "integer"
+          },
+          "overduePending": {
+            "type": "boolean"
+          },
+          "newIdentityPaused": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "perAgentSeries",
+          "perAgentLimit",
+          "fleetHostSeries",
+          "fleetHostLimit",
+          "appReserved",
+          "vmLimit",
+          "pendingRows",
+          "pendingRowsLimit",
+          "pendingBytes",
+          "oldestPendingAgeSeconds",
+          "overduePending",
+          "newIdentityPaused"
+        ]
+      },
+      "AlertRuleRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "hostId": {
+            "$ref": "#/components/schemas/EntityId"
+          },
+          "agentId": {
+            "$ref": "#/components/schemas/EntityId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "metric": {
+            "type": "string"
+          },
+          "dimensions": {
+            "$ref": "#/components/schemas/MetricDimensions"
+          },
+          "triggerOperator": {
+            "type": "string",
+            "enum": [
+              "GT",
+              "GTE",
+              "LT",
+              "LTE"
+            ]
+          },
+          "triggerThreshold": {
+            "type": "number"
+          },
+          "recoveryOperator": {
+            "type": "string",
+            "enum": [
+              "GT",
+              "GTE",
+              "LT",
+              "LTE"
+            ]
+          },
+          "recoveryThreshold": {
+            "type": "number"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "WARNING",
+              "CRITICAL"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "hostId",
+          "agentId",
+          "name",
+          "metric",
+          "dimensions",
+          "triggerOperator",
+          "triggerThreshold",
+          "recoveryOperator",
+          "recoveryThreshold",
+          "severity",
+          "enabled",
+          "version"
+        ]
+      },
+      "AlertRule": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EntityId"
+          },
+          "configuration": {
+            "$ref": "#/components/schemas/AlertRuleRequest"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "configuration",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "AlertRules": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/AlertRule"
+        }
+      },
+      "AlertRecord": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EntityId"
+          },
+          "ruleId": {
+            "$ref": "#/components/schemas/EntityId"
+          },
+          "ruleVersion": {
+            "type": "integer"
+          },
+          "hostId": {
+            "$ref": "#/components/schemas/EntityId"
+          },
+          "agentId": {
+            "$ref": "#/components/schemas/EntityId"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "THRESHOLD",
+              "NO_DATA"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "FIRING",
+              "ACKNOWLEDGED",
+              "RESOLVED"
+            ]
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "WARNING",
+              "CRITICAL"
+            ]
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "resolvedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "acknowledgedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "acknowledgedBy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EntityId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ruleId",
+          "ruleVersion",
+          "hostId",
+          "agentId",
+          "kind",
+          "status",
+          "severity",
+          "startedAt",
+          "resolvedAt",
+          "acknowledgedAt",
+          "acknowledgedBy",
+          "reason"
+        ]
+      },
+      "AlertPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlertRecord"
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "size": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "size"
+        ]
+      },
+      "AlertNotification": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EntityId"
+          },
+          "eventId": {
+            "$ref": "#/components/schemas/EntityId"
+          },
+          "hostId": {
+            "$ref": "#/components/schemas/EntityId"
+          },
+          "alertId": {
+            "$ref": "#/components/schemas/EntityId"
+          },
+          "eventType": {
+            "type": "string"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "eventId",
+          "hostId",
+          "alertId",
+          "eventType",
+          "occurredAt"
+        ]
+      },
+      "AlertNotifications": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/AlertNotification"
+        }
+      },
+      "GetMetricCatalogResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/MetricCatalog"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "requestId",
+          "traceId",
+          "data"
+        ]
+      },
+      "QueryHostMetricsResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/MetricQueryResult"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "requestId",
+          "traceId",
+          "data"
+        ]
+      },
+      "GetMetricRegistrationsResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/MetricRegistrations"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "requestId",
+          "traceId",
+          "data"
+        ]
+      },
+      "RegisterMetricDimensionResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/MetricRegistration"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "requestId",
+          "traceId",
+          "data"
+        ]
+      },
+      "GetMetricBudgetResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/MetricBudget"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "requestId",
+          "traceId",
+          "data"
+        ]
+      },
+      "GetAlertRulesResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AlertRules"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "requestId",
+          "traceId",
+          "data"
+        ]
+      },
+      "CreateAlertRuleResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AlertRule"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "requestId",
+          "traceId",
+          "data"
+        ]
+      },
+      "UpdateAlertRuleResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AlertRule"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "requestId",
+          "traceId",
+          "data"
+        ]
+      },
+      "DeleteAlertRuleResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/NullResult"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "requestId",
+          "traceId",
+          "data"
+        ]
+      },
+      "GetAlertsResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AlertPage"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "requestId",
+          "traceId",
+          "data"
+        ]
+      },
+      "AcknowledgeAlertResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AlertRecord"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "requestId",
+          "traceId",
+          "data"
+        ]
+      },
+      "GetAlertNotificationsResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AlertNotificationPage"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "requestId",
+          "traceId",
+          "data"
+        ]
+      },
+      "JsonValue": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          },
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JsonValue"
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            }
+          }
+        ]
+      },
+      "EvidenceType": {
+        "type": "string",
+        "enum": [
+          "PROCESS_SNAPSHOT",
+          "LOG_WINDOW",
+          "HOST_SUMMARY",
+          "METRICS",
+          "RECENT_CHANGES"
+        ]
+      },
+      "EvidenceCollect": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "evidenceType": {
+            "type": "string",
+            "enum": [
+              "PROCESS_SNAPSHOT",
+              "LOG_WINDOW"
+            ]
+          },
+          "sourceId": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "end": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "sampleWindowMs": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "evidenceType"
+        ]
+      },
+      "EvidenceMetadata": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "evidenceId": {
+            "$ref": "#/components/schemas/EntityId"
+          },
+          "hostId": {
+            "$ref": "#/components/schemas/EntityId"
+          },
+          "agentId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EntityId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "connectionEpoch": {
+            "type": "integer"
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "evidenceType": {
+            "$ref": "#/components/schemas/EvidenceType"
+          },
+          "source": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "objectSize": {
+            "type": "integer"
+          },
+          "collectedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "receivedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "windowStart": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "windowEnd": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "quality": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "evidenceId",
+          "hostId",
+          "agentId",
+          "connectionEpoch",
+          "correlationId",
+          "evidenceType",
+          "source",
+          "sha256",
+          "objectSize",
+          "collectedAt",
+          "receivedAt",
+          "expiresAt",
+          "windowStart",
+          "windowEnd",
+          "truncated",
+          "quality"
+        ]
+      },
+      "EvidenceDocument": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "hostId": {
+            "$ref": "#/components/schemas/EntityId"
+          },
+          "agentId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EntityId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "connectionEpoch": {
+            "type": "integer"
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "evidenceType": {
+            "$ref": "#/components/schemas/EvidenceType"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "AVAILABLE",
+              "UNAVAILABLE",
+              "REJECTED"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "collectedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "receivedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "source": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "quality": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "content": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            }
+          }
+        },
+        "required": [
+          "hostId",
+          "agentId",
+          "connectionEpoch",
+          "correlationId",
+          "evidenceType",
+          "status",
+          "reason",
+          "collectedAt",
+          "receivedAt",
+          "source",
+          "truncated",
+          "quality",
+          "content"
+        ]
+      },
+      "DiagnosticQuery": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "queryType": {
+            "type": "string",
+            "enum": [
+              "HOST_SUMMARY",
+              "METRICS",
+              "RECENT_CHANGES",
+              "PROCESS_SNAPSHOT",
+              "LOG_WINDOW",
+              "TASK_RESULTS"
+            ]
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/MetricQuery"
+          },
+          "collection": {
+            "$ref": "#/components/schemas/EvidenceCollect"
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "queryType"
+        ]
+      },
+      "DiagnosticQueryResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvidenceMetadata"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "reason",
+          "evidence"
+        ]
+      },
+      "AlertEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "eventId": {
+            "$ref": "#/components/schemas/EntityId"
+          },
+          "eventType": {
+            "type": "string"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "eventId",
+          "eventType",
+          "occurredAt"
+        ]
+      },
+      "AlertEvidence": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "alertId": {
+            "$ref": "#/components/schemas/EntityId"
+          },
+          "ruleVersion": {
+            "type": "integer"
+          },
+          "ruleAtTrigger": {
+            "$ref": "#/components/schemas/AlertRule"
+          },
+          "windowStart": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "windowEnd": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "VICTORIAMETRICS_CONFIRMED"
+            ]
+          },
+          "rawAvailable": {
+            "type": "boolean"
+          },
+          "metricQuery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetricQuery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlertEvent"
+            }
+          }
+        },
+        "required": [
+          "alertId",
+          "ruleVersion",
+          "ruleAtTrigger",
+          "windowStart",
+          "windowEnd",
+          "source",
+          "rawAvailable",
+          "metricQuery",
+          "events"
+        ]
+      },
+      "AlertNotificationPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlertNotification"
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "size": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "size"
+        ]
+      },
+      "GetAlertResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AlertRecord"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "requestId",
+          "traceId",
+          "data"
+        ]
+      },
+      "GetAlertEvidenceResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AlertEvidence"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "requestId",
+          "traceId",
+          "data"
+        ]
+      },
+      "CollectHostEvidenceResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/EvidenceMetadata"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "requestId",
+          "traceId",
+          "data"
+        ]
+      },
+      "QueryHostEvidenceResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/DiagnosticQueryResult"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "requestId",
+          "traceId",
+          "data"
+        ]
+      },
+      "GetEvidenceMetadataResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/EvidenceMetadata"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "requestId",
+          "traceId",
+          "data"
+        ]
+      },
+      "GetEvidenceDocumentResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/EvidenceDocument"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "requestId",
+          "traceId",
+          "data"
+        ]
+      },
+      "AlertDeliveryRetry": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "alertId": {
+            "$ref": "#/components/schemas/EntityId"
+          },
+          "publishEvents": {
+            "type": "integer"
+          },
+          "consumeEvents": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "alertId",
+          "publishEvents",
+          "consumeEvents"
+        ]
+      },
+      "RetryAlertDeliveryResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AlertDeliveryRetry"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "requestId",
+          "traceId",
+          "data"
+        ]
+      },
+      "EntityId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 19,
+        "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$(?![\\s\\S])",
+        "description": "Canonical positive decimal entity ID, at most 9223372036854775807. JSON numbers, signs, leading zeros and UUIDs are not accepted."
       }
     },
     "securitySchemes": {

@@ -1,7 +1,11 @@
 package io.lisops.controlplane.identity;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import io.lisops.contracts.EntityId;
+import io.lisops.controlplane.identity.repository.IdentityRepository;
+import io.lisops.controlplane.identity.service.SecurityAccess;
+import io.lisops.controlplane.identity.service.impl.AccessAudit;
+import io.lisops.controlplane.identity.service.impl.SecurityAccessImpl;
+import io.lisops.controlplane.identity.validation.IdentityActions;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.security.BrowserSessions;
 import io.lisops.foundation.security.TrustedRecovery;
@@ -17,12 +21,14 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 /** 覆盖匿名、普通账户和管理员的动作与主机资源组合授权。 */
 class PermissionMatrixTest {
-    private static final UUID H1 = UUID.fromString("00000000-0000-0000-0000-000000000101");
-    private static final UUID H2 = UUID.fromString("00000000-0000-0000-0000-000000000102");
-    private static final UUID USER = UUID.fromString("00000000-0000-0000-0000-000000000201");
+    private static final EntityId H1 = EntityId.parse("9007199254742003");
+    private static final EntityId H2 = EntityId.parse("9007199254742004");
+    private static final EntityId USER = EntityId.parse("9007199254742006");
     /**
      * 组合认证状态、动作权限和资源范围，用于授权矩阵测试。
      *
@@ -31,7 +37,7 @@ class PermissionMatrixTest {
      * @param hosts 本次查询明确授权的主机标识集合；空集不匹配任何探针
      * @param authenticated 测试请求是否携带当前会话 Cookie
      */
-    record Identity(String name, Set<String> permissions, Set<UUID> hosts, boolean authenticated) {}
+    record Identity(String name, Set<String> permissions, Set<EntityId> hosts, boolean authenticated) {}
     /**
      * 组合测试身份、动作、资源及预期响应，覆盖授权矩阵。
      *
@@ -40,7 +46,7 @@ class PermissionMatrixTest {
      * @param host 当前授权矩阵需要访问的目标主机标识
      * @param expectedStatus 授权矩阵中该组合预期的 HTTP 状态码
      */
-    record Scenario(Identity identity, String action, UUID host, int expectedStatus) {}
+    record Scenario(Identity identity, String action, EntityId host, int expectedStatus) {}
 
     /**
      * 生成多种身份、动作及两台主机的笛卡尔组合，并计算预期授权状态。
@@ -110,6 +116,6 @@ class PermissionMatrixTest {
         when(identities.sessionActive(any(), any())).thenReturn(true);
         when(identities.permissions(USER)).thenReturn(identity.permissions());
         when(identities.visibleHosts(USER, "current")).thenReturn(identity.hosts());
-        return new SecurityAccess(sessions, identities, recovery, mock(AccessAudit.class), Clock.systemUTC());
+        return new SecurityAccessImpl(sessions, identities, recovery, mock(AccessAudit.class), Clock.systemUTC());
     }
 }

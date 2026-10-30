@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.integration.DependencyProperties;
-import io.lisops.foundation.security.SecurityRedis;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import java.net.ServerSocket;
 import java.time.Duration;
 import java.time.Instant;
@@ -23,7 +23,7 @@ class RouteLeaseIntegrationTest {
      */
     @Test void twoGatewayCompetitionAndOldHeartbeatCloseCannotChangeNewEpoch() throws Exception {
         String environment = "agent-route-" + UUID.randomUUID().toString().replace("-", "");
-        String agentId = UUID.randomUUID().toString();
+        String agentId = "9007199254740993";
         var first = repository(environment, port()); var second = repository(environment, port());
         var cleanup = cleanup(environment);
         try (var competitors = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -41,13 +41,13 @@ class RouteLeaseIntegrationTest {
             AgentRoute current = second.current(agentId);
             assertEquals("200", current.epoch());
             assertTrue(second.release(current)); assertNull(first.current(agentId));
-        } finally { assertAll(() -> cleanup.delete("agent-route:" + agentId), first::close, second::close, cleanup::close); }
+        } finally { assertAll(() -> cleanup.delete("lisops:" + environment + ":agent-route:" + agentId)); }
     }
 
     /** 验证最大安全整数附近代次精确比较，路由删除后旧心跳不能重建。 */
     @Test void decimalEpochComparisonDoesNotRoundAndDeletedRedisStateCannotBeRebuiltByOldHeartbeat() {
         String environment = "agent-route-" + UUID.randomUUID().toString().replace("-", "");
-        String agentId = UUID.randomUUID().toString();
+        String agentId = "9007199254740993";
         var routes = repository(environment, port()); var cleanup = cleanup(environment);
         try {
             AgentRoute beforeMaximum = route(agentId, "gateway-a", 9007199254740990L);
@@ -55,9 +55,9 @@ class RouteLeaseIntegrationTest {
             assertTrue(routes.register(beforeMaximum)); assertTrue(routes.register(maximum));
             assertFalse(routes.register(beforeMaximum)); assertFalse(routes.release(beforeMaximum));
             assertEquals("9007199254740991", routes.current(agentId).epoch());
-            cleanup.delete("agent-route:" + agentId);
+            cleanup.delete("lisops:" + environment + ":agent-route:" + agentId);
             assertFalse(routes.renew(maximum.renewed(Instant.now()))); assertNull(routes.current(agentId));
-        } finally { assertAll(() -> cleanup.delete("agent-route:" + agentId), routes::close, cleanup::close); }
+        } finally { assertAll(() -> cleanup.delete("lisops:" + environment + ":agent-route:" + agentId)); }
     }
 
     /**
@@ -71,9 +71,9 @@ class RouteLeaseIntegrationTest {
         try (var reserved = new ServerSocket(0)) { unused = reserved.getLocalPort(); }
         var disconnected = repository(environment, unused);
         try {
-            var failure = assertThrows(ApiException.class, () -> disconnected.register(route(UUID.randomUUID().toString(), "gateway-a", 1)));
+            var failure = assertThrows(ApiException.class, () -> disconnected.register(route("9007199254740993", "gateway-a", 1)));
             assertEquals("AGENT_ROUTE_UNAVAILABLE", failure.code());
-        } finally { disconnected.close(); }
+        } finally { closeTestConnections(); }
     }
 
     /**
@@ -96,7 +96,7 @@ class RouteLeaseIntegrationTest {
      * @return 连接真实 Redis 且只访问指定独立环境的路由仓库
      */
     private static RouteLeaseRepository repository(String environment, int port) {
-        return new RouteLeaseRepository(runtime(environment), dependencies(port), new ObjectMapper());
+        return new RouteLeaseRepository(runtime(environment), testRedisTemplate(dependencies(port)), new ObjectMapper());
     }
     /**
      * 创建仅用于清理本测试环境路由键的认证 Redis 客户端。
@@ -104,7 +104,7 @@ class RouteLeaseIntegrationTest {
      * @param environment 项目运行环境标识，用于隔离服务注册和 Redis 键空间
      * @return 仅用于删除本例环境路由键的认证 Redis 客户端
      */
-    private static SecurityRedis cleanup(String environment) { return new SecurityRedis(runtime(environment), dependencies(port())); }
+    private static StringRedisTemplate cleanup(String environment) { return testRedisTemplate(dependencies(port())); }
     /**
      * 构造测试网关身份及独立环境配置。
      *
@@ -130,4 +130,35 @@ class RouteLeaseIntegrationTest {
      * @return 外部提供的真实 Redis 测试 TCP 端口
      */
     private static int port() { return Integer.parseInt(System.getenv("LISOPS_TEST_REDIS_PORT")); }
+    private static final java.util.List<org.springframework.context.annotation.AnnotationConfigApplicationContext> testRedisContexts = new java.util.ArrayList<>();
+
+    /**
+     * 由官方自动配置创建隔离 Redis 模板，登记上下文以统一释放其工厂和客户端资源。
+     *
+     * @param dependencies 外部隔离测试 Redis 的连接与超时配置
+     * @return 由本测试上下文管理连接生命周期的官方字符串模板
+     */
+    private static org.springframework.data.redis.core.StringRedisTemplate testRedisTemplate(DependencyProperties dependencies) {
+        var settings = dependencies.redis();
+        var redisContext = new org.springframework.context.annotation.AnnotationConfigApplicationContext();
+        org.springframework.boot.test.util.TestPropertyValues.of(
+                "spring.data.redis.host=" + settings.host(), "spring.data.redis.port=" + settings.port(),
+                "spring.data.redis.password=" + settings.password(), "spring.data.redis.timeout=" + settings.timeout(),
+                "spring.data.redis.connect-timeout=" + settings.timeout(),
+                "spring.data.redis.lettuce.shutdown-timeout=100ms", "spring.data.redis.lettuce.pool.enabled=false")
+                .applyTo(redisContext);
+        redisContext.register(org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration.class);
+        testRedisContexts.add(redisContext);
+        redisContext.refresh();
+        return redisContext.getBean(org.springframework.data.redis.core.StringRedisTemplate.class);
+    }
+
+    /**
+     * 关闭本用例的官方 Redis 上下文并清空登记，避免后续测试复用关闭资源。
+     */
+    @org.junit.jupiter.api.AfterEach void closeTestConnections() {
+        testRedisContexts.forEach(org.springframework.context.annotation.AnnotationConfigApplicationContext::close);
+        testRedisContexts.clear();
+    }
+
 }

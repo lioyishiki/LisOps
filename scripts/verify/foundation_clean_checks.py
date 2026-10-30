@@ -37,6 +37,10 @@ ENTRYPOINTS = {"api-gateway": "io.lisops.apigateway.ApiGatewayApplication",
                "task-worker": "io.lisops.taskworker.TaskWorkerApplication"}
 
 
+SHARED_MODULES = ("lisops-shared-contracts", "lisops-common", "lisops-infrastructure")
+REACTOR_MODULES = (*SHARED_MODULES, *("lisops-" + role for role in ENTRYPOINTS))
+
+
 def require(condition: bool, reason: str) -> None:
     """断言验收条件成立，否则抛出可公开记录的固定失败原因。
 
@@ -219,7 +223,7 @@ class CleanBuildChecks:
             所有 Java 模块 target 目录均不存在的清理证明。
         """
         modules = [Path("lisops-server")]
-        modules.extend(Path(f"lisops-server/lisops-{module}") for module in ("shared-contracts", *ENTRYPOINTS))
+        modules.extend(Path("lisops-server") / module for module in REACTOR_MODULES)
         targets = []
         for module in modules:
             relative = module / "target"
@@ -242,7 +246,8 @@ class CleanBuildChecks:
         """
         document = ET.parse(effective).getroot()
         projects = [document] if document.tag.endswith("}project") else document.findall("m:project", NS)
-        require(len(projects) == 6, "EFFECTIVE_POM_REACTOR_INCOMPLETE")
+        require({project.findtext("m:artifactId", namespaces=NS) for project in projects}
+                == {"lisops-server", *REACTOR_MODULES}, "EFFECTIVE_POM_REACTOR_INCOMPLETE")
         for project in projects:
             properties = project.find("m:properties", NS)
             require(properties is not None and all(properties.findtext("m:" + key, namespaces=NS) == version
@@ -254,7 +259,8 @@ class CleanBuildChecks:
             require(versions == {expected}, "EFFECTIVE_PLUGIN_VERSION_DRIFT")
         selected = {}
         tree_files = list((ROOT / "lisops-server").glob("*/target/dependency-tree.txt"))
-        require(len(tree_files) == 5, "DEPENDENCY_TREE_REACTOR_INCOMPLETE")
+        require({tree.parent.parent.name for tree in tree_files} == set(REACTOR_MODULES),
+                "DEPENDENCY_TREE_REACTOR_INCOMPLETE")
         coordinate = re.compile(r"([\w.-]+):([\w.-]+):(jar|pom|test-jar):(?:[\w.-]+:)?([^:\s]+):(compile|runtime|test|provided|system)")
         for tree in tree_files:
             for line in tree.read_text(encoding="utf-8").splitlines():

@@ -40,7 +40,8 @@ def locked_dependency_versions() -> dict[str, str]:
         锁定清单中依赖包名称到精确版本号的映射。
     """
     manifest = json.loads((ROOT / "lisops-ai-service/dependencies.lock.json").read_text(encoding="utf-8"))
-    return {artifact["name"]: artifact["version"] for artifact in manifest["artifacts"]}
+    return {artifact["name"]: artifact["version"]
+            for artifact in manifest["artifacts"] + manifest["developmentArtifacts"]}
 
 
 class BuildContractChecks:
@@ -74,7 +75,7 @@ class BuildContractChecks:
         require(not virtual_environment.exists(), "CLEAN_AI_ENVIRONMENT_REQUIRED")
         self.command([sys.executable, "-m", "venv", str(virtual_environment)], timeout=120)
         self.ai_python = virtual_environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-        requirements = ROOT / "lisops-ai-service" / ("requirements.windows.lock.txt" if os.name == "nt" else "requirements.linux.lock.txt")
+        requirements = ROOT / "lisops-ai-service" / ("requirements-dev.windows.lock.txt" if os.name == "nt" else "requirements-dev.linux.lock.txt")
         self.command([str(self.ai_python), "-m", "pip", "install", "--no-cache-dir", "--require-hashes", "--index-url", "https://pypi.org/simple", "-r", str(requirements)], timeout=1200)
         package_copy = self.workspace / "ai-package"
         shutil.copytree(ROOT / "lisops-ai-service", package_copy, ignore=shutil.ignore_patterns("__pycache__", "*.egg-info", "build", ".venv"))
@@ -84,6 +85,8 @@ class BuildContractChecks:
         tests = self.command([str(self.ai_python), "-m", "unittest", "discover", "-s", str(ROOT / "lisops-ai-service/tests"), "-v"], timeout=120)
         matched = re.search(r"Ran (\d+) tests?", tests)
         require(matched is not None and int(matched[1]) >= 14 and "skipped=" not in tests, "PYTHON_FOUNDATION_TESTS_MISSING_OR_SKIPPED")
+        import_linter = virtual_environment / ("Scripts/lint-imports.exe" if os.name == "nt" else "bin/lint-imports")
+        self.command([str(import_linter), "--config", str(ROOT / "lisops-ai-service/pyproject.toml"), "--no-cache"], timeout=60)
         return self.update_build_report("python", {"status": "PASS", "freshVirtualEnvironment": True, "packageCacheUsed": False, "hashLockedPackages": len(actual), "versions": actual, "tests": int(matched[1]), "requirementsSha256LF": hashlib.sha256(requirements.read_text(encoding="utf-8").encode()).hexdigest()})
 
     def python_versions(self) -> dict:
@@ -110,15 +113,22 @@ class BuildContractChecks:
         versions = {"node": self.command(["node", "--version"]), "npm": self.command([npm, "--version"]), "go": self.command(["go", "version"])}
         require(versions["node"] == "v24.15.0" and versions["npm"] == "11.12.1" and versions["go"].split()[2] == "go1.27.3", "WEB_GO_TOOLCHAIN_LOCK_MISMATCH")
         self.command([npm, "--prefix", "lisops-web", "ci", "--ignore-scripts", "--cache", str(self.workspace / "npm-cache")], timeout=600)
+        self.command([npm, "--prefix", "lisops-web", "run", "lint"], timeout=180)
         self.command([npm, "--prefix", "lisops-web", "run", "build"], timeout=180)
         self.command([npm, "--prefix", "lisops-web", "test"], timeout=180)
         self.environment.update({"GOTOOLCHAIN": "local", "GOSUMDB": "sum.golang.org", "GOCACHE": str(self.workspace / "go-build-cache"), "GOMODCACHE": str(self.workspace / "go-module-cache")})
+        for module in ("lisops-agent", "lisops-tools"):
+            self.command(["go", "-C", module, "mod", "download"], timeout=600)
+            self.command(["go", "-C", module, "mod", "verify"], timeout=180)
+        powershell = shutil.which("pwsh")
+        require(powershell is not None, "POWERSHELL_7_REQUIRED_FOR_DEPENDENCY_GATE")
+        self.command([powershell, "-NoProfile", "-File", "lisops-agent/tools/check-dependencies.ps1"], timeout=300)
         self.command(["go", "-C", "lisops-agent", "test", "-count=1", "./..."], timeout=180)
         executable = self.workspace / ("lisops-agent.exe" if os.name == "nt" else "lisops-agent")
         self.command(["go", "-C", "lisops-agent", "build", "-o", str(executable), "./cmd/lisops-agent"], timeout=180)
         identity = json.loads(self.command([str(executable), "-version"]))
         require(identity.get("protocolVersion") == 1 and identity.get("transport") == "WSS", "GO_ENTRYPOINT_MISREPRESENTS_TRANSPORT")
-        return self.update_build_report("webGo", {"status": "PASS", "versions": versions, "cleanNpmCache": True, "cleanGoCache": True, "agentIdentity": identity, "agentExecutableSha256": hashlib.sha256(executable.read_bytes()).hexdigest()})
+        return self.update_build_report("webGo", {"status": "PASS", "versions": versions, "cleanNpmCache": True, "cleanGoCache": True, "webArchitecture": "ESLINT_PASS", "agentArchitecture": "DEPGUARD_LINUX_WINDOWS_POSITIVE_NEGATIVE_PASS", "toolModulesVerified": ["lisops-agent", "lisops-tools"], "agentIdentity": identity, "agentExecutableSha256": hashlib.sha256(executable.read_bytes()).hexdigest()})
 
     def contracts(self) -> dict:
         """检查共享 OpenAPI、生成文件与 protobuf 兼容性，并保存本次契约报告。
@@ -229,7 +239,7 @@ class BuildContractChecks:
             VerificationFailure: 未找到本次生成且成功执行的迁移漂移负例报告。
         """
         require(hasattr(self, "integration_started_epoch"), "JUNIT_EXECUTION_TIMESTAMP_REQUIRED")
-        reports = ROOT / "lisops-server/lisops-shared-contracts/target"
+        reports = ROOT / "lisops-server/lisops-infrastructure/target"
         matches = list(reports.glob("*-reports/TEST-*DatabaseFoundationIntegrationTest.xml"))
         method = "checksumDriftIsRejectedWithoutDeletingExistingRows"
         for report in sorted(matches, key=lambda path: path.stat().st_mtime, reverse=True):

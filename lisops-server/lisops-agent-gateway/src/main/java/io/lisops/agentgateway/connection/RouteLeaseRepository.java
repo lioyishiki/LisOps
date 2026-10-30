@@ -2,20 +2,12 @@ package io.lisops.agentgateway.connection;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.lettuce.core.ClientOptions;
-import io.lettuce.core.SocketOptions;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.http.ApiException;
-import io.lisops.foundation.integration.DependencyProperties;
-import jakarta.annotation.PreDestroy;
-import java.time.Duration;
+import io.lisops.contracts.EntityId;
 import java.time.Instant;
 import java.util.List;
 import org.springframework.dao.DataAccessException;
-import org.springframework.data.redis.connection.RedisPassword;
-import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
-import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
-import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.http.HttpStatus;
@@ -39,7 +31,6 @@ public final class RouteLeaseRepository {
             CURRENT + "redis.call('SET',KEYS[1],ARGV[1],'PX',30000); return 1", Long.class);
     private static final DefaultRedisScript<Long> RELEASE = new DefaultRedisScript<>(
             CURRENT + "return redis.call('DEL',KEYS[1])", Long.class);
-    private final LettuceConnectionFactory connection;
     private final StringRedisTemplate redis;
     private final ObjectMapper json;
     private final String namespace;
@@ -48,21 +39,13 @@ public final class RouteLeaseRepository {
      * 按运行环境创建路由命名空间及受连接和命令超时限制的 Redis 客户端。
      *
      * @param runtime 当前服务角色、实例和运行边界配置
-     * @param dependencies 外部依赖地址、身份及有界超时配置
+     * @param redis 容器管理的共享 Redis 模板
      * @param json 项目使用的 JSON 编码器；严格边界按需复制配置
      */
-    public RouteLeaseRepository(RuntimeProperties runtime, DependencyProperties dependencies, ObjectMapper json) {
+    public RouteLeaseRepository(RuntimeProperties runtime, StringRedisTemplate redis, ObjectMapper json) {
         this.json = json;
+        this.redis = redis;
         namespace = "lisops:" + runtime.environment() + ":agent-route:";
-        var settings = dependencies.redis();
-        var server = new RedisStandaloneConfiguration(settings.host(), settings.port());
-        server.setPassword(RedisPassword.of(settings.password()));
-        var options = ClientOptions.builder().socketOptions(SocketOptions.builder().connectTimeout(settings.timeout()).build()).build();
-        var client = LettuceClientConfiguration.builder().commandTimeout(settings.timeout()).clientOptions(options)
-                .shutdownTimeout(Duration.ofMillis(100)).build();
-        connection = new LettuceConnectionFactory(server, client);
-        connection.afterPropertiesSet();
-        redis = new StringRedisTemplate(connection); redis.afterPropertiesSet();
     }
 
     /**
@@ -140,7 +123,8 @@ public final class RouteLeaseRepository {
      * @throws ApiException 探针标识缺失或不符合路由键允许字符约束
      */
     private String key(String agentId) {
-        if (agentId == null || !agentId.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")) throw unavailable();
+        try { EntityId.parse(agentId); }
+        catch (IllegalArgumentException invalid) { throw unavailable(); }
         return namespace + agentId;
     }
 
@@ -166,6 +150,5 @@ public final class RouteLeaseRepository {
      * @return 固定 AGENT_ROUTE_UNAVAILABLE 服务不可用异常，尚未抛出
      */
     private static ApiException unavailable() { return new ApiException("AGENT_ROUTE_UNAVAILABLE", "探针路由暂时不可用", HttpStatus.SERVICE_UNAVAILABLE); }
-    /** 关闭本仓库持有的 Redis 连接工厂。 */
-    @PreDestroy public void close() { connection.destroy(); }
+
 }

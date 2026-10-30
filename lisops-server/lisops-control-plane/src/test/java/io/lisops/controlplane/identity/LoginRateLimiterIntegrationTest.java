@@ -1,6 +1,6 @@
 package io.lisops.controlplane.identity;
 
-import static org.junit.jupiter.api.Assertions.*;
+import io.lisops.controlplane.identity.integration.LoginRateLimiter;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.integration.DependencyProperties;
@@ -11,6 +11,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
 
 /** 通过独立 Redis 命名空间验证双维度限流的并发原子性。 */
 class LoginRateLimiterIntegrationTest {
@@ -28,7 +29,7 @@ class LoginRateLimiterIntegrationTest {
         var settings = new DependencyProperties.Redis(host, port, password, Duration.ofMillis(300));
         String environment = "limit-" + UUID.randomUUID().toString().replace("-", "");
         var runtime = new RuntimeProperties("control-plane", "test", environment, null, null, null);
-        var redis = new SecurityRedis(runtime, new DependencyProperties(null, settings, null, null, null, null));
+        var redis = new SecurityRedis(runtime, testRedisTemplate(new DependencyProperties(null, settings, null, null, null, null)));
         try (var executor = Executors.newFixedThreadPool(10)) {
             var limiter = new LoginRateLimiter(redis);
             var start = new CountDownLatch(1);
@@ -47,6 +48,37 @@ class LoginRateLimiterIntegrationTest {
                     () -> limiter.reserve("synthetic-account", "different-source")).code());
             assertEquals("AUTH_RATE_LIMITED", assertThrows(ApiException.class,
                     () -> limiter.reserve("different-account", "synthetic-source")).code());
-        } finally { assertAll(() -> RedisTestNamespace.remove(environment), redis::close); }
+        } finally { assertAll(() -> RedisTestNamespace.remove(environment)); }
     }
+    private static final java.util.List<org.springframework.context.annotation.AnnotationConfigApplicationContext> testRedisContexts = new java.util.ArrayList<>();
+
+    /**
+     * 由官方自动配置创建隔离 Redis 模板，登记上下文以统一释放其工厂和客户端资源。
+     *
+     * @param dependencies 外部隔离测试 Redis 的连接与超时配置
+     * @return 由本测试上下文管理连接生命周期的官方字符串模板
+     */
+    private static org.springframework.data.redis.core.StringRedisTemplate testRedisTemplate(DependencyProperties dependencies) {
+        var settings = dependencies.redis();
+        var redisContext = new org.springframework.context.annotation.AnnotationConfigApplicationContext();
+        org.springframework.boot.test.util.TestPropertyValues.of(
+                "spring.data.redis.host=" + settings.host(), "spring.data.redis.port=" + settings.port(),
+                "spring.data.redis.password=" + settings.password(), "spring.data.redis.timeout=" + settings.timeout(),
+                "spring.data.redis.connect-timeout=" + settings.timeout(),
+                "spring.data.redis.lettuce.shutdown-timeout=100ms", "spring.data.redis.lettuce.pool.enabled=false")
+                .applyTo(redisContext);
+        redisContext.register(org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration.class);
+        testRedisContexts.add(redisContext);
+        redisContext.refresh();
+        return redisContext.getBean(org.springframework.data.redis.core.StringRedisTemplate.class);
+    }
+
+    /**
+     * 关闭本用例的官方 Redis 上下文并清空登记，避免后续测试复用关闭资源。
+     */
+    @org.junit.jupiter.api.AfterEach void closeTestConnections() {
+        testRedisContexts.forEach(org.springframework.context.annotation.AnnotationConfigApplicationContext::close);
+        testRedisContexts.clear();
+    }
+
 }

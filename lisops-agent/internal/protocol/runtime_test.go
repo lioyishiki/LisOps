@@ -11,7 +11,31 @@ import (
 
 // heartbeatFixture 提供包含最大安全连接代次的合法心跳，用于协议边界测试。
 func heartbeatFixture() []byte {
-	return []byte(`{"protocolVersion":1,"messageId":"message-1","agentId":"agent-1","connectionEpoch":9007199254740991,"sequence":1,"correlationId":null,"type":"HEARTBEAT","sentAt":"2026-10-26T01:02:03Z","payload":{"platform":"windows-amd64","hostname":"host","agentVersion":"0.4.0","capabilities":["BASIC_INFO","HEARTBEAT"]}}`)
+	return []byte(`{"protocolVersion":1,"messageId":"message-1","agentId":"240000000000000001","connectionEpoch":9007199254740991,"sequence":1,"correlationId":null,"type":"HEARTBEAT","sentAt":"2026-10-26T01:02:03Z","payload":{"platform":"windows-amd64","hostname":"host","agentVersion":"0.4.0","capabilities":["BASIC_INFO","HEARTBEAT"]}}`)
+}
+
+// TestEntityIDCanonicalPositiveInt64 验证字符串精度边界和所有非规范十进制表示被明确拒绝。
+func TestEntityIDCanonicalPositiveInt64(t *testing.T) {
+	for _, valid := range []string{"1", "9007199254740991", "9007199254740993", "9223372036854775807"} {
+		if !ValidEntityID(valid) {
+			t.Fatalf("canonical entity identity rejected: %s", valid)
+		}
+	}
+	for _, invalid := range []string{"", "0", "-1", "+1", "01", "1.0", "1e3", " 1", "1 ", "1\n", "１", "9223372036854775808", "00000000-0000-4000-8000-000000000001"} {
+		if ValidEntityID(invalid) {
+			t.Fatalf("noncanonical entity identity accepted: %q", invalid)
+		}
+		malformed := strings.Replace(string(heartbeatFixture()), `"agentId":"240000000000000001"`, `"agentId":`+stringJSON(invalid), 1)
+		if _, err := Decode([]byte(malformed)); err == nil {
+			t.Fatalf("noncanonical envelope entity accepted: %q", invalid)
+		}
+	}
+}
+
+// stringJSON 通过标准编码器构造边界负例，保留换行等字符的真实 JSON 语义。
+func stringJSON(candidate string) string {
+	encoded, _ := json.Marshal(candidate)
+	return string(encoded)
 }
 
 // TestEnvelopeRequiredFieldsAndIntegerBoundaries 验证信封字段、整数、类型、时间、能力和严格 JSON 的拒绝边界。
@@ -59,20 +83,26 @@ func TestEnvelopeRequiredFieldsAndIntegerBoundaries(t *testing.T) {
 	}
 }
 
-// TestSharedProtocolFixtures 验证五类共享消息样例均可由 Go 运行时按同一契约解码。
+// TestSharedProtocolFixtures 验证所有登记消息类型各有共享样例且可按同一契约解码。
 func TestSharedProtocolFixtures(t *testing.T) {
 	paths, err := filepath.Glob("../../../contracts/agent/fixtures/*.json")
-	if err != nil || len(paths) != 5 {
-		t.Fatal("five shared fixtures required", err)
+	if err != nil || len(paths) != len(payloadValidators) {
+		t.Fatal("one shared fixture per registered message required", err)
 	}
+	seen := make(map[string]bool)
 	for _, path := range paths {
 		encoded, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Decode(encoded); err != nil {
+		envelope, err := Decode(encoded)
+		if err != nil {
 			t.Fatalf("fixture %s: %s", filepath.Base(path), err)
 		}
+		if seen[envelope.Type] {
+			t.Fatal("duplicate message fixture", envelope.Type)
+		}
+		seen[envelope.Type] = true
 	}
 }
 

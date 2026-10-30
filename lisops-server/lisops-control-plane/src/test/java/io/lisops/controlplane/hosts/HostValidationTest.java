@@ -1,17 +1,18 @@
 package io.lisops.controlplane.hosts;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-
+import io.lisops.controlplane.hosts.dto.HostTypes;
+import io.lisops.controlplane.hosts.validation.HostValidation;
 import io.lisops.foundation.http.ApiException;
 import jakarta.validation.Validation;
 import java.util.Arrays;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpStatus;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** 验证字面地址、分页排序和批量输入的明确有效与无效边界。 */
 class HostValidationTest {
@@ -78,7 +79,7 @@ class HostValidationTest {
         assertThatThrownBy(() -> HostValidation.address("a".repeat(64) + ".test")).isInstanceOf(ApiException.class);
     }
 
-    /** 验证只接受白名单排序，并始终附加稳定 UUID 次排序。 */
+    /** 验证只接受白名单排序，并始终附加稳定 EntityId 次排序。 */
     @Test
     void sortingIsAllowlistedAndAlwaysIncludesStableUuidTieBreaker() {
         assertThat(HostValidation.sort(filter(1, 2, "name", "asc"))).isEqualTo("h.name asc, h.id asc");
@@ -104,7 +105,7 @@ class HostValidationTest {
             var validator = validators.getValidator();
             assertThat(validator.validate(new HostTypes.BatchGroup(Arrays.asList((HostTypes.HostVersion) null), null))).isNotEmpty();
             assertThat(validator.validate(new HostTypes.BatchGroup(
-                    Arrays.asList(new HostTypes.HostVersion(UUID.randomUUID(), -1L)), null))).isNotEmpty();
+                    Arrays.asList(new HostTypes.HostVersion(nextId(), -1L)), null))).isNotEmpty();
         }
     }
 

@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.lisops.controlplane.agents.mapper.AgentMapper">
+    <resultMap id="agent" type="io.lisops.controlplane.agents.entity.AgentEntity">
+        <constructor>
+            <idArg column="id" javaType="io.lisops.contracts.EntityId"/>
+            <arg column="host_id" javaType="io.lisops.contracts.EntityId"/>
+            <arg column="name" javaType="java.lang.String"/>
+            <arg column="platform" javaType="io.lisops.controlplane.agents.dto.AgentTypes$Platform"/>
+            <arg column="capabilities" javaType="[Ljava.lang.String;" typeHandler="org.apache.ibatis.type.ArrayTypeHandler"/>
+            <arg column="status" javaType="io.lisops.controlplane.agents.dto.AgentTypes$Status"/>
+            <arg column="last_valid_heartbeat_at" javaType="java.time.Instant"/>
+            <arg column="connection_epoch" javaType="java.lang.Long"/>
+            <arg column="disconnect_reason" javaType="java.lang.String"/>
+            <arg column="created_at" javaType="java.time.Instant"/>
+            <arg column="revoked_at" javaType="java.time.Instant"/>
+            <arg column="secret_digest" javaType="java.lang.String"/>
+            <arg column="recovery_generation" javaType="java.lang.String"/>
+            <arg column="credential_version" javaType="java.lang.Long"/>
+            <arg column="gateway_id" javaType="java.lang.String"/>
+            <arg column="connection_id" javaType="java.lang.String"/>
+            <arg column="connection_credential_version" javaType="java.lang.Long"/>
+        </constructor>
+    </resultMap>
+    <insert id="insertRegistered">
+        INSERT INTO agents(id,host_id,binding_id,name,platform,capabilities,declared_capabilities,secret_digest,recovery_generation)
+        SELECT #{agent.id},#{agent.hostId},#{agent.bindingId},#{agent.name},
+            #{agent.platform},string_to_array(#{agent.capabilities},','),string_to_array(#{agent.declaredCapabilities},','),#{agent.secretDigest},#{agent.recoveryGeneration}
+        WHERE EXISTS (
+            SELECT 1 FROM hosts h JOIN registration_bindings b ON b.host_id=h.id
+            JOIN registration_credentials c ON c.id=b.credential_id AND c.host_id=h.id
+            WHERE h.id=#{agent.hostId} AND h.platform=#{agent.platform} AND h.deleted_at IS NULL
+                AND b.id=#{agent.bindingId} AND b.recovery_generation=#{agent.recoveryGeneration}
+                AND c.status='CONSUMED' AND c.recovery_generation=#{agent.recoveryGeneration}
+        )
+    </insert>
+    <update id="markHostRegistered">UPDATE hosts SET registration_status='REGISTERED',updated_at=clock_timestamp() WHERE id=#{hostId}</update>
+    <select id="lockActive" resultMap="agent">
+        SELECT a.* FROM agents a JOIN hosts h ON h.id=a.host_id WHERE a.id=#{agentId} AND h.deleted_at IS NULL FOR UPDATE OF a
+    </select>
+    <select id="findActive" resultMap="agent">
+        SELECT a.* FROM agents a JOIN hosts h ON h.id=a.host_id WHERE a.id=#{agentId} AND h.deleted_at IS NULL
+    </select>
+    <sql id="visible">
+        FROM agents a JOIN hosts h ON h.id=a.host_id WHERE h.deleted_at IS NULL AND a.host_id IN
+        <foreach collection="hosts" item="host" open="(" separator="," close=")">#{host}</foreach>
+        <if test="filter.status != null">AND a.status=#{filter.status}</if>
+    </sql>
+    <select id="countVisible" resultType="long">SELECT count(*) <include refid="visible"/></select>
+    <select id="pageVisible" resultMap="agent">
+        SELECT a.* <include refid="visible"/> ORDER BY a.${sorting} NULLS LAST,a.id LIMIT #{filter.size} OFFSET #{offset}
+    </select>
+    <update id="rename">UPDATE agents SET name=#{name},updated_at=clock_timestamp() WHERE id=#{agentId}</update>
+    <update id="rotate">
+        UPDATE agents SET secret_digest=#{digest},credential_version=credential_version+1,status='OFFLINE',
+            disconnect_reason='CREDENTIAL_ROTATED',updated_at=clock_timestamp() WHERE id=#{agentId} AND revoked_at IS NULL
+    </update>
+    <update id="revoke">
+        UPDATE agents SET status='REVOKED',revoked_at=#{now},disconnect_reason='CREDENTIAL_REVOKED',updated_at=#{now}
+        WHERE id=#{agentId} AND revoked_at IS NULL
+    </update>
+    <select id="online" resultMap="agent">SELECT * FROM agents WHERE status='ONLINE'</select>
+    <select id="connectionEpoch" resultType="java.lang.Long">SELECT connection_epoch FROM agents WHERE id=#{agentId}</select>
+    <select id="status" resultType="java.lang.String">SELECT status FROM agents WHERE id=#{agentId}</select>
+    <update id="replaceConnection">
+        UPDATE agents SET connection_epoch=#{epoch},gateway_id=#{request.gatewayId},connection_id=#{request.connectionId},
+            connection_credential_version=credential_version,status='OFFLINE',disconnect_reason='CONNECTION_REPLACED',updated_at=clock_timestamp()
+        WHERE id=#{request.agentId}
+    </update>
+    <update id="confirmHeartbeat">
+        UPDATE agents SET status='ONLINE',last_valid_heartbeat_at=#{now},disconnect_reason='NONE',hostname=#{request.hostname},agent_version=#{request.agentVersion},
+            declared_capabilities=string_to_array(#{declaredCapabilities},','),capabilities=string_to_array(#{capabilities},','),updated_at=#{now}
+        WHERE id=#{request.agentId} AND connection_epoch=#{request.connectionEpoch}
+    </update>
+    <update id="markOffline">
+        UPDATE agents SET status='OFFLINE',disconnect_reason=#{reason},updated_at=#{now} WHERE id=#{snapshot.id} AND status='ONLINE'
+            AND connection_epoch=#{snapshot.connectionEpoch} AND last_valid_heartbeat_at IS NOT DISTINCT FROM #{snapshot.lastValidHeartbeatAt}
+    </update>
+</mapper>

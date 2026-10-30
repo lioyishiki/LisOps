@@ -1,0 +1,23 @@
+{
+  "protocolVersion": 1,
+  "messageId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  "agentId": "9007199254740995",
+  "connectionEpoch": 1,
+  "sequence": 1,
+  "correlationId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  "type": "EVIDENCE_RESPONSE",
+  "sentAt": "2026-10-27T00:00:00Z",
+  "payload": {
+    "evidenceType": "PROCESS_SNAPSHOT",
+    "hostId": "9007199254740994",
+    "status": "UNAVAILABLE",
+    "reason": "INSUFFICIENT_SAMPLE",
+    "collectedAt": "2026-10-27T00:00:00Z",
+    "source": "os-process",
+    "truncated": false,
+    "quality": [
+      "INSUFFICIENT_SAMPLE"
+    ],
+    "content": {}
+  }
+}

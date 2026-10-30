@@ -1,7 +1,6 @@
 package io.lisops.controlplane.agents;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
+import io.lisops.controlplane.agents.integration.AgentMachineBoundaryFilter;
 import io.lisops.foundation.agent.AgentServiceProperties;
 import io.lisops.foundation.http.ApiException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -9,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.web.servlet.ModelAndView;
+import static org.assertj.core.api.Assertions.assertThat;
 
 /** 验证探针机器入口的 TLS、回环例外、服务身份与浏览器来源隔离。 */
 class AgentMachineBoundaryTest {

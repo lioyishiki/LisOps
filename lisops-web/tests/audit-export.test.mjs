@@ -21,7 +21,7 @@ before(async () => {
         configFile: false,
         root: fileURLToPath(new URL('..', import.meta.url)),
         logLevel: 'error',
-        server: { middlewareMode: true },
+        server: { middlewareMode: true, hmr: false, ws: false },
         appType: 'custom'
     });
     exporter = await compiler.ssrLoadModule('/src/api/audit-export.ts');
@@ -71,7 +71,7 @@ after(async () => { await compiler.close(); });
 function auditPage() {
     return {
         items: [{
-            id: 'synthetic-audit-id', occurredAt: '2026-01-01T00:00:00Z', actorId: 'synthetic-actor',
+            id: '9007199254740993', occurredAt: '2026-01-01T00:00:00Z', actorId: '9223372036854775807',
             action: 'host:create', target: 'host:synthetic-host', outcome: 'SUCCESS',
             traceId: 'a'.repeat(32), requestId: 'synthetic-request'
         }],

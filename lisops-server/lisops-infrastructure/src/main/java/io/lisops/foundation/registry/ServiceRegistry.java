@@ -1,0 +1,67 @@
+package io.lisops.foundation.registry;
+
+import com.alibaba.cloud.nacos.NacosServiceManager;
+import io.lisops.foundation.config.RuntimeProperties;
+import java.util.List;
+import org.springframework.cloud.client.ServiceInstance;
+import org.springframework.cloud.client.discovery.DiscoveryClient;
+import org.springframework.stereotype.Component;
+
+/** 适配官方 Nacos 发现结果与项目角色白名单；注册和注销由官方生命周期管理。 */
+@Component
+public class ServiceRegistry {
+    private final RuntimeProperties runtime;
+    private final DiscoveryClient discovery;
+    private final NacosServiceManager manager;
+
+    /**
+     * 注入官方发现及客户端管理，不自行创建或关闭第二个 Nacos 客户端。
+     *
+     * @param runtime 当前服务角色、实例标识及环境命名空间
+     * @param discovery Spring 管理的官方服务发现入口
+     * @param manager 官方 Nacos 客户端管理器，生命周期仍由容器负责
+     */
+    public ServiceRegistry(RuntimeProperties runtime, DiscoveryClient discovery, NacosServiceManager manager) {
+        this.runtime = runtime;
+        this.discovery = discovery;
+        this.manager = manager;
+    }
+
+    /**
+     * 按当前环境发现允许的服务角色，直接沿用 Spring 的实例地址与元数据合同。
+     *
+     * @param role 白名单中的服务角色，不包含项目及环境前缀
+     * @return 当前发现的实例地址与元数据；没有实例时为空列表
+     * @throws IllegalArgumentException 服务角色不在允许的白名单内
+     * @throws IllegalStateException 官方发现查询失败，已映射为固定不可用错误
+     */
+    public List<ServiceInstance> instances(String role) {
+        if (!List.of("api-gateway", "control-plane", "agent-gateway", "task-worker").contains(role))
+            throw new IllegalArgumentException("role invalid");
+        try {
+            return discovery.getInstances("lisops-" + runtime.environment() + "-" + role);
+        } catch (RuntimeException failure) {
+            throw new IllegalStateException("DISCOVERY_UNAVAILABLE");
+        }
+    }
+
+    /**
+     * 同时核验官方客户端连接与当前实例可见性，避免把连接成功当作注册成功。
+     *
+     * @return 官方客户端已连接且当前实例在发现结果中可见时为 true；实例查询失败时为 false
+     */
+    public boolean available() {
+        if (!"UP".equals(manager.getNamingService().getServerStatus())) return false;
+        try {
+            return instances(runtime.role()).stream().anyMatch(candidate ->
+                    runtime.instanceId().equals(candidate.getMetadata().get("instanceId")));
+        } catch (IllegalStateException unavailable) { return false; }
+    }
+
+    /**
+     * 提供固定安全故障类别，不公开发现地址或认证信息。
+     *
+     * @return 注册发现正常时为 NONE，否则为固定 GRPC_UNAVAILABLE 类别
+     */
+    public String failureCode() { return available() ? "NONE" : "GRPC_UNAVAILABLE"; }
+}

@@ -1,9 +1,16 @@
 package io.lisops.controlplane.identity;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
-
+import io.lisops.contracts.EntityId;
+import io.lisops.controlplane.identity.configuration.AuthorizationConfiguration;
+import io.lisops.controlplane.identity.controller.AuthenticationController;
+import io.lisops.controlplane.identity.controller.IdentityManagementController;
+import io.lisops.controlplane.identity.dto.IdentityDtos;
+import io.lisops.controlplane.identity.integration.AuthorizationInterceptor;
+import io.lisops.controlplane.identity.integration.LoginNonces;
+import io.lisops.controlplane.identity.service.AuthenticationService;
+import io.lisops.controlplane.identity.service.IdentityManagementService;
+import io.lisops.controlplane.identity.service.SecurityAccess;
+import io.lisops.controlplane.identity.service.SessionRevocationService;
 import io.lisops.foundation.config.RuntimeProperties;
 import io.lisops.foundation.health.HealthController;
 import io.lisops.foundation.health.ReadinessState;
@@ -12,6 +19,8 @@ import io.lisops.foundation.http.ApiExceptionHandler;
 import io.lisops.foundation.http.FoundationTestController;
 import io.lisops.foundation.http.IdentityController;
 import io.lisops.foundation.http.TraceFilter;
+import io.lisops.foundation.observability.TracePropagation;
+import io.lisops.foundation.observability.TracingConfiguration;
 import io.lisops.foundation.registry.ServiceRegistry;
 import io.lisops.foundation.security.BrowserBoundaryFilter;
 import io.lisops.foundation.security.BrowserSecurityProperties;
@@ -33,8 +42,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.boot.web.embedded.tomcat.TomcatServletWebServerFactory;
-import org.springframework.boot.web.servlet.context.AnnotationConfigServletWebServerApplicationContext;
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
+import org.springframework.boot.web.servlet.context.AnnotationConfigServletWebServerApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
@@ -44,6 +53,10 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.servlet.DispatcherServlet;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 /** 经真实 Tomcat 路由验证路径别名、浏览器证明与权限链不可绕过。 */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -51,7 +64,7 @@ class AuthorizationHttpBoundaryTest {
     private static final String ORIGIN = "http://localhost:5173";
     private static final String SERVICE_TOKEN = "s".repeat(32);
     private static final String COOKIE_TOKEN = "t".repeat(43);
-    private static final UUID USER = UUID.randomUUID();
+    private static final EntityId USER = nextId();
     private static final UUID SESSION = UUID.randomUUID();
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private AnnotationConfigServletWebServerApplicationContext context;
@@ -78,7 +91,7 @@ class AuthorizationHttpBoundaryTest {
         when(access.current()).thenAnswer(invocation -> {
             var request = ((ServletRequestAttributes) RequestContextHolder.currentRequestAttributes()).getRequest();
             if (!COOKIE_TOKEN.equals(BrowserSessions.cookie(request, "lisops_local_session"))) throw BrowserSessions.anonymous();
-            return new SecurityAccess.Principal(USER, "operator", Set.of("identity:manage"), "current");
+            return new IdentityDtos.Principal(USER, "operator", Set.of("identity:manage"), "current");
         });
         doAnswer(invocation -> { access.current(); return null; }).when(access).requireAction(anyString());
         when(sessions.token(any())).thenAnswer(invocation -> BrowserSessions.cookie(invocation.getArgument(0), "lisops_local_session"));
@@ -158,6 +171,57 @@ class AuthorizationHttpBoundaryTest {
     }
 
     /**
+     * 超过 2^53 的路径与 JSON 角色身份经实际 MVC 绑定和响应序列化后保持每一位。
+     *
+     * @throws Exception 执行真实 HTTP 请求或解析身份边界响应失败
+     */
+    @Test void decimalEntityIdsRemainExactAcrossRealHttpRequestsAndResponses() throws Exception {
+        var identities = context.getBean(IdentityManagementService.class);
+        EntityId userId = EntityId.parse("9007199254740993");
+        EntityId roleId = EntityId.parse("9223372036854775807");
+        var change = new IdentityDtos.UpdateUser(true, Set.of(roleId));
+        when(identities.updateUser(userId, change)).thenReturn(new IdentityDtos.UserView(userId, "precision", true,
+                Set.of(roleId), 0, java.time.Instant.parse("2026-01-01T00:00:00Z")));
+        HttpResponse<String> response = updateUser(userId.toString(), "\"" + roleId + "\"");
+        assertStatus(200, response);
+        var user = new com.fasterxml.jackson.databind.ObjectMapper().readTree(response.body()).path("data");
+        assertTrue(user.path("id").isTextual());
+        assertEquals(userId.toString(), user.path("id").textValue());
+        assertEquals(roleId.toString(), user.path("roleIds").get(0).textValue());
+        assertTrue(user.path("permissionVersion").isIntegralNumber());
+        verify(identities).updateUser(userId, change);
+    }
+
+    /**
+     * 非规范、溢出和数值身份在 HTTP 参数或 JSON 边界拒绝，业务写入不能被调用。
+     *
+     * @throws Exception 执行真实 HTTP 请求或解析身份边界响应失败
+     */
+    @Test void invalidEntityIdsNeverReachIdentityMutation() throws Exception {
+        var identities = context.getBean(IdentityManagementService.class);
+        clearInvocations(identities);
+        for (String invalid : List.of("0", "01", "-1", "1e3", "9223372036854775808", "11111111-1111-4111-8111-111111111111")) {
+            assertStatus(400, updateUser(invalid, "\"1\""));
+            assertStatus(400, updateUser("1", "\"" + invalid + "\""));
+        }
+        assertStatus(400, updateUser("1", "9007199254740993"));
+        verifyNoInteractions(identities);
+    }
+
+    /**
+     * 通过既有浏览器证明发送实体更新正文，使验证覆盖真实 MVC 和 Jackson。
+     * @param userId 路径中的原始用户身份
+     * @param roleJson 单个角色身份的完整 JSON 文本
+     * @return 标准 HTTP 响应
+     * @throws Exception 请求发送或响应读取失败
+     */
+    private HttpResponse<String> updateUser(String userId, String roleJson) throws Exception {
+        return send(headers(HttpRequest.newBuilder(base.resolve("/api/v1/users/" + userId)), true, true)
+                .header("Origin", ORIGIN).header("X-CSRF-Token", "csrf").header("Content-Type", "application/json")
+                .method("PATCH", HttpRequest.BodyPublishers.ofString("{\"enabled\":true,\"roleIds\":[" + roleJson + "]}")));
+    }
+
+    /**
      * 按用例控制内部服务身份与会话 Cookie，发送真实 GET 请求。
      *
      * @param path 相对于测试 HTTP 服务的请求路径及可选查询字符串
@@ -226,8 +290,8 @@ class AuthorizationHttpBoundaryTest {
     /** 构造仅监听回环地址的真实 HTTP 测试容器与可控业务依赖。 */
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
-    @Import({AuthorizationConfiguration.class, AuthorizationInterceptor.class, AuthenticationController.class,
-            IdentityManagementController.class, IdentityController.class, HealthController.class, ApiExceptionHandler.class})
+    @Import({io.lisops.controlplane.support.EntityIdWebTestConfiguration.class, AuthorizationConfiguration.class, AuthorizationInterceptor.class, AuthenticationController.class,
+            IdentityManagementController.class, IdentityController.class, HealthController.class, ApiExceptionHandler.class, TracingConfiguration.class, TracePropagation.class})
     static class HttpConfiguration {
         /**
          * 创建仅监听回环地址的随机端口 Tomcat 服务。
@@ -266,9 +330,10 @@ class AuthorizationHttpBoundaryTest {
          * 构造真实请求追踪过滤器及独立指标注册表。
          *
          * @param runtime 当前组件角色、环境与监听地址等运行配置
+         * @param tracing 与生产相同的 SDK 传播边界
          * @return 使用独立指标注册表的真实请求追踪过滤器
          */
-        @Bean TraceFilter trace(RuntimeProperties runtime) { return new TraceFilter(runtime, new SimpleMeterRegistry()); }
+        @Bean TraceFilter trace(RuntimeProperties runtime, TracePropagation tracing) { return new TraceFilter(runtime, new SimpleMeterRegistry(), tracing); }
         /**
          * 构造真实浏览器安全过滤器，限定可信来源并允许测试回环 HTTP。
          *

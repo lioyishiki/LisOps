@@ -1,15 +1,23 @@
 package io.lisops.controlplane.registration;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
-
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
-import io.lisops.controlplane.audit.AuditWriter;
-import io.lisops.controlplane.identity.SecurityAccess;
+import io.lisops.contracts.EntityId;
+import io.lisops.controlplane.audit.mapper.AuditMapper;
+import io.lisops.controlplane.audit.repository.AuditRepository;
+import io.lisops.controlplane.audit.service.impl.AuditWriterImpl;
+import io.lisops.controlplane.identity.dto.IdentityDtos;
+import io.lisops.controlplane.identity.service.SecurityAccess;
+import io.lisops.controlplane.registration.mapper.RegistrationCredentialMapper;
+import io.lisops.controlplane.registration.repository.RegistrationCredentialRepository;
+import io.lisops.controlplane.registration.service.RegistrationCredentialConsumer;
+import io.lisops.controlplane.registration.service.RegistrationCredentialService;
+import io.lisops.controlplane.registration.service.impl.RegistrationCredentialConsumerImpl;
+import io.lisops.controlplane.registration.service.impl.RegistrationCredentialServiceImpl;
+import io.lisops.controlplane.registration.validation.RegistrationCredentialParser;
+import io.lisops.controlplane.support.MybatisPersistenceTestSupport;
 import io.lisops.foundation.http.ApiException;
+import io.lisops.foundation.persistence.id.SnowflakeIds;
 import io.lisops.foundation.security.SecuritySecrets;
 import io.lisops.foundation.security.TrustedRecovery;
 import java.sql.Connection;
@@ -36,12 +44,17 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
+import static io.lisops.controlplane.support.TestEntityIds.nextId;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /** 验证一次性注册消费、撤销与审计在真实数据库中的并发和回滚约束。 */
 class RegistrationCredentialIntegrationTest {
     private final String generation = SecuritySecrets.randomToken();
-    private final UUID userId = UUID.randomUUID();
-    private final UUID hostId = UUID.randomUUID();
+    private final EntityId userId = nextId();
+    private final EntityId hostId = nextId();
     private final Instant now = Instant.now().minusSeconds(1).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
     private String schema;
     private HikariDataSource runtime;
@@ -65,7 +78,7 @@ class RegistrationCredentialIntegrationTest {
         Flyway.configure().dataSource(required("LISOPS_TEST_DB_URL"), required("LISOPS_TEST_DB_MIGRATION_USERNAME"),
                 required("LISOPS_TEST_DB_MIGRATION_PASSWORD")).schemas(schema).defaultSchema(schema).load().migrate();
         runtime = runtimePool();
-        jdbc = new JdbcTemplate(runtime);
+        jdbc = MybatisPersistenceTestSupport.jdbc(runtime);
         seedAssets();
         configureTransactions();
     }
@@ -84,22 +97,30 @@ class RegistrationCredentialIntegrationTest {
         }
     }
 
-    /** 装配真实数据库事务、固定时钟及可控恢复和权限依赖。 */
-    private void configureTransactions() {
+    /**
+     * 装配真实数据库事务、固定时钟及可控恢复和权限依赖。
+     *
+     * @throws Exception 解析真实 MyBatis 映射或创建注册凭据事务上下文失败
+     */
+    private void configureTransactions() throws Exception {
         context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource(
                 "isolated-role", java.util.Map.of("lisops.role", "control-plane")));
+        context.registerBean(SnowflakeIds.class,()->new SnowflakeIds(runtime),definition->definition.setDestroyMethodName("close"));
         context.register(TransactionConfiguration.class);
         context.registerBean(JdbcTemplate.class, () -> jdbc);
+        var mappings=MybatisPersistenceTestSupport.sqlSession(runtime,RegistrationCredentialMapper.class,AuditMapper.class);
+        context.registerBean(RegistrationCredentialMapper.class, () -> mappings.getMapper(RegistrationCredentialMapper.class));
+        context.registerBean(AuditMapper.class, () -> mappings.getMapper(AuditMapper.class));
         context.registerBean(Clock.class, () -> Clock.fixed(now, ZoneOffset.UTC));
         var recovery = mock(TrustedRecovery.class);
         when(recovery.current()).thenReturn(new TrustedRecovery.Current(generation, 1));
         context.registerBean(TrustedRecovery.class, () -> recovery);
         access = mock(SecurityAccess.class);
-        when(access.current()).thenReturn(new SecurityAccess.Principal(userId, "testuser", Set.of("credential:read", "credential:revoke"), generation));
+        when(access.current()).thenReturn(new IdentityDtos.Principal(userId, "testuser", Set.of("credential:read", "credential:revoke"), generation));
         context.registerBean(SecurityAccess.class, () -> access);
-        context.register(AuditWriter.class, RegistrationCredentialRepository.class, RegistrationCredentialConsumer.class,
-                RegistrationCredentialService.class);
+        context.register(AuditRepository.class,AuditWriterImpl.class, RegistrationCredentialRepository.class, RegistrationCredentialConsumerImpl.class,
+                RegistrationCredentialServiceImpl.class);
         context.refresh();
     }
 
@@ -162,7 +183,7 @@ class RegistrationCredentialIntegrationTest {
         for (String submitted : List.of(old, tampered)) {
             assertThatThrownBy(() -> consumer.consume(hostId, submitted)).isInstanceOf(ApiException.class);
         }
-        assertThatThrownBy(() -> consumer.consume(UUID.randomUUID(), valid)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> consumer.consume(nextId(), valid)).isInstanceOf(ApiException.class);
         String expired = issuedCredential(now.minusMillis(1));
         assertThatThrownBy(() -> consumer.consume(hostId, expired)).isInstanceOf(ApiException.class);
         assertThat(count("registration_bindings")).isZero();
@@ -176,7 +197,7 @@ class RegistrationCredentialIntegrationTest {
      */
     @Test void revokedCredentialsStayTerminalAndConcurrentRevokeIsAuditedOnce() throws Exception {
         String submitted = issuedCredential(now.plusSeconds(600));
-        UUID id = RegistrationCredentialParser.parse(submitted).id();
+        EntityId id = RegistrationCredentialParser.parse(submitted).id();
         var service = context.getBean(RegistrationCredentialService.class);
         try (var threads = Executors.newVirtualThreadPerTaskExecutor()) {
             var first = threads.submit(() -> service.revoke(hostId, id));
@@ -206,7 +227,7 @@ class RegistrationCredentialIntegrationTest {
         }
         String next = issuedCredential(now.plusSeconds(600));
         assertThatThrownBy(() -> context.getBean(RegistrationCredentialConsumer.class).consume(hostId, next)).isInstanceOf(DataAccessException.class);
-        UUID nextId = RegistrationCredentialParser.parse(next).id();
+        EntityId nextId = RegistrationCredentialParser.parse(next).id();
         assertThat(jdbc.queryForObject("SELECT status FROM registration_credentials WHERE id=?", String.class, nextId)).isEqualTo("ISSUED");
         assertThat(count("registration_bindings")).isEqualTo(1);
     }
@@ -218,14 +239,14 @@ class RegistrationCredentialIntegrationTest {
      * @return 具备指定到期边界且数据库只存摘要的完整一次性测试凭证
      */
     private String issuedCredential(Instant expiry) {
-        UUID id = UUID.randomUUID();
+        EntityId id = nextId();
         String secret = SecuritySecrets.randomToken();
         jdbc.update("""
                 INSERT INTO registration_credentials(id,host_id,secret_digest,recovery_generation,issued_by,issued_at,expires_at)
                 VALUES (?,?,?,?,?,?,?)
                 """, id, hostId, SecuritySecrets.sha256(secret), generation, userId,
                 java.sql.Timestamp.from(expiry.minusSeconds(600)), java.sql.Timestamp.from(expiry));
-        return "lisreg1." + generation + "." + id + "." + secret;
+        return "lisreg2." + generation + "." + id + "." + secret;
     }
 
     /** 植入拥有当前代际、签发动作和显式主机授权的测试身份。 */
@@ -233,9 +254,9 @@ class RegistrationCredentialIntegrationTest {
         jdbc.update("INSERT INTO iam_users(id,username,password_hash,recovery_generation) VALUES (?,'testuser',?,?)",
                 userId, "$argon2id$v=19$SYNTHETIC_HASH_NOT_USED_FOR_LOGIN", generation);
         jdbc.update("INSERT INTO hosts(id,identifier,name,address,platform) VALUES (?,'test-host','测试主机','test.invalid','LINUX')", hostId);
-        jdbc.update("INSERT INTO iam_user_roles(user_id,role_id) VALUES (?, '00000000-0000-0000-0000-000000000002')",userId);
+        jdbc.update("INSERT INTO iam_user_roles(user_id,role_id) SELECT ?,id FROM iam_roles WHERE code='OPERATOR'",userId);
         jdbc.update("INSERT INTO host_grants(id,host_id,user_id,recovery_generation,created_by) VALUES (?,?,?,?,?)",
-                UUID.randomUUID(),hostId,userId,generation,userId);
+                nextId(),hostId,userId,generation,userId);
     }
 
     /**

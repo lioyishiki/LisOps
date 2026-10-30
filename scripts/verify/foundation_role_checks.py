@@ -416,7 +416,7 @@ class RoleChecks:
         Returns:
             环境变量对注册发现与 AI 目标选择优先级的检查证据。
         """
-        self.start_process("ai-config-a", [self.ai_python, "-m", "lisops_ai.server"],
+        self.start_process("ai-config-a", [self.ai_python, "-m", "lisops_ai.runtime.server"],
                            {"LISOPS_AI_PORT": "50053", "LISOPS_AI_RUNTIME_PORT": "50054"})
         records = []
         try:
@@ -688,7 +688,7 @@ class RoleChecks:
             require(ai_states is not None, "AI_DEGRADATION_STATE_NOT_STABLE")
             detected_seconds = round(time.monotonic() - fault_started, 3)
         finally:
-            self.start_process("ai-service", [self.ai_python, "-m", "lisops_ai.server"])
+            self.start_process("ai-service", [self.ai_python, "-m", "lisops_ai.runtime.server"])
         recovery_started = time.monotonic()
         self.wait_for(lambda: self.http("http://127.0.0.1:50052/readyz")[0] == 200 and self._all_roles_healthy(), 60)
         self._unchanged_running_roles(baseline)

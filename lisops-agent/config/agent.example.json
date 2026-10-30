@@ -1,9 +1,15 @@
 {
   "registrationUrl": "https://<AGENT_GATEWAY_HOST>/agent/v1/register",
   "gatewayUrl": "wss://<AGENT_GATEWAY_HOST>/agent/v1/connect",
-  "hostId": "00000000-0000-4000-8000-000000000001",
+  "hostId": "240000000000000001",
   "name": "lisops-host",
   "identityFile": "identity.json",
   "bootstrapTokenFile": "bootstrap.token",
-  "caFile": ""
+  "caFile": "",
+  "metrics": {
+    "spoolDirectory": "",
+    "mounts": [],
+    "networks": []
+  },
+  "logSources": []
 }

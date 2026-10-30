@@ -1,6 +1,7 @@
 // 浏览器 API 边界：统一携带会话与 CSRF 信息，验证响应合同并转换可展示的错误。
 import { identitySchemas, type IdentitySchemas } from '../generated/identity-hosts-api';
 import { matchesSchema } from './schema';
+import { matchesRequest } from './request-contract';
 
 let csrfToken = '';
 // 会话模块绑定前使用空回调，避免请求层初始化时依赖尚未建立的会话状态。
@@ -108,6 +109,12 @@ export async function request<K extends keyof IdentitySchemas>(
   schema: K,
   options: RequestOptions = {}
 ): Promise<IdentitySchemas[K]> {
+  try {
+    if (!matchesRequest(path, options.method ?? 'GET', options.body)) throw new ApiError(400);
+  } catch (failure) {
+    if (failure instanceof URIError) throw new ApiError(400);
+    throw failure;
+  }
   const response = await fetchResponse(path, options);
   // 未登录响应先清除共享身份，防止页面继续按过期权限显示操作入口。
   if (response.status === 401) expireSession();

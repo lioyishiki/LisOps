@@ -6,66 +6,39 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"reflect"
-	"strings"
 	"unicode/utf8"
+
+	kjson "sigs.k8s.io/json"
 )
 
-// Decode 先拒绝重复键和大小写歧义，再按类型模型解码并拒绝未知字段。
-//
-// target 必须是指向结构体的非空指针；顶层属性名逐字匹配 JSON 标签。
-// 成功时将内容写入 target 并返回 nil；失败时 target 可能已部分填充，调用方不得使用。
+// Decode 使用成熟严格解析器检查精确字段名、重复键和未知字段。
+// target 必须是非空目标指针；失败时对象可能已部分填充，调用方不得使用。
 func Decode(encoded []byte, target any) error {
 	if err := Validate(encoded); err != nil {
 		return err
 	}
-	if err := exactPropertyNames(encoded, reflect.TypeOf(target).Elem()); err != nil {
-		return err
-	}
-	decoder := json.NewDecoder(bytes.NewReader(encoded))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil {
+	strictErrors, err := kjson.UnmarshalStrict(encoded, target)
+	if err != nil || len(strictErrors) != 0 {
 		return errors.New("invalid JSON fields")
 	}
 	return nil
 }
 
-// exactPropertyNames 按 JSON 标签逐字匹配属性名，避免标准解码器接受不同大小写的同义键。
-func exactPropertyNames(encoded []byte, model reflect.Type) error {
-	var properties map[string]json.RawMessage
-	if err := json.Unmarshal(encoded, &properties); err != nil {
-		return errors.New("JSON object required")
+// Validate 拒绝无效 UTF-8、重复键、过深嵌套及尾随内容，不检查业务字段白名单。
+func Validate(encoded []byte) error {
+	if err := validateBoundary(encoded); err != nil {
+		return err
 	}
-	allowed := make(map[string]bool)
-	collectPropertyNames(model, allowed)
-	for name := range properties {
-		if !allowed[name] {
-			return errors.New("unknown JSON property")
-		}
+	var document any
+	strictErrors, err := kjson.UnmarshalStrict(encoded, &document, kjson.DisallowDuplicateFields)
+	if err != nil || len(strictErrors) != 0 {
+		return errors.New("invalid JSON")
 	}
 	return nil
 }
 
-// collectPropertyNames 递归收集结构体与嵌入字段的 JSON 标签，建立边界字段白名单。
-func collectPropertyNames(model reflect.Type, names map[string]bool) {
-	for index := 0; index < model.NumField(); index++ {
-		field := model.Field(index)
-		if field.Anonymous {
-			collectPropertyNames(field.Type, names)
-			continue
-		}
-		name := strings.Split(field.Tag.Get("json"), ",")[0]
-		if name != "" && name != "-" {
-			names[name] = true
-		}
-	}
-}
-
-// Validate 校验 UTF-8、重复键、嵌套深度及尾随内容，确保输入只有一个合法 JSON 值。
-//
-// encoded 是完整 JSON 字节；校验通过返回 nil，编码、语法或深度等约束失败返回错误。
-// 本方法不检查业务模型和字段白名单，结构体解码应使用 Decode。
-func Validate(encoded []byte) error {
+// validateBoundary 补充库默认行为未提供的 UTF-8 拒绝和项目深度上限。
+func validateBoundary(encoded []byte) error {
 	if !utf8.Valid(encoded) {
 		return errors.New("invalid JSON encoding")
 	}
@@ -80,7 +53,7 @@ func Validate(encoded []byte) error {
 	return nil
 }
 
-// consume 递归消费 JSON 值，并以深度上限约束不可信输入的解析成本。
+// consume 只约束语法与深度，重复键和精确字段匹配统一交给严格解析器。
 func consume(decoder *json.Decoder, depth int) error {
 	if depth > 32 {
 		return errors.New("JSON nesting exceeds limit")
@@ -93,37 +66,17 @@ func consume(decoder *json.Decoder, depth int) error {
 	if !compound {
 		return nil
 	}
-	if delimiter == '{' {
-		return consumeObject(decoder, depth)
-	}
-	if delimiter != '[' {
-		return errors.New("invalid JSON delimiter")
-	}
-	for decoder.More() {
-		if err := consume(decoder, depth+1); err != nil {
-			return err
-		}
-	}
-	_, err = decoder.Token()
-	return err
+	return consumeMembers(decoder, delimiter, depth)
 }
 
-// consumeObject 逐项记录对象键名并拒绝重复键，再递归校验属性值。
-func consumeObject(decoder *json.Decoder, depth int) error {
-	names := make(map[string]struct{})
+// consumeMembers 保留对象与数组的相同深度定义，字段合法性继续由标准解析器检查。
+func consumeMembers(decoder *json.Decoder, delimiter json.Delim, depth int) error {
 	for decoder.More() {
-		token, err := decoder.Token()
-		if err != nil {
-			return errors.New("invalid JSON object")
+		if delimiter == '{' {
+			if _, err := decoder.Token(); err != nil {
+				return errors.New("invalid JSON property")
+			}
 		}
-		name, isName := token.(string)
-		if !isName {
-			return errors.New("invalid JSON property")
-		}
-		if _, exists := names[name]; exists {
-			return errors.New("duplicate JSON property")
-		}
-		names[name] = struct{}{}
 		if err := consume(decoder, depth+1); err != nil {
 			return err
 		}
