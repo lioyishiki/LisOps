@@ -37,7 +37,7 @@ class OpenApiContractTests(unittest.TestCase):
     def test_response_shape_drift_is_rejected(self):
         """确认响应缺少链路标识时校验失败。"""
         del self.identity["traceId"]
-        with self.assertRaisesRegex(ContractError, "missing required"):
+        with self.assertRaisesRegex(ContractError, "^response: response violates schema$"):
             validate_response(self.document, "/api/v1/identity", 200, self.identity)
 
     def test_missing_shared_error_model_is_rejected(self):
@@ -49,13 +49,13 @@ class OpenApiContractTests(unittest.TestCase):
     def test_unknown_response_field_is_rejected(self):
         """确认合同外字段无法进入响应。"""
         self.identity["data"]["connectionString"] = "synthetic-not-a-connection"
-        with self.assertRaisesRegex(ContractError, "unexpected fields"):
+        with self.assertRaisesRegex(ContractError, "^response: response violates schema$"):
             validate_response(self.document, "/api/v1/identity", 200, self.identity)
 
     def test_invalid_role_is_rejected(self):
         """确认未定义的服务角色被枚举约束拒绝。"""
         self.identity["data"]["role"] = "invented-role"
-        with self.assertRaisesRegex(ContractError, "enum"):
+        with self.assertRaisesRegex(ContractError, "^response: response violates schema$"):
             validate_response(self.document, "/api/v1/identity", 200, self.identity)
 
     def test_not_ready_response_contract(self):
