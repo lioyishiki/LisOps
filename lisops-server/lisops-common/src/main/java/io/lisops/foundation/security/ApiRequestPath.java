@@ -20,13 +20,24 @@ public final class ApiRequestPath {
      * @throws ApiException 路径不是规范绝对路径或包含可被不同路由层解释为别名的形式
      */
     public static String canonical(HttpServletRequest request) {
-        String path = request.getRequestURI();
+        return canonical(request.getRequestURI(), request.getContextPath());
+    }
+
+    /**
+     * 在任何框架解码前验证原始路径，使 Servlet 与响应式网关共用相同安全合同。
+     *
+     * @param path 未解码的绝对请求路径
+     * @param contextPath 框架确认的应用上下文前缀
+     * @return 移除上下文前缀后的规范路径
+     * @throws ApiException 请求路径包含不允许的路由别名
+     */
+    public static String canonical(String path, String contextPath) {
         // Servlet 会先解码并规整路径，必须在安全前缀判断前拒绝别名，避免两层路由解释不同。
         if (!path.startsWith("/") || path.indexOf(';') >= 0 || path.indexOf('%') >= 0
                 || path.indexOf('\\') >= 0 || path.contains("//") || DOT_SEGMENT.matcher(path).find()) {
             throw new ApiException("BROWSER_REJECTED", "请求路径不符合安全约束", HttpStatus.FORBIDDEN);
         }
-        return path.substring(request.getContextPath().length());
+        return path.substring(contextPath.length());
     }
 
     /**

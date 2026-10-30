@@ -20,7 +20,7 @@ Java 21、Maven Wrapper 3.9.11 后端工程。四个角色分别打包、运行�
 
 | 角色 | 显式选择的设施 |
 | --- | --- |
-| API gateway | Nacos、OpenFeign / LoadBalancer、Redis、Sa-Token、Gateway MVC |
+| API gateway | Nacos、LoadBalancer、Redis、Gateway WebFlux / Reactor Netty |
 | agent gateway | Nacos、OpenFeign / LoadBalancer、Redis、WebSocket |
 | control-plane | Nacos、OpenFeign / LoadBalancer、Redis、AMQP、MyBatis-Plus / Flyway、Sa-Token、gRPC、MinIO SDK |
 | task-worker | Nacos、OpenFeign / LoadBalancer、AMQP、MyBatis-Plus / Flyway |
@@ -47,7 +47,7 @@ io.lisops.controlplane.hosts
 
 ## 实际框架
 
-运行框架为 Spring Boot 3.5.16 / Spring MVC / Validation，身份使用 Sa-Token 1.46.0，数据库变更使用 Flyway。MyBatis-Plus 3.5.17 提供分页、乐观锁和业务 mapper 装配；保留需要行锁、条件更新及 PostgreSQL 特性的显式参数化 SQL。Spring Cloud 2025.0.0 / Alibaba 2025.0.0.0 管理兼容版本；探针内部 HTTP 已使用 OpenFeign 4.3.0 与 LoadBalancer，浏览器网关使用 Spring Cloud Gateway Server Web MVC 的功能路由与官方代理交换。
+运行框架为 Spring Boot 3.5.16 / Validation，业务服务使用 Spring MVC，浏览器网关使用 WebFlux，身份使用 Sa-Token 1.46.0，数据库变更使用 Flyway。MyBatis-Plus 3.5.17 提供分页、乐观锁和业务 mapper 装配；保留需要行锁、条件更新及 PostgreSQL 特性的显式参数化 SQL。Spring Cloud 2025.0.0 / Alibaba 2025.0.0.0 管理兼容版本；探针内部 HTTP 已使用 OpenFeign 4.3.0 与 LoadBalancer，浏览器网关使用 Spring Cloud Gateway Server WebFlux 的官方路由、响应式负载均衡及 Reactor Netty 代理链。网关不装载 Servlet 会话组件，浏览器身份、CSRF 和业务权限由控制面核验。
 
 探针身份、连接、指标、探测和证据 HTTP 调用使用 OpenFeign + 官方 LoadBalancer + Feign OkHttp；连接归属转发使用发现后核验的精确实例 URI。Nacos 官方 starter 负责自动注册、发现与注销，项目仅保留环境/角色白名单及就绪适配。AI 调用使用 grpc-java 1.84.0 / Protobuf 4.35.1。所有内部 Feign 禁止自动重试与重定向，保留业务独立总期限、响应字节上限、服务身份与追踪传播。缓存、认证与租约共用由 Spring 管理的单一 Spring Data Redis / Lettuce 工厂和字符串模板，业务适配不关闭共享资源，消息链路使用 Spring AMQP 官方模板与监听容器，证据对象使用 MinIO SDK。Actuator / Micrometer 提供进程观测；HTTP 与 AI RPC 已共用真实 OpenTelemetry SDK 与官方传播；默认未配置外部 exporter。
 

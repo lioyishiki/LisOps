@@ -1,6 +1,5 @@
 package io.lisops.foundation.registry;
 
-import com.alibaba.cloud.nacos.NacosDiscoveryProperties;
 import com.alibaba.cloud.nacos.NacosServiceManager;
 import io.lisops.foundation.config.RuntimeProperties;
 import java.util.List;
@@ -14,7 +13,6 @@ public class ServiceRegistry {
     private final RuntimeProperties runtime;
     private final DiscoveryClient discovery;
     private final NacosServiceManager manager;
-    private final NacosDiscoveryProperties properties;
 
     /**
      * 注入官方发现及客户端管理，不自行创建或关闭第二个 Nacos 客户端。
@@ -22,14 +20,11 @@ public class ServiceRegistry {
      * @param runtime 当前服务角色、实例标识及环境命名空间
      * @param discovery Spring 管理的官方服务发现入口
      * @param manager 官方 Nacos 客户端管理器，生命周期仍由容器负责
-     * @param properties 当前实例的 Nacos 注册与连接配置
      */
-    public ServiceRegistry(RuntimeProperties runtime, DiscoveryClient discovery,
-                           NacosServiceManager manager, NacosDiscoveryProperties properties) {
+    public ServiceRegistry(RuntimeProperties runtime, DiscoveryClient discovery, NacosServiceManager manager) {
         this.runtime = runtime;
         this.discovery = discovery;
         this.manager = manager;
-        this.properties = properties;
     }
 
     /**
@@ -56,7 +51,7 @@ public class ServiceRegistry {
      * @return 官方客户端已连接且当前实例在发现结果中可见时为 true；实例查询失败时为 false
      */
     public boolean available() {
-        if (!"UP".equals(manager.getNamingService(properties.getNacosProperties()).getServerStatus())) return false;
+        if (!"UP".equals(manager.getNamingService().getServerStatus())) return false;
         try {
             return instances(runtime.role()).stream().anyMatch(candidate ->
                     runtime.instanceId().equals(candidate.getMetadata().get("instanceId")));

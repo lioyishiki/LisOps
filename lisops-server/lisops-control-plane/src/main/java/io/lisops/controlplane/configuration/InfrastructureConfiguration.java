@@ -9,14 +9,16 @@ import io.lisops.foundation.configuration.DiscoveryRemoteConfiguration;
 import io.lisops.foundation.configuration.MessagingConfiguration;
 import io.lisops.foundation.configuration.PlatformConfiguration;
 import io.lisops.foundation.configuration.RedisConfiguration;
+import io.lisops.foundation.remote.AgentRemoteConfiguration;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 
-/** 显式选择本服务所需的项目适配；连接和框架能力由服务直接引入的官方依赖提供。 */
+/** 显式选择控制面设施及探针业务 Feign 客户端，连接和框架能力由服务直接引入的官方依赖提供。 */
 @Configuration(proxyBeanMethods = false)
 @Import({
         PlatformConfiguration.class,
         DiscoveryRemoteConfiguration.class,
+        AgentRemoteConfiguration.class,
         RedisConfiguration.class,
         BrowserSecurityConfiguration.class,
         MessagingConfiguration.class,

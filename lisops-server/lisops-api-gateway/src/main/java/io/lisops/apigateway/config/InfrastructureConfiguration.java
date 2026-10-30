@@ -1,6 +1,6 @@
 package io.lisops.apigateway.config;
 
-import io.lisops.foundation.configuration.BrowserSecurityConfiguration;
+import io.lisops.apigateway.runtime.ReactiveGatewayConfiguration;
 import io.lisops.foundation.configuration.DiscoveryRemoteConfiguration;
 import io.lisops.foundation.configuration.PlatformConfiguration;
 import io.lisops.foundation.configuration.RedisConfiguration;
@@ -13,6 +13,6 @@ import org.springframework.context.annotation.Import;
         PlatformConfiguration.class,
         DiscoveryRemoteConfiguration.class,
         RedisConfiguration.class,
-        BrowserSecurityConfiguration.class
+        ReactiveGatewayConfiguration.class
 })
 public class InfrastructureConfiguration {}

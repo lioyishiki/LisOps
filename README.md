@@ -53,7 +53,7 @@ Go 探针主动建立 WSS 连接，上报主机数据并接收任务；Java 服�
 
 | 领域 | 当前实现 | 使用边界与后续工作 |
 | --- | --- | --- |
-| Java 工程 | JDK 21、Maven Wrapper 3.9.11、Spring Boot 3.5.16、Spring MVC、Bean Validation | 四个运行角色直接声明官方 starter；三个普通共享库；Cloud 2025.0.0 / Alibaba 2025.0.0.0；OpenFeign / LoadBalancer、Nacos 官方发现集成与 Servlet Gateway MVC |
+| Java 工程 | JDK 21、Maven Wrapper 3.9.11、Spring Boot 3.5.16、Spring MVC / WebFlux、Bean Validation | 四个运行角色直接声明官方 starter；三个普通共享库；Cloud 2025.0.0 / Alibaba 2025.0.0.0；业务服务使用 MVC / OpenFeign，浏览器网关使用 Gateway WebFlux / Reactor Netty，Nacos / LoadBalancer 提供发现和实例选择 |
 | 认证授权 | Sa-Token 1.46.0、会话 Cookie、CSRF、服务端动作及主机授权 | 业务授权由 control-plane 裁决 |
 | 数据访问 | PostgreSQL、Flyway、MyBatis-Plus 3.5.17、CosId 4.1.1 | 实体使用 BIGINT 雪花主键与逻辑关联，API 使用十进制字符串；官方 PostgreSQL 租约协调节点，保留事务、行锁和乐观锁边界 |
 | 服务通信 | OpenFeign / LoadBalancer / OkHttp、Nacos Discovery Starter、gRPC Java 1.84.0 / Protobuf 4.35.1、WSS | 探针内部 HTTP 使用官方声明式客户端与发现；精确连接归属由业务核验；Java → Python 使用 gRPC，探针主动连接 WSS |

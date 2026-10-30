@@ -1,4 +1,18 @@
+server:
+  netty:
+    # 为查询串预算外的路径和 HTTP 请求行保留空间，业务查询上限仍由网关策略校验。
+    max-initial-line-length: 16KB
 spring:
+  main:
+    web-application-type: reactive
+  cloud:
+    gateway:
+      server:
+        webflux:
+          filter:
+            json-to-grpc:
+              # 浏览器网关只转发 HTTP；AI 的 gRPC 调用由控制面负责。
+              enabled: false
   application:
     name: lisops-api-gateway
   config:

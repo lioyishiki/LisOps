@@ -29,7 +29,7 @@
 
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-web</artifactId>
+            <artifactId>spring-boot-starter-webflux</artifactId>
         </dependency>
 
         <dependency>
@@ -44,7 +44,7 @@
 
         <dependency>
             <groupId>org.springframework.cloud</groupId>
-            <artifactId>spring-cloud-starter-gateway-server-webmvc</artifactId>
+            <artifactId>spring-cloud-starter-gateway-server-webflux</artifactId>
         </dependency>
 
         <dependency>
@@ -54,8 +54,9 @@
         </dependency>
 
         <dependency>
-            <groupId>org.springframework.cloud</groupId>
-            <artifactId>spring-cloud-starter-openfeign</artifactId>
+            <groupId>io.projectreactor</groupId>
+            <artifactId>reactor-test</artifactId>
+            <scope>test</scope>
         </dependency>
 
         <dependency>
@@ -69,11 +70,6 @@
         </dependency>
 
         <dependency>
-            <groupId>io.github.openfeign</groupId>
-            <artifactId>feign-okhttp</artifactId>
-        </dependency>
-
-        <dependency>
             <groupId>com.alibaba.nacos</groupId>
             <artifactId>nacos-client</artifactId>
         </dependency>
@@ -81,16 +77,6 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-redis</artifactId>
-        </dependency>
-
-        <dependency>
-            <groupId>cn.dev33</groupId>
-            <artifactId>sa-token-spring-boot3-starter</artifactId>
-        </dependency>
-
-        <dependency>
-            <groupId>org.bouncycastle</groupId>
-            <artifactId>bcprov-jdk18on</artifactId>
         </dependency>
     </dependencies>
 
@@ -117,6 +103,17 @@
                                 <exclude>com.rabbitmq:*</exclude>
                                 <exclude>io.minio:*</exclude>
                                 <exclude>io.grpc:grpc-netty-shaded</exclude>
+                                <exclude>org.springframework:spring-webmvc</exclude>
+                                <exclude>jakarta.servlet:jakarta.servlet-api</exclude>
+                                <exclude>org.springframework.boot:spring-boot-starter-web</exclude>
+                                <exclude>org.springframework.boot:spring-boot-starter-tomcat</exclude>
+                                <exclude>org.apache.tomcat.embed:tomcat-embed-core</exclude>
+                                <exclude>org.apache.tomcat.embed:tomcat-embed-websocket</exclude>
+                                <exclude>org.springframework.cloud:spring-cloud-gateway-server-webmvc</exclude>
+                                <exclude>org.springframework.cloud:spring-cloud-gateway-server-mvc</exclude>
+                                <exclude>cn.dev33:sa-token-spring-boot3-starter</exclude>
+                                <exclude>org.springframework.cloud:spring-cloud-starter-openfeign</exclude>
+                                <exclude>io.github.openfeign:*</exclude>
                             </excludes>
                             <searchTransitive>true</searchTransitive>
                             <message>Role-selected infrastructure must not leak across module boundaries.</message>

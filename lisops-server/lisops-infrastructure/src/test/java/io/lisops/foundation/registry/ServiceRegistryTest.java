@@ -3,13 +3,11 @@ package io.lisops.foundation.registry;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-import com.alibaba.cloud.nacos.NacosDiscoveryProperties;
 import com.alibaba.cloud.nacos.NacosServiceManager;
 import com.alibaba.nacos.api.naming.NamingService;
 import io.lisops.foundation.config.RuntimeProperties;
 import java.util.List;
 import java.util.Map;
-import java.util.Properties;
 import org.junit.jupiter.api.Test;
 import org.springframework.cloud.client.DefaultServiceInstance;
 import org.springframework.cloud.client.ServiceInstance;
@@ -19,9 +17,8 @@ import org.springframework.cloud.client.discovery.DiscoveryClient;
 class ServiceRegistryTest {
     private final DiscoveryClient discovery = mock(DiscoveryClient.class);
     private final NacosServiceManager manager = mock(NacosServiceManager.class);
-    private final NacosDiscoveryProperties properties = mock(NacosDiscoveryProperties.class);
     private final RuntimeProperties runtime = new RuntimeProperties("agent-gateway", "gateway-owner", "test", null, null, null);
-    private final ServiceRegistry registry = new ServiceRegistry(runtime, discovery, manager, properties);
+    private final ServiceRegistry registry = new ServiceRegistry(runtime, discovery, manager);
 
     /** 官方实例及列表保持原样，服务名只由当前环境和白名单角色组成。 */
     @Test
@@ -59,9 +56,7 @@ class ServiceRegistryTest {
     @Test
     void requiresConnectedClientAndVisibleCurrentInstance() {
         NamingService naming = mock(NamingService.class);
-        Properties connection = new Properties();
-        when(properties.getNacosProperties()).thenReturn(connection);
-        when(manager.getNamingService(connection)).thenReturn(naming);
+        when(manager.getNamingService()).thenReturn(naming);
         when(naming.getServerStatus()).thenReturn("DOWN");
         assertFalse(registry.available());
         verifyNoInteractions(discovery);
