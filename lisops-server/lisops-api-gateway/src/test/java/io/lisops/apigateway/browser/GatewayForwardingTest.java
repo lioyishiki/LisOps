@@ -117,6 +117,7 @@ class GatewayForwardingTest {
         assertEquals("POST", captured.method());
         assertEquals(query, captured.uri().getRawQuery());
         assertArrayEquals(payload, captured.body());
+        assertEquals("application/json", captured.headers().getFirst("Content-Type"));
         assertEquals("session=original", captured.headers().getFirst("Cookie"));
         assertEquals("csrf", captured.headers().getFirst("X-CSRF-Token"));
         assertEquals(ORIGIN, captured.headers().getFirst("Origin"));
@@ -261,6 +262,24 @@ class GatewayForwardingTest {
     }
 
     /**
+     * GET 和 HEAD 保持忽略浏览器正文的既有合同，官方工厂不能向上游声明被忽略的长度。
+     *
+     * @throws Exception MVC 请求或真实上游转发失败
+     */
+    @Test void getAndHeadIgnoreIncomingBodiesWithoutDeclaringTheirLength() throws Exception {
+        assertEquals(200, mvc.perform(get("/api/v1/hosts").content("ignored")).andReturn().getResponse().getStatus());
+        assertEquals(0, captured.body().length);
+        assertNull(captured.headers().getFirst("Content-Length"));
+        response = exchange -> {
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        };
+        assertEquals(200, mvc.perform(head("/api/v1/hosts").content("ignored")).andReturn().getResponse().getStatus());
+        assertEquals(0, captured.body().length);
+        assertNull(captured.headers().getFirst("Content-Length"));
+    }
+
+    /**
      * 迁移原 platform 夹具回归，并覆盖恰好 256 KiB 及固定 JSON 响应合同。
      *
      * @throws Exception MVC 请求或真实上游转发失败
@@ -313,6 +332,21 @@ class GatewayForwardingTest {
         assertEquals(Duration.ofSeconds(13), BoundedGatewayRequestFactory.deadline(URI.create("https://localhost/api/v1/evidence/one")));
         assertEquals(Duration.ofSeconds(13), BoundedGatewayRequestFactory.deadline(URI.create("https://localhost/api/v1/hosts/one/diagnostic-query")));
         assertEquals(Duration.ofSeconds(3), BoundedGatewayRequestFactory.deadline(URI.create("http://localhost/foundation/ai/diagnose")));
+    }
+
+    /**
+     * 上游已经接收 GET 后断连时不得自动重放，浏览器只收到固定不可用错误。
+     *
+     * @throws Exception MVC 请求或真实上游转发失败
+     */
+    @Test void upstreamDisconnectDoesNotReplayTheRequest() throws Exception {
+        AtomicInteger attempts = new AtomicInteger();
+        response = exchange -> {
+            attempts.incrementAndGet();
+            exchange.close();
+        };
+        assertFailure(mvc.perform(get("/api/v1/hosts")).andReturn().getResponse(), 503, "ROUTE_UNAVAILABLE");
+        assertEquals(1, attempts.get());
     }
 
     /**

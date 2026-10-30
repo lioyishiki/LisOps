@@ -16,7 +16,7 @@ import org.springframework.web.servlet.function.ServerResponse;
 @Configuration(proxyBeanMethods = false)
 public class GatewayRoutesConfiguration {
     /**
-     * 传输桥接只保留项目的总期限及字节预算，生命周期由 Spring 管理。
+     * 官方请求工厂负责 HTTP 转换，项目适配保留正文合同、总期限及字节预算，生命周期由 Spring 管理。
      *
      * @return 与官方代理连接的有界 Spring 请求工厂
      */

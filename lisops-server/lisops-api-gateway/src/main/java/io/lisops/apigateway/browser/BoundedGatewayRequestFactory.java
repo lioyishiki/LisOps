@@ -2,31 +2,40 @@ package io.lisops.apigateway.browser;
 
 import io.lisops.contracts.EntityId;
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.URI;
 import java.time.Duration;
-import java.util.Set;
-import java.util.concurrent.TimeUnit;
-import okhttp3.MediaType;
+import java.util.List;
+import java.util.Map;
 import okhttp3.OkHttpClient;
-import okhttp3.Request;
-import okhttp3.RequestBody;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpRequest;
 import org.springframework.http.HttpStatusCode;
-import org.springframework.http.client.AbstractClientHttpRequest;
+import org.springframework.http.MediaType;
 import org.springframework.http.client.ClientHttpRequest;
+import org.springframework.http.client.ClientHttpRequestExecution;
 import org.springframework.http.client.ClientHttpRequestFactory;
 import org.springframework.http.client.ClientHttpResponse;
+import org.springframework.http.client.InterceptingClientHttpRequestFactory;
+import org.springframework.http.client.OkHttp3ClientHttpRequestFactory;
 
-/** 仅桥接 Spring 请求工厂与现有 OkHttp 总期限、有界预读；不实现路由及代理复制。 */
+/**
+ * 委托 Spring 官方工厂执行 HTTP 传输，仅保留项目正文合同、路径预算与提交前完整预读。
+ * Spring 6 的 OkHttp 工厂将在 Spring 7 移除，升级时须重新评估同时满足总期限与禁重试的官方传输。
+ */
 public final class BoundedGatewayRequestFactory implements ClientHttpRequestFactory, AutoCloseable {
+    private static final Duration FOUNDATION_DEADLINE = Duration.ofSeconds(3);
+    private static final Duration ORDINARY_DEADLINE = Duration.ofSeconds(5);
+    private static final Duration DIAGNOSTIC_DEADLINE = Duration.ofSeconds(13);
     private final OkHttpClient transport = new OkHttpClient.Builder().connectTimeout(Duration.ofSeconds(1))
             .readTimeout(Duration.ofSeconds(10)).writeTimeout(Duration.ofSeconds(10))
             .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build();
+    private final Map<Duration, ClientHttpRequestFactory> factories = Map.of(
+            FOUNDATION_DEADLINE, boundedFactory(FOUNDATION_DEADLINE),
+            ORDINARY_DEADLINE, boundedFactory(ORDINARY_DEADLINE),
+            DIAGNOSTIC_DEADLINE, boundedFactory(DIAGNOSTIC_DEADLINE));
 
     /**
      * 创建由官方代理写入头和有界正文的 Spring 请求。
@@ -34,9 +43,10 @@ public final class BoundedGatewayRequestFactory implements ClientHttpRequestFact
      * @param uri 项目边界已经验证的控制面地址
      * @param method 原始 HTTP 方法
      * @return 与同一底层连接池关联的 Spring 请求
+     * @throws IOException 官方工厂创建请求失败
      */
-    @Override public ClientHttpRequest createRequest(URI uri, HttpMethod method) {
-        return new GatewayClientRequest(uri, method);
+    @Override public ClientHttpRequest createRequest(URI uri, HttpMethod method) throws IOException {
+        return factories.get(deadline(uri)).createRequest(uri, method);
     }
 
     /**
@@ -47,8 +57,8 @@ public final class BoundedGatewayRequestFactory implements ClientHttpRequestFact
      */
     static Duration deadline(URI uri) {
         String path = uri.getPath();
-        if (path.equals("/foundation/ai/diagnose")) return Duration.ofSeconds(3);
-        return Duration.ofSeconds(path.contains("/evidence") || path.endsWith("/diagnostic-query") ? 13 : 5);
+        if (path.equals("/foundation/ai/diagnose")) return FOUNDATION_DEADLINE;
+        return path.contains("/evidence") || path.endsWith("/diagnostic-query") ? DIAGNOSTIC_DEADLINE : ORDINARY_DEADLINE;
     }
 
     /**
@@ -80,52 +90,43 @@ public final class BoundedGatewayRequestFactory implements ClientHttpRequestFact
         transport.connectionPool().evictAll();
     }
 
-    /** 标准 Spring 请求只保存官方代理已复制的头与正文。 */
-    private final class GatewayClientRequest extends AbstractClientHttpRequest {
-        private final URI uri;
-        private final HttpMethod method;
-        private final ByteArrayOutputStream content = new ByteArrayOutputStream();
+    /**
+     * 固定总期限的客户端共享连接池与调度器，Spring 官方拦截链拥有请求和响应转换。
+     * 当前 Spring 6 工厂可保持 OkHttp 的禁重试合同，其移除风险由类级升级约束说明。
+     *
+     * @param timeout 包括响应头后正文读取的总调用期限
+     * @return 追加项目有界预读策略的官方请求工厂
+     */
+    @SuppressWarnings("removal")
+    private ClientHttpRequestFactory boundedFactory(Duration timeout) {
+        var official = new OkHttp3ClientHttpRequestFactory(transport.newBuilder().callTimeout(timeout).build());
+        return new InterceptingClientHttpRequestFactory(official, List.of(BoundedGatewayRequestFactory::bufferResponse));
+    }
 
-        /**
-         * 目标和方法由受控路由提供，桥接不发现服务或选择其它目标。
-         *
-         * @param uri 受控路由已验证的上游地址
-         * @param method 原始 HTTP 方法
-         */
-        private GatewayClientRequest(URI uri, HttpMethod method) { this.uri = uri; this.method = method; }
-        /** @return 受控目标地址 */
-        @Override public URI getURI() { return uri; }
-        /** @return 原始 HTTP 方法 */
-        @Override public HttpMethod getMethod() { return method; }
-        /**
-         * @param headers 官方代理提供的头，由执行阶段复制到真实请求
-         * @return 接收官方代理复制的有界原始字节的内存流
-         */
-        @Override protected OutputStream getBodyInternal(HttpHeaders headers) { return content; }
-
-        /**
-         * 在官方代理取得响应前完成限长预读，失败不会向浏览器提交部分成功响应。
-         *
-         * @param headers 官方代理提供的允许头集合
-         * @return 已完整验证预算的 Spring 响应
-         * @throws IOException 传输、总期限、缺少正文或响应超限
-         */
-        @Override protected ClientHttpResponse executeInternal(HttpHeaders headers) throws IOException {
-            RequestBody body = Set.of(HttpMethod.GET, HttpMethod.HEAD).contains(method) ? null
-                    : RequestBody.create(content.toByteArray(), MediaType.get("application/json"));
-            Request.Builder request = new Request.Builder().url(uri.toString()).method(method.name(), body);
-            headers.forEach((name, values) -> values.forEach(headerValue -> request.addHeader(name, headerValue)));
-            var call = transport.newCall(request.build());
-            call.timeout().timeout(deadline(uri).toMillis(), TimeUnit.MILLISECONDS);
-            try (var upstream = call.execute()) {
-                int maximum = maximumResponse(uri);
-                if (upstream.body() == null) throw new IOException("HTTP_RESPONSE_BODY_MISSING");
-                byte[] payload = upstream.body().byteStream().readNBytes(maximum + 1);
-                if (payload.length > maximum) throw new IOException("HTTP_RESPONSE_TOO_LARGE");
-                HttpHeaders responseHeaders = new HttpHeaders();
-                upstream.headers().toMultimap().forEach(responseHeaders::put);
-                return new BufferedResponse(upstream.code(), upstream.message(), responseHeaders, payload);
-            }
+    /**
+     * 在官方代理取得响应前完成限长预读，未知长度和多一字节均不能提交部分成功正文。
+     *
+     * @param request 官方代理提供的允许头、方法与受控目标
+     * @param content 已通过请求预算的原始正文字节
+     * @param execution Spring 官方请求复制及传输执行链
+     * @return 网络流已关闭且预算验证完成的内存响应
+     * @throws IOException 上游传输、总期限或响应字节预算失败
+     */
+    private static ClientHttpResponse bufferResponse(HttpRequest request, byte[] content,
+                                                     ClientHttpRequestExecution execution) throws IOException {
+        if (HttpMethod.GET.equals(request.getMethod()) || HttpMethod.HEAD.equals(request.getMethod())) {
+            // 保持既有 GET/HEAD 忽略正文合同，移除拦截工厂自动推导的正文长度。
+            request.getHeaders().remove(HttpHeaders.CONTENT_LENGTH);
+            content = new byte[0];
+        } else {
+            // 既有写入传输固定为 JSON，不因委托官方工厂而改变空正文的媒体类型。
+            request.getHeaders().setContentType(MediaType.APPLICATION_JSON);
+        }
+        try (var upstream = execution.execute(request, content)) {
+            int maximum = maximumResponse(request.getURI());
+            byte[] payload = upstream.getBody().readNBytes(maximum + 1);
+            if (payload.length > maximum) throw new IOException("HTTP_RESPONSE_TOO_LARGE");
+            return new BufferedResponse(upstream.getStatusCode(), upstream.getStatusText(), upstream.getHeaders(), payload);
         }
     }
 
@@ -137,9 +138,9 @@ public final class BoundedGatewayRequestFactory implements ClientHttpRequestFact
      * @param headers 供路由允许列表筛选的原始响应头
      * @param content 已完成限长检查的完整正文
      */
-    private record BufferedResponse(int status, String statusText, HttpHeaders headers, byte[] content) implements ClientHttpResponse {
+    private record BufferedResponse(HttpStatusCode status, String statusText, HttpHeaders headers, byte[] content) implements ClientHttpResponse {
         /** @return 上游原始状态码，包括受控错误与重定向状态 */
-        @Override public HttpStatusCode getStatusCode() { return HttpStatusCode.valueOf(status); }
+        @Override public HttpStatusCode getStatusCode() { return status; }
         /** @return 上游状态说明，不写入公开错误消息 */
         @Override public String getStatusText() { return statusText; }
         /** @return 供路由允许列表筛选的原始响应头 */
