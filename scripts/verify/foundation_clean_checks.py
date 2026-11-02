@@ -342,7 +342,8 @@ class CleanBuildChecks:
         shutil.copytree(ROOT / "lisops-server", fixture / "lisops-server", ignore=shutil.ignore_patterns("target", ".git"))
         shutil.copytree(ROOT / "contracts", fixture / "contracts")
         (fixture / "lisops-server/lisops-api-gateway/src/main/java/io/lisops/apigateway/ApiGatewayApplication.java").unlink()
-        output = self.clean_maven(["-pl", "lisops-api-gateway", "-am", "-DskipTests", "package"],
+        # 负例已删除测试引用的入口类，须跳过测试编译，才能到达实际的打包入口门禁。
+        output = self.clean_maven(["-pl", "lisops-api-gateway", "-am", "-Dmaven.test.skip=true", "package"],
                                   directory=fixture / "lisops-server", expected=1, timeout=600)
         require("compiled entrypoint is required" in output, "MISSING_MAIN_CLASS_NOT_REJECTED_AT_PACKAGING")
         cases["missingMainClass"] = {"exitCode": 1, "reason": "COMPILED_ROLE_ENTRYPOINT_REQUIRED", "productionSourcesModified": False}
