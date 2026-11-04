@@ -12,6 +12,7 @@ import (
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/config"
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/connection"
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/evidence"
+	"github.com/lioyishiki/LisOps/lisops-agent/internal/execution"
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/identity"
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/metrics"
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/protocol"
@@ -19,7 +20,7 @@ import (
 )
 
 // Version 标识当前探针实现版本，供注册声明和部署核对使用。
-const Version = "0.5.0"
+const Version = "0.6.0"
 
 // Run 加载或注册探针身份并维持正式连接，退出时释放 HTTP 空闲连接。
 //
@@ -70,7 +71,12 @@ func NewClient(ctx context.Context, configuration config.Config, logger *slog.Lo
 		return nil, err
 	}
 	collection := &metrics.Runtime{Collector: metrics.NewCollector(configuration.Metrics), Spool: spool, HostID: configuration.HostID, AgentID: enrolled.AgentID, Logger: logger}
-	return &connection.Client{Endpoint: configuration.GatewayURL, HTTPClient: client, Identity: enrolled, Basic: basic, Logger: logger, HostID: configuration.HostID, Metrics: collection, Evidence: &evidence.Dispatcher{Sources: configuration.LogSources}}, nil
+	executor, err := execution.NewRuntime(execution.Directory(configuration.IdentityFile), execution.Binding{HostID: configuration.HostID, AgentID: enrolled.AgentID, RecoveryGeneration: enrolled.RecoveryGeneration})
+	if err != nil {
+		client.CloseIdleConnections()
+		return nil, err
+	}
+	return &connection.Client{Endpoint: configuration.GatewayURL, HTTPClient: client, Identity: enrolled, Basic: basic, Logger: logger, HostID: configuration.HostID, Metrics: collection, Evidence: &evidence.Dispatcher{Sources: configuration.LogSources}, Execution: executor}, nil
 }
 
 // enroll 优先使用受保护的已有身份；仅文件不存在时注册，避免无效身份触发重复注册。
@@ -107,5 +113,9 @@ func Basic() (protocol.BasicInfo, error) {
 	if err != nil || hostname == "" {
 		return protocol.BasicInfo{}, errors.New("HOSTNAME_UNAVAILABLE")
 	}
-	return protocol.BasicInfo{Platform: runtime.GOOS + "-" + runtime.GOARCH, Hostname: hostname, AgentVersion: Version, Capabilities: []string{"BASIC_INFO", "HEARTBEAT", "METRICS", "PROCESS_SNAPSHOT"}}, nil
+	capabilities := []string{"BASIC_INFO", "HEARTBEAT", "METRICS", "PROCESS_SNAPSHOT"}
+	if runtime.GOOS == "linux" {
+		capabilities = append(capabilities, "TASK_EXECUTION")
+	}
+	return protocol.BasicInfo{Platform: runtime.GOOS + "-" + runtime.GOARCH, Hostname: hostname, AgentVersion: Version, Capabilities: capabilities}, nil
 }

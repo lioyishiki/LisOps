@@ -11,6 +11,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/config"
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/evidence"
+	"github.com/lioyishiki/LisOps/lisops-agent/internal/execution"
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/identity"
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/metrics"
 	"github.com/lioyishiki/LisOps/lisops-agent/internal/protocol"
@@ -30,6 +31,7 @@ type Client struct {
 	HostID     string
 	Metrics    *metrics.Runtime
 	Evidence   *evidence.Dispatcher
+	Execution  *execution.Runtime
 }
 
 // Run 以正式十秒心跳周期运行探针，直至调用方取消。
@@ -48,7 +50,11 @@ func (client *Client) RunStress(ctx context.Context) error {
 }
 
 // runWithCollection 将离线采样和网络重连分开，持久化故障终止采集并返回明确错误。
-func (client *Client) runWithCollection(ctx context.Context, interval time.Duration) error {
+func (client *Client) runWithCollection(ctx context.Context, interval time.Duration) (runErr error) {
+	if client.Execution != nil {
+		client.Execution.Start(ctx)
+		defer func() { runErr = errors.Join(runErr, client.Execution.Close()) }()
+	}
 	if client.Metrics == nil {
 		return client.run(ctx, interval)
 	}

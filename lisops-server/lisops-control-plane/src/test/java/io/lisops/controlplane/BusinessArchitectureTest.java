@@ -13,7 +13,7 @@ import com.tngtech.archunit.lang.ArchRule;
 @AnalyzeClasses(packages = "io.lisops.controlplane", importOptions = ImportOption.DoNotIncludeTests.class)
 class BusinessArchitectureTest {
     private static final String[] BUSINESSES = {
-        "identity", "hosts", "registration", "agents", "metrics", "alerts", "evidence", "audit"
+        "identity", "hosts", "registration", "agents", "metrics", "alerts", "evidence", "audit", "task", "schedule"
     };
 
     /** HTTP 入口不直接访问持久化、事务实现或持久实体。 */

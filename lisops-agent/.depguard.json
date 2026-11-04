@@ -101,7 +101,8 @@
       "github.com/lioyishiki/LisOps/lisops-agent/internal/config$",
       "github.com/lioyishiki/LisOps/lisops-agent/internal/hostsource$",
       "github.com/lioyishiki/LisOps/lisops-agent/internal/protocol$",
-      "github.com/lioyishiki/LisOps/lisops-agent/internal/strictjson$"
+      "github.com/lioyishiki/LisOps/lisops-agent/internal/strictjson$",
+      "github.com/lioyishiki/LisOps/lisops-agent/internal/redaction$"
     ],
     "deny": {
       "github.com/lioyishiki/LisOps/lisops-agent/internal/": "按包职责依赖允许的下层合同；基础包不得反向依赖业务包。"
@@ -135,7 +136,8 @@
       "github.com/lioyishiki/LisOps/lisops-agent/internal/identity$",
       "github.com/lioyishiki/LisOps/lisops-agent/internal/metrics$",
       "github.com/lioyishiki/LisOps/lisops-agent/internal/protocol$",
-      "github.com/lioyishiki/LisOps/lisops-agent/internal/strictjson$"
+      "github.com/lioyishiki/LisOps/lisops-agent/internal/strictjson$",
+      "github.com/lioyishiki/LisOps/lisops-agent/internal/execution$"
     ],
     "deny": {
       "github.com/lioyishiki/LisOps/lisops-agent/internal/": "按包职责依赖允许的下层合同；基础包不得反向依赖业务包。"
@@ -154,7 +156,8 @@
       "github.com/lioyishiki/LisOps/lisops-agent/internal/identity$",
       "github.com/lioyishiki/LisOps/lisops-agent/internal/metrics$",
       "github.com/lioyishiki/LisOps/lisops-agent/internal/protocol$",
-      "github.com/lioyishiki/LisOps/lisops-agent/internal/registration$"
+      "github.com/lioyishiki/LisOps/lisops-agent/internal/registration$",
+      "github.com/lioyishiki/LisOps/lisops-agent/internal/execution$"
     ],
     "deny": {
       "github.com/lioyishiki/LisOps/lisops-agent/internal/": "按包职责依赖允许的下层合同；基础包不得反向依赖业务包。"
@@ -204,5 +207,45 @@
     "deny": {
       "github.com/lioyishiki/LisOps/lisops-agent/cmd/": "内部包不得反向依赖程序入口。"
     }
+  },
+  "redaction": {
+    "deny": {
+      "github.com/lioyishiki/LisOps/lisops-agent/internal/": "按包职责依赖允许的下层合同；基础包不得反向依赖业务包。"
+    },
+    "allow": [],
+    "listMode": "lax",
+    "files": [
+      "**/internal/redaction/*.go",
+      "!**/*_test.go"
+    ]
+  },
+  "runner": {
+    "deny": {
+      "github.com/lioyishiki/LisOps/lisops-agent/internal/": "按包职责依赖允许的下层合同；基础包不得反向依赖业务包。"
+    },
+    "allow": [
+      "github.com/lioyishiki/LisOps/lisops-agent/internal/redaction$"
+    ],
+    "listMode": "lax",
+    "files": [
+      "**/internal/runner/*.go",
+      "!**/*_test.go"
+    ]
+  },
+  "execution": {
+    "deny": {
+      "github.com/lioyishiki/LisOps/lisops-agent/internal/": "按包职责依赖允许的下层合同；基础包不得反向依赖业务包。"
+    },
+    "allow": [
+      "github.com/lioyishiki/LisOps/lisops-agent/internal/protocol$",
+      "github.com/lioyishiki/LisOps/lisops-agent/internal/runner$",
+      "github.com/lioyishiki/LisOps/lisops-agent/internal/securefile$",
+      "github.com/lioyishiki/LisOps/lisops-agent/internal/strictjson$"
+    ],
+    "listMode": "lax",
+    "files": [
+      "**/internal/execution/*.go",
+      "!**/*_test.go"
+    ]
   }
 }

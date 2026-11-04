@@ -1,0 +1,25 @@
+{
+  "protocolVersion": 1,
+  "messageId": "task-fixture-task_result",
+  "agentId": "9007199254740995",
+  "connectionEpoch": 1,
+  "sequence": 1,
+  "correlationId": "task-fixture-dispatch",
+  "type": "TASK_RESULT",
+  "sentAt": "2026-11-06T01:00:00Z",
+  "payload": {
+    "taskId": "9007199254740993",
+    "attempt": 1,
+    "commandHash": "182013c591712473963f2a46e1f8dbe1e7ee0470326961882360bbbf31005fad",
+    "status": "SUCCEEDED",
+    "exitCode": 0,
+    "startedAt": "2026-11-06T01:00:01Z",
+    "finishedAt": "2026-11-06T01:00:02Z",
+    "requiresManualReview": false,
+    "reason": "",
+    "truncated": false,
+    "outputChunks": 1,
+    "outputBytes": 6,
+    "outputHash": "533e1007b450ba293f5e2cb35b768cf963d0a74c6943558059086eda254939c2"
+  }
+}

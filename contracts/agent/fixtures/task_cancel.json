@@ -1,0 +1,15 @@
+{
+  "protocolVersion": 1,
+  "messageId": "task-fixture-task_cancel",
+  "agentId": "9007199254740995",
+  "connectionEpoch": 1,
+  "sequence": 1,
+  "correlationId": null,
+  "type": "TASK_CANCEL",
+  "sentAt": "2026-11-06T01:00:00Z",
+  "payload": {
+    "taskId": "9007199254740993",
+    "attempt": 1,
+    "commandHash": "182013c591712473963f2a46e1f8dbe1e7ee0470326961882360bbbf31005fad"
+  }
+}

@@ -24,6 +24,7 @@ type session struct {
 	summaryPending    *summaryFlight
 	evidenceResults   chan evidenceResult
 	evidenceBusy      bool
+	taskFlights       map[string]*taskFlight
 }
 
 // receivedFrame 在读取协程和会话循环之间传递解码信封、原始字节或固定失败原因。
@@ -142,6 +143,12 @@ func (session *session) accept(ctx context.Context, frame receivedFrame) error {
 		return session.acceptSummaryAck(envelope, *frame.summaryAck)
 	case "EVIDENCE_REQUEST":
 		return session.startEvidence(ctx, envelope)
+	case "TASK_DISPATCH":
+		return session.startExecution(ctx, envelope)
+	case "TASK_CANCEL":
+		return session.cancelExecution(ctx, envelope)
+	case "TASK_RESULT_ACK":
+		return session.acceptTaskResultAck(envelope)
 	default:
 		return errors.New("FRAME_REJECTED")
 	}
@@ -187,7 +194,7 @@ func (session *session) write(ctx context.Context, envelope protocol.Envelope) e
 		return errors.New("CONNECTION_WRITE_FAILED")
 	}
 	deadline := 5 * time.Second
-	if envelope.Type == "METRICS_BATCH" || envelope.Type == "METRICS_DISCARD" || envelope.Type == "EVIDENCE_RESPONSE" {
+	if envelope.Type == "METRICS_BATCH" || envelope.Type == "METRICS_DISCARD" || envelope.Type == "EVIDENCE_RESPONSE" || envelope.Type == "TASK_OUTPUT" || envelope.Type == "TASK_RESULT" || envelope.Type == "TASK_ACK" {
 		deadline = time.Second
 	}
 	writeContext, cancel := context.WithTimeout(ctx, deadline)

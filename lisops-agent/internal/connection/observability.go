@@ -44,6 +44,9 @@ func (session *session) maintainHeartbeat(ctx context.Context) error {
 
 // flushObservations 仅读取内存视图，串行发送有限批次且不等待采集或磁盘。
 func (session *session) flushObservations(ctx context.Context) error {
+	if err := session.flushTasks(ctx); err != nil {
+		return err
+	}
 	if session.client.Metrics == nil {
 		return nil
 	}

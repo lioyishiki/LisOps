@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.lisops.controlplane.task.mapper.TaskMapper">
+    <sql id="columns">id,host_id,owner_id,command_id,parameters::text,status,attempt,version,timeout_seconds,command_hash,
+        recovery_generation,deadline,requires_manual_review,review_reason,cancel_requested,execution_released,
+        created_at,updated_at,source_plan_id,source_plan_version,source_run_id,scheduled_at_utc,agent_id,
+        connection_epoch,output_hash,output_bytes,safe_retry,truncated,retry_of_task_id,retry_of_attempt</sql>
+    <select id="find" resultType="io.lisops.controlplane.task.dto.TaskRow">SELECT <include refid="columns"/> FROM tasks WHERE id=#{id}</select>
+    <select id="lock" resultType="io.lisops.controlplane.task.dto.TaskRow">SELECT <include refid="columns"/> FROM tasks WHERE id=#{id} FOR UPDATE</select>
+    <select id="idempotent" resultType="io.lisops.controlplane.task.dto.TaskRow">SELECT <include refid="columns"/> FROM tasks WHERE owner_id=#{owner} AND idempotency_key=#{key}</select>
+    <insert id="insert">
+        INSERT INTO tasks(id,host_id,owner_id,command_id,parameters,catalog_version,command_hash,safe_retry,timeout_seconds,
+            recovery_generation,idempotency_key,status,attempt,deadline,source_plan_id,source_plan_version,source_run_id,
+            scheduled_at_utc,retry_of_task_id,retry_of_attempt)
+        VALUES(#{row.id},#{row.hostId},#{row.ownerId},#{row.commandId},CAST(#{row.parameters} AS jsonb),1,#{row.commandHash},
+            #{row.safeRetry},#{row.timeoutSeconds},#{row.recoveryGeneration},#{key},#{row.status},#{row.attempt},#{row.deadline},
+            #{row.sourcePlanId},#{row.sourcePlanVersion},#{row.sourceRunId},#{row.scheduledAtUtc},#{row.retryOfTaskId},#{row.retryOfAttempt})
+        ON CONFLICT(owner_id,idempotency_key) DO NOTHING
+    </insert>
+    <update id="change">
+        UPDATE tasks SET version=version+1,updated_at=CURRENT_TIMESTAMP
+        <if test="changes.containsKey('status')">,status=#{changes.status}</if>
+        <if test="changes.containsKey('cancelRequested')">,cancel_requested=#{changes.cancelRequested}</if>
+        <if test="changes.containsKey('requiresManualReview')">,requires_manual_review=#{changes.requiresManualReview}</if>
+        <if test="changes.containsKey('reviewReason')">,review_reason=#{changes.reviewReason}</if>
+        <if test="changes.containsKey('executionReleased')">,execution_released=#{changes.executionReleased}</if>
+        <if test="changes.containsKey('agentId')">,agent_id=#{changes.agentId},connection_epoch=#{changes.connectionEpoch}</if>
+        <if test="changes.containsKey('startedAt')">,started_at=#{changes.startedAt}</if>
+        <if test="changes.containsKey('finishedAt')">,finished_at=#{changes.finishedAt}</if>
+        <if test="changes.containsKey('outputHash')">,output_hash=#{changes.outputHash}</if>
+        <if test="changes.containsKey('outputBytes')">,output_bytes=#{changes.outputBytes}</if>
+        <if test="changes.containsKey('truncated')">,truncated=#{changes.truncated}</if>
+        <if test="changes.containsKey('deadline')">,deadline=#{changes.deadline}</if>
+        WHERE id=#{row.id} AND version=#{row.version} AND status=#{row.status}
+    </update>
+    <insert id="event">INSERT INTO task_events(id,task_id,event_type,reason,actor_id,occurred_at)
+        VALUES(#{event.id},#{event.taskId},#{event.type},#{event.reason},#{event.actorId},#{event.occurredAt})</insert>
+    <select id="events" resultType="io.lisops.controlplane.task.dto.TaskDtos$Event">
+        SELECT id,task_id,event_type AS type,reason,actor_id,occurred_at FROM task_events WHERE task_id=#{id} ORDER BY id DESC LIMIT 500
+    </select>
+    <sql id="visible">host_id IN <foreach collection="hosts" item="id" open="(" separator="," close=")">#{id}</foreach>
+        <if test="host!=null">AND host_id=#{host}</if></sql>
+    <select id="page" resultType="io.lisops.controlplane.task.dto.TaskRow">SELECT <include refid="columns"/> FROM tasks WHERE <include refid="visible"/>
+        ORDER BY created_at DESC,id DESC OFFSET #{offset} LIMIT #{size}</select>
+    <select id="count" resultType="long">SELECT count(*) FROM tasks WHERE <include refid="visible"/></select>
+    <insert id="approval">INSERT INTO task_approvals(id,task_id,approver_id,command_hash,catalog_version,task_version,
+        recovery_generation,expires_at,consumed_at) VALUES(#{facts.id},#{facts.taskId},#{facts.approverId},#{facts.commandHash},
+        1,#{facts.version},#{facts.generation},#{facts.expiresAt},#{facts.now})</insert>
+    <insert id="outbox">INSERT INTO task_outbox(event_id,task_id,event_type,payload,recovery_generation)
+        VALUES(#{facts.eventId},#{facts.taskId},#{facts.type},#{facts.payload},#{facts.generation})</insert>
+    <select id="expired" resultType="io.lisops.contracts.EntityId">SELECT id FROM tasks WHERE deadline&lt;=#{now}
+        AND status NOT IN ('SUCCEEDED','FAILED','TIMED_OUT','CANCELLED') ORDER BY deadline LIMIT 100</select>
+    <select id="staleExecutions" resultType="io.lisops.contracts.EntityId">SELECT id FROM tasks
+        WHERE recovery_generation&lt;&gt;#{generation} AND NOT execution_released AND NOT requires_manual_review ORDER BY id LIMIT 100</select>
+    <select id="lockDispatchGuard" resultType="int">SELECT singleton_id FROM task_dispatch_guard WHERE singleton_id=1 FOR UPDATE</select>
+    <select id="occupied" resultType="int">SELECT count(*) FROM task_execution_slots</select>
+    <insert id="acquireSlot">INSERT INTO task_execution_slots(task_id,host_id,recovery_generation,attempt)
+        VALUES(#{task.id},#{task.hostId},#{task.recoveryGeneration},#{task.attempt}) ON CONFLICT DO NOTHING</insert>
+    <delete id="releaseSlot">DELETE FROM task_execution_slots WHERE task_id=#{id}</delete>
+    <select id="matchingEvent" resultType="int">SELECT count(*) FROM task_outbox WHERE event_id=#{event} AND task_id=#{task}</select>
+    <insert id="appendOutput">INSERT INTO task_outputs(task_id,attempt,sequence,stream,text_content,truncated)
+        VALUES(#{id},#{chunk.attempt},#{chunk.sequence},#{chunk.stream},#{chunk.text},#{chunk.truncated}) ON CONFLICT DO NOTHING</insert>
+    <select id="outputAt" resultType="io.lisops.controlplane.task.dto.TaskDtos$OutputChunk">SELECT attempt,sequence,stream,text_content AS text,truncated
+        FROM task_outputs WHERE task_id=#{id} AND attempt=#{attempt} AND sequence=#{sequence}</select>
+    <select id="output" resultType="io.lisops.controlplane.task.dto.TaskDtos$OutputChunk">SELECT attempt,sequence,stream,text_content AS text,truncated
+        FROM task_outputs WHERE task_id=#{id} AND attempt=#{attempt} AND sequence&gt;#{after} ORDER BY sequence LIMIT #{limit}</select>
+    <select id="resultHash" resultType="string">SELECT payload_hash FROM task_results WHERE task_id=#{id} AND attempt=#{attempt}</select>
+    <insert id="saveResult">INSERT INTO task_results(task_id,attempt,payload_hash,result_payload)
+        VALUES(#{id},#{attempt},#{hash},CAST(#{payload} AS jsonb)) ON CONFLICT DO NOTHING</insert>
+    <select id="approver" resultType="io.lisops.contracts.EntityId">SELECT approver_id FROM task_approvals
+        WHERE task_id=#{task.id} AND command_hash=#{task.commandHash} AND recovery_generation=#{task.recoveryGeneration}
+        AND catalog_version=1 AND expires_at&gt;CURRENT_TIMESTAMP AND consumed_at IS NOT NULL</select>
+</mapper>

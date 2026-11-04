@@ -1,0 +1,170 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.lisops.controlplane.schedule.mapper.ScheduleMapper">
+    <insert id="installTzdb">INSERT INTO schedule_runtime_metadata(singleton_id,tzdb_version) VALUES(1,#{version}) ON CONFLICT(singleton_id) DO NOTHING</insert>
+    <select id="clusterTzdb" resultType="java.lang.String">SELECT tzdb_version FROM schedule_runtime_metadata WHERE singleton_id=1</select>
+    <!-- 构造参数次序与不可变投影一致，雪花身份由已注册BIGINT处理器绑定。 -->
+    <resultMap id="plan" type="io.lisops.controlplane.schedule.dto.ScheduleRows$Plan">
+        <constructor>
+            <idArg column="id" javaType="io.lisops.contracts.EntityId"/>
+            <arg column="owner_id" javaType="io.lisops.contracts.EntityId"/>
+            <arg column="configuration" javaType="java.lang.String"/>
+            <arg column="version" javaType="_long"/>
+            <arg column="plan_hash" javaType="java.lang.String"/>
+            <arg column="catalog_version" javaType="_int"/>
+            <arg column="command_hash" javaType="java.lang.String"/>
+            <arg column="recovery_generation" javaType="java.lang.String"/>
+            <arg column="enabled" javaType="_boolean"/>
+            <arg column="next_fire_at" javaType="java.time.Instant"/>
+            <arg column="blocked_reason" javaType="java.lang.String"/>
+            <arg column="lease_owner" javaType="java.lang.String"/>
+            <arg column="lease_until" javaType="java.time.Instant"/>
+            <arg column="fencing_token" javaType="_long"/>
+            <arg column="created_at" javaType="java.time.Instant"/>
+            <arg column="updated_at" javaType="java.time.Instant"/>
+        </constructor>
+    </resultMap>
+    <resultMap id="approval" type="io.lisops.controlplane.schedule.dto.ScheduleRows$Approval">
+        <constructor>
+            <idArg column="id" javaType="io.lisops.contracts.EntityId"/>
+            <arg column="plan_id" javaType="io.lisops.contracts.EntityId"/>
+            <arg column="plan_version" javaType="_long"/>
+            <arg column="plan_hash" javaType="java.lang.String"/>
+            <arg column="policy" javaType="java.lang.String"/>
+            <arg column="approved_by" javaType="io.lisops.contracts.EntityId"/>
+            <arg column="recovery_generation" javaType="java.lang.String"/>
+            <arg column="window_start" javaType="java.time.Instant"/>
+            <arg column="window_end" javaType="java.time.Instant"/>
+            <arg column="expires_at" javaType="java.time.Instant"/>
+            <arg column="scheduled_at_utc" javaType="java.time.Instant"/>
+            <arg column="consumed_at" javaType="java.time.Instant"/>
+            <arg column="revoked_at" javaType="java.time.Instant"/>
+        </constructor>
+    </resultMap>
+    <resultMap id="run" type="io.lisops.controlplane.schedule.dto.ScheduleRows$Run">
+        <constructor>
+            <idArg column="id" javaType="io.lisops.contracts.EntityId"/>
+            <arg column="plan_id" javaType="io.lisops.contracts.EntityId"/>
+            <arg column="plan_version" javaType="_long"/>
+            <arg column="host_id" javaType="io.lisops.contracts.EntityId"/>
+            <arg column="scheduled_at_utc" javaType="java.time.Instant"/>
+            <arg column="actual_at" javaType="java.time.Instant"/>
+            <arg column="outcome" javaType="java.lang.String"/>
+            <arg column="reason" javaType="java.lang.String"/>
+            <arg column="task_id" javaType="io.lisops.contracts.EntityId"/>
+            <arg column="skipped_count" javaType="_long"/>
+            <arg column="plan_hash" javaType="java.lang.String"/>
+            <arg column="recovery_generation" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+    <resultMap id="active" type="io.lisops.controlplane.schedule.dto.ScheduleRows$Active">
+        <constructor>
+            <idArg column="plan_id" javaType="io.lisops.contracts.EntityId"/>
+            <arg column="host_id" javaType="io.lisops.contracts.EntityId"/>
+            <arg column="run_id" javaType="io.lisops.contracts.EntityId"/>
+            <arg column="task_id" javaType="io.lisops.contracts.EntityId"/>
+        </constructor>
+    </resultMap>
+    <select id="visible" resultMap="plan">
+        SELECT * FROM schedule_plan p WHERE p.deleted_at IS NULL AND NOT EXISTS
+        (SELECT 1 FROM jsonb_array_elements_text(p.configuration->'hostIds') h(id) WHERE h.id::bigint NOT IN
+        <foreach collection="hosts" item="host" open="(" separator="," close=")">#{host}</foreach>)
+        ORDER BY p.created_at DESC,p.id LIMIT 1000
+    </select>
+    <select id="lock" resultMap="plan">SELECT * FROM schedule_plan WHERE id=#{id} AND deleted_at IS NULL FOR UPDATE</select>
+    <select id="find" resultMap="plan">SELECT * FROM schedule_plan WHERE id=#{id}</select>
+    <insert id="insert">
+        INSERT INTO schedule_plan(id,owner_id,configuration,version,plan_hash,catalog_version,command_hash,recovery_generation,next_fire_at)
+        VALUES(#{id},#{ownerId},#{configuration}::jsonb,0,#{planHash},#{catalogVersion},#{commandHash},#{generation},#{nextFireAt})
+    </insert>
+    <update id="update">
+        UPDATE schedule_plan SET configuration=#{configuration}::jsonb,version=version+1,plan_hash=#{planHash},
+        catalog_version=#{catalogVersion},command_hash=#{commandHash},enabled=false,next_fire_at=#{nextFireAt},lease_owner=NULL,lease_until=NULL,fencing_token=fencing_token+1,
+        blocked_reason=NULL,updated_at=CURRENT_TIMESTAMP
+        WHERE id=#{id} AND owner_id=#{ownerId} AND version=#{version} AND recovery_generation=#{generation} AND deleted_at IS NULL
+    </update>
+    <insert id="revision">
+        INSERT INTO schedule_plan_revision(plan_id,plan_version,configuration,plan_hash,catalog_version,command_hash,recovery_generation)
+        SELECT id,version,configuration,plan_hash,catalog_version,command_hash,recovery_generation FROM schedule_plan WHERE id=#{id}
+    </insert>
+    <update id="enabled">
+        UPDATE schedule_plan SET enabled=#{request.enabled},next_fire_at=#{next},lease_owner=NULL,lease_until=NULL,fencing_token=fencing_token+1,
+        blocked_reason=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=#{id} AND version=#{request.version} AND deleted_at IS NULL
+    </update>
+    <update id="delete">
+        UPDATE schedule_plan SET enabled=false,deleted_at=CURRENT_TIMESTAMP,lease_owner=NULL,lease_until=NULL,
+        fencing_token=fencing_token+1,updated_at=CURRENT_TIMESTAMP WHERE id=#{id} AND version=#{version} AND deleted_at IS NULL
+    </update>
+    <update id="revoke">UPDATE schedule_approval SET revoked_at=CURRENT_TIMESTAMP WHERE plan_id=#{id} AND revoked_at IS NULL</update>
+    <insert id="approve">
+        INSERT INTO schedule_approval(id,plan_id,plan_version,plan_hash,policy,approved_by,recovery_generation,
+        window_start,window_end,expires_at,scheduled_at_utc)
+        VALUES(#{id},#{planId},#{planVersion},#{planHash},#{policy},#{approvedBy},#{generation},
+        #{windowStart},#{windowEnd},#{expiresAt},#{scheduledAtUtc})
+    </insert>
+    <select id="approvals" resultMap="approval">SELECT * FROM schedule_approval WHERE plan_id=#{id} ORDER BY id DESC LIMIT 100</select>
+    <select id="approval" resultMap="approval">
+        SELECT * FROM schedule_approval WHERE plan_id=#{plan.id} AND plan_version=#{plan.version}
+        AND plan_hash=#{plan.planHash} AND recovery_generation=#{plan.recoveryGeneration}
+        AND revoked_at IS NULL AND consumed_at IS NULL AND expires_at &gt; CURRENT_TIMESTAMP
+        AND window_start &lt;= #{scheduled} AND window_end &gt; #{scheduled}
+        AND (policy='FIXED_PLAN_WINDOW' OR scheduled_at_utc=#{scheduled})
+        ORDER BY expires_at,id LIMIT 1 FOR UPDATE
+    </select>
+    <update id="consume">UPDATE schedule_approval SET consumed_at=CURRENT_TIMESTAMP WHERE id=#{id} AND consumed_at IS NULL AND revoked_at IS NULL</update>
+    <!-- 唯一恢复权威只来自调用方；数据库内旧标记不能给旧意图换代。 -->
+    <select id="claim" resultMap="plan" flushCache="true" useCache="false" affectData="true">
+        WITH due AS (SELECT id FROM schedule_plan WHERE enabled AND deleted_at IS NULL AND recovery_generation=#{generation}
+            AND next_fire_at &lt;= CURRENT_TIMESTAMP AND (lease_until IS NULL OR lease_until &lt;= CURRENT_TIMESTAMP)
+            ORDER BY next_fire_at,id LIMIT #{limit} FOR UPDATE SKIP LOCKED)
+        UPDATE schedule_plan p SET lease_owner=#{leaseOwner},lease_until=CURRENT_TIMESTAMP+INTERVAL '30 seconds',
+            fencing_token=fencing_token+1 FROM due WHERE p.id=due.id RETURNING p.*
+    </select>
+    <select id="lockLease" resultMap="plan">
+        SELECT * FROM schedule_plan WHERE id=#{planId} AND version=#{version} AND recovery_generation=#{generation}
+        AND enabled AND deleted_at IS NULL AND lease_owner=#{leaseOwner} AND fencing_token=#{fencingToken}
+        AND lease_until &gt; CURRENT_TIMESTAMP FOR UPDATE
+    </select>
+    <update id="advance">
+        UPDATE schedule_plan SET next_fire_at=#{next},blocked_reason=#{reason},lease_owner=NULL,lease_until=NULL,
+            updated_at=CURRENT_TIMESTAMP WHERE id=#{lease.planId} AND version=#{lease.version}
+            AND recovery_generation=#{lease.generation} AND enabled AND deleted_at IS NULL
+            AND lease_owner=#{lease.leaseOwner} AND fencing_token=#{lease.fencingToken} AND lease_until &gt; CURRENT_TIMESTAMP
+    </update>
+    <update id="isolate">
+        UPDATE schedule_plan SET enabled=false,blocked_reason='RECOVERY_GENERATION_MISMATCH',
+        lease_owner=NULL,lease_until=NULL,fencing_token=fencing_token+1,updated_at=CURRENT_TIMESTAMP
+        WHERE id IN(SELECT id FROM schedule_plan WHERE enabled AND recovery_generation &lt;&gt; #{generation}
+            ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED)
+    </update>
+    <update id="quarantine">
+        UPDATE schedule_plan SET enabled=false,blocked_reason=#{reason},lease_owner=NULL,lease_until=NULL,
+        fencing_token=fencing_token+1,updated_at=CURRENT_TIMESTAMP WHERE id=#{lease.planId} AND version=#{lease.version}
+        AND recovery_generation=#{lease.generation} AND lease_owner=#{lease.leaseOwner}
+        AND fencing_token=#{lease.fencingToken} AND lease_until &gt; CURRENT_TIMESTAMP
+    </update>
+    <select id="activeBatch" resultMap="active">
+        SELECT a.* FROM schedule_active_run a JOIN schedule_plan p ON p.id=a.plan_id
+        WHERE p.recovery_generation=#{generation} ORDER BY a.created_at,a.plan_id,a.host_id LIMIT 100 FOR UPDATE OF a SKIP LOCKED
+    </select>
+    <insert id="run">
+        INSERT INTO scheduled_run(id,plan_id,plan_version,host_id,scheduled_at_utc,actual_at,outcome,reason,
+            task_id,skipped_count,plan_hash,recovery_generation)
+        VALUES(#{id},#{planId},#{planVersion},#{hostId},#{scheduledAtUtc},#{actualAt},#{outcome},#{reason},
+            #{taskId},#{skippedCount},#{planHash},#{recoveryGeneration})
+        ON CONFLICT(plan_id,scheduled_at_utc,host_id) DO NOTHING
+    </insert>
+    <update id="attachTask">UPDATE scheduled_run SET task_id=#{taskId},approval_id=#{approvalId} WHERE id=#{runId} AND task_id IS NULL AND approval_id IS NULL AND outcome='CREATED'</update>
+    <select id="findRun" resultMap="run">SELECT * FROM scheduled_run WHERE id=#{id}</select>
+    <select id="approvalForRun" resultMap="approval">
+        SELECT a.* FROM scheduled_run r JOIN schedule_approval a ON a.id=r.approval_id WHERE r.id=#{id}
+    </select>
+    <insert id="reserve">
+        INSERT INTO schedule_active_run(plan_id,host_id,run_id,task_id) VALUES(#{planId},#{hostId},#{runId},#{taskId})
+        ON CONFLICT(plan_id,host_id) DO NOTHING
+    </insert>
+    <select id="active" resultMap="active">SELECT * FROM schedule_active_run WHERE plan_id=#{planId} AND host_id=#{hostId} FOR UPDATE</select>
+    <delete id="release">DELETE FROM schedule_active_run WHERE plan_id=#{planId} AND host_id=#{hostId} AND run_id=#{runId} AND task_id=#{taskId}</delete>
+    <select id="runs" resultMap="run">SELECT * FROM scheduled_run WHERE plan_id=#{id} ORDER BY scheduled_at_utc DESC,host_id LIMIT #{size} OFFSET #{offset}</select>
+    <select id="countRuns" resultType="long">SELECT count(*) FROM scheduled_run WHERE plan_id=#{id}</select>
+</mapper>

@@ -57,7 +57,7 @@ onMounted(() => execute(restoreSession));
           {{ section.label }}
         </el-button>
       </nav>
-      <div class="sidebar-note">资产、指标与告警<br />受控只读诊断</div>
+      <div class="sidebar-note">资产、指标与告警<br />受控任务与定时巡检</div>
     </aside>
     <div class="workspace-body">
       <header class="topbar">

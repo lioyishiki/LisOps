@@ -60,7 +60,8 @@ before(async () => {
     './views/AgentsView.vue': { default: agents }, './views/HostsView.vue': unusedView,
     './views/AuditView.vue': unusedView, './views/GroupsView.vue': unusedView,
     './views/IdentityView.vue': unusedView, './views/MetricsView.vue': unusedView,
-    './views/AlertsView.vue': unusedView, './views/EvidenceView.vue': unusedView
+    './views/AlertsView.vue': unusedView, './views/EvidenceView.vue': unusedView,
+    './views/tasks/TasksView.vue': unusedView, './views/schedules/SchedulePlans.vue': unusedView
   };
   new Function('require', 'module', 'exports', routesCode)((specifier) => {
     assert.ok(specifier in routeImports, `Unexpected router import: ${specifier}`);
@@ -238,5 +239,14 @@ test('router preserves direct links and history while enforcing current permissi
   assert.equal(router.currentRoute.value.name, 'hosts');
   identity.session.value = { permissions: [] };
   await router.push('/audit');
+  assert.equal(router.currentRoute.value.name, 'empty');
+  identity.session.value = { permissions: ['task:read'] };
+  await router.push('/tasks?taskId=903556840850362368');
+  assert.equal(router.currentRoute.value.name, 'tasks');
+  assert.equal(router.currentRoute.value.query.taskId, '903556840850362368');
+  await router.push('/schedules');
+  assert.equal(router.currentRoute.value.name, 'schedules');
+  identity.session.value = { permissions: [] };
+  await router.push('/tasks');
   assert.equal(router.currentRoute.value.name, 'empty');
 });

@@ -140,7 +140,8 @@ class AgentConnectionsTest {
      * @return 使用独立指标表和模拟依赖的连接管理夹具，调用方负责关闭
      */
     private static AgentConnections connections(AgentControlClient control, RouteLeaseRepository routes) {
-        return new AgentConnections(control, routes, new ObjectMapper(), new GatewayMetrics(new SimpleMeterRegistry()));
+        return new AgentConnections(control, routes, new ObjectMapper(), new GatewayMetrics(new SimpleMeterRegistry()),
+                mock(io.lisops.agentgateway.task.TaskReportRelay.class));
     }
     /**
      * 生成指定代次和独立连接标识的已认证上下文。
