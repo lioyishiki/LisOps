@@ -31,6 +31,7 @@ public class GatewayRoutesConfiguration {
                 "/api/v1/host-groups", "/api/v1/host-groups/**", "/api/v1/audit-events", "/api/v1/audit-events/**",
                 "/api/v1/agents", "/api/v1/agents/**", "/api/v1/metrics", "/api/v1/metrics/**",
                 "/api/v1/alert-rules", "/api/v1/alert-rules/**", "/api/v1/alerts", "/api/v1/alerts/**",
+                "/api/v1/tasks", "/api/v1/tasks/**", "/api/v1/schedules", "/api/v1/schedules/**",
                 "/api/v1/notifications", "/api/v1/notifications/**", "/api/v1/evidence", "/api/v1/evidence/**")
                 .uri(controlService(runtime, security))).build();
     }

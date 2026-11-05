@@ -9,7 +9,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /** 封装收件箱提交与租约访问，消费者只能在提交返回后确认消息。 */
 @Repository
-public final class TaskInboxRepository {
+public class TaskInboxRepository {
     private final TaskInboxMapper mapper;
     private final TransactionTemplate transactions;
 
