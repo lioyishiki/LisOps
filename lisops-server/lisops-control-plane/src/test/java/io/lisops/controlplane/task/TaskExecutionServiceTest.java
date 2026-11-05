@@ -5,6 +5,8 @@ import io.lisops.contracts.EntityId;
 import io.lisops.contracts.task.TaskStatus;
 import io.lisops.contracts.task.TaskTransportTypes;
 import io.lisops.controlplane.agents.service.TaskAgentAccess;
+import io.lisops.controlplane.audit.service.AuditWriter;
+import io.lisops.controlplane.task.dto.TaskExecutionPayloads;
 import io.lisops.controlplane.task.dto.TaskRow;
 import io.lisops.controlplane.task.repository.TaskRepository;
 import io.lisops.controlplane.task.service.TaskIntentService;
@@ -17,6 +19,7 @@ import io.lisops.foundation.http.StrictRequestJson;
 import io.lisops.foundation.http.ApiException;
 import io.lisops.foundation.security.SecuritySecrets;
 import jakarta.validation.Validation;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -25,7 +28,10 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.http.HttpStatus;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -36,16 +42,19 @@ class TaskExecutionServiceTest {
     private final TaskAgentAccess agents=mock(TaskAgentAccess.class);
     private final TaskRecoveryGuard recovery=mock(TaskRecoveryGuard.class);
     private final TaskIntentService intents=mock(TaskIntentService.class);
+    private final AuditWriter audit=mock(AuditWriter.class);
     private final EntityId id=new EntityId(100), host=new EntityId(200), agent=new EntityId(300),owner=new EntityId(400);
     private final Instant now=Instant.parse("2026-11-04T01:00:00Z");
     private final String commandHash=SecuritySecrets.sha256("id\n1\n");
     private TaskExecutionServiceImpl execution;
+    private StrictRequestJson json;
     private TaskRow row;
     /** 使用真实Jackson严格解码，只替换数据库与外部身份依赖。 */
     @BeforeEach void setUp() throws Exception {
         var mapper=new ObjectMapper().findAndRegisterModules().registerModule(new EntityIdJsonModule());
         var validator=Validation.buildDefaultValidatorFactory().getValidator();
-        execution=new TaskExecutionServiceImpl(tasks,recovery,agents,intents,new TaskCommandPolicy(),new StrictRequestJson(mapper,validator),Clock.fixed(now,ZoneOffset.UTC),mock(TaskSourceAuthorization.class));
+        json=new StrictRequestJson(mapper,validator);
+        execution=new TaskExecutionServiceImpl(tasks,recovery,agents,intents,new TaskCommandPolicy(),json,Clock.fixed(now,ZoneOffset.UTC),mock(TaskSourceAuthorization.class),audit);
         row=row(TaskStatus.RUNNING);
         when(tasks.lock(id)).thenAnswer(call->row);
         when(tasks.encode(any())).thenAnswer(call->mapper.writeValueAsString(call.getArgument(0)));
@@ -104,6 +113,51 @@ class TaskExecutionServiceTest {
         assertThatThrownBy(()->execution.report(report(result("FAILED",false)))).isInstanceOf(ApiException.class);
         verify(tasks,never()).releaseSlot(any());verify(tasks,never()).change(any(),any());
     }
+    /** 已认证同次执行的终态冲突必须留独立拒绝审计，不能写入任意载荷正文或覆盖原结果。 */
+    @Test void conflictingFinalResultRecordsBoundedAuditWithoutChangingOriginalResult() {
+        row=row(TaskStatus.SUCCEEDED,false,SecuritySecrets.sha256(""));
+        String persistedHash=resultHash(result("SUCCEEDED",false));when(tasks.resultHash(id,1)).thenReturn(persistedHash);
+        var conflicting=result("FAILED",false);conflicting.put("exitCode",1);
+        conflicting.put("reason","token=synthetic-sensitive-reason");
+        assertThatThrownBy(()->execution.report(report(conflicting))).isInstanceOfSatisfying(ApiException.class,failure->{
+            assertThat(failure.code()).isEqualTo("TASK_VERSION_CONFLICT");assertThat(failure.status()).isEqualTo(HttpStatus.CONFLICT);
+        });
+        verify(audit).denied("agent:"+agent,"task:result:conflict","task:"+id+"/attempt:1","DENIED");
+        verifyNoMoreInteractions(audit);
+        verify(tasks,never()).saveResult(any(),anyInt(),anyString(),anyString());
+        verify(tasks,never()).change(any(),any());verify(tasks,never()).event(any(),anyString(),anyString(),any());
+        verify(tasks,never()).releaseSlot(any());
+    }
+    /** 相同最终结果重放只返回原摘要确认，不能把网络重试记为冲突或重复修改聚合。 */
+    @Test void identicalFinalResultIsAcknowledgedWithoutNewAuditOrMutation() {
+        row=row(TaskStatus.SUCCEEDED,false,SecuritySecrets.sha256(""));
+        var payload=result("SUCCEEDED",false);String persistedHash=resultHash(payload);when(tasks.resultHash(id,1)).thenReturn(persistedHash);
+        for(int replay=0;replay<3;replay++) {
+            var response=execution.report(report(payload));
+            assertThat(response.accepted()).isTrue();assertThat(response.resultAck()).isNotNull();
+            assertThat(response.resultAck().outputHash()).isEqualTo(row.outputHash());
+        }
+        verifyNoInteractions(audit);verify(tasks,never()).change(any(),any());
+        verify(tasks,never()).saveResult(any(),anyInt(),anyString(),anyString());verify(tasks,never()).releaseSlot(any());
+    }
+    /** 身份失效必须在读取任务前拒绝，不能误记为已认证同次执行的结果冲突。 */
+    @Test void invalidCurrentConnectionCannotBeRecordedAsAResultConflict() {
+        when(agents.currentReport(any())).thenReturn(false);
+        assertThatThrownBy(()->execution.report(report(result("FAILED",false)))).isInstanceOfSatisfying(ApiException.class,
+                failure->assertThat(failure.code()).isEqualTo("TASK_AGENT_INVALID"));
+        verify(tasks,never()).lock(any());verifyNoInteractions(audit);
+    }
+    /** 旧attempt、不同命令摘要和落后连接代次属于执行绑定冲突，不得冒充最终结果冲突。 */
+    @ParameterizedTest @ValueSource(strings={"attempt","commandHash","connectionEpoch"})
+    void wrongExecutionBindingCannotBeRecordedAsResultConflict(String mismatch) {
+        row=row(TaskStatus.SUCCEEDED,false,SecuritySecrets.sha256(""),"connectionEpoch".equals(mismatch)?2:1);
+        var payload=result("FAILED",false);
+        if("attempt".equals(mismatch))payload.put("attempt",2);
+        if("commandHash".equals(mismatch))payload.put("commandHash","f".repeat(64));
+        assertThatThrownBy(()->execution.report(report(payload))).isInstanceOfSatisfying(ApiException.class,
+                failure->assertThat(failure.code()).isEqualTo("TASK_VERSION_CONFLICT"));
+        verify(tasks,never()).resultHash(any(),anyInt());verifyNoInteractions(audit);
+    }
     /** 最终块数未齐全时不确认结果，Agent必须继续保留和重放账本。 */
     @Test void missingOutputCannotAcknowledgeFinalResult() {
         var payload=result("SUCCEEDED",false);payload.put("outputChunks",1);
@@ -128,8 +182,17 @@ class TaskExecutionServiceTest {
     }
     /** 为当前未知与已持久最终摘要分别构造边界快照。 */
     private TaskRow row(TaskStatus status,boolean requiresReview,String outputHash) {
+        return row(status,requiresReview,outputHash,1);
+    }
+    /** 允许明确构造落后连接代次，不通过非法零epoch伪造边界。 */
+    private TaskRow row(TaskStatus status,boolean requiresReview,String outputHash,long connectionEpoch) {
         return new TaskRow(id,host,owner,"id","{\"args\":[]}",status,1,4,30,commandHash,"generation",now.plusSeconds(30),
-                requiresReview,"UNKNOWN",false,false,now,now,null,null,null,null,agent,1L,outputHash,0,true,false,null,null);
+                requiresReview,"UNKNOWN",false,false,now,now,null,null,null,null,agent,connectionEpoch,outputHash,0,true,false,null,null);
+    }
+    /** 与生产严格解码使用相同的具体载荷类型，避免手工拼接摘要掩盖重放差异。 */
+    private String resultHash(Map<String,Object> payload) {
+        var decoded=json.read(tasks.encode(payload).getBytes(StandardCharsets.UTF_8),TaskExecutionPayloads.Result.class);
+        return SecuritySecrets.sha256(tasks.encode(decoded));
     }
     /** 构造完整且有界的最终载荷。 */
     private Map<String,Object> result(String status,boolean unknown) {

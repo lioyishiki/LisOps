@@ -4,6 +4,7 @@ import io.lisops.contracts.EntityId;
 import io.lisops.contracts.task.TaskStatus;
 import io.lisops.contracts.task.TaskTransportTypes;
 import io.lisops.controlplane.agents.service.TaskAgentAccess;
+import io.lisops.controlplane.audit.service.AuditWriter;
 import io.lisops.controlplane.task.dto.TaskExecutionPayloads;
 import io.lisops.controlplane.task.dto.TaskDtos;
 import io.lisops.controlplane.task.dto.TaskRow;
@@ -37,11 +38,25 @@ public class TaskExecutionServiceImpl implements TaskExecutionService {
     private final StrictRequestJson json;
     private final Clock clock;
     private final TaskSourceAuthorization sources;
-    /** 注入执行事务所需的业务权威，不在此实现第二套网络或消息设施。 */
+    private final AuditWriter audit;
+    /**
+     * 注入执行事务所需的业务权威，沿用显式构造注入而不引入无职责的参数聚合；拆分执行用例时再收敛依赖。
+     *
+     * @param tasks 任务持久化及行锁权威
+     * @param recovery 当前恢复代际的执行闸门
+     * @param agents 已认证探针连接的身份权威
+     * @param intents 任务所有者和审批者的授权合同
+     * @param commands 允许执行的命令及参数策略
+     * @param json 严格载荷解析与验证入口
+     * @param clock 执行截止时间使用的统一时钟
+     * @param sources 定时任务来源的派发授权合同
+     * @param audit 使用独立事务保留拒绝证据的现有审计合同
+     */
     public TaskExecutionServiceImpl(TaskRepository tasks,TaskRecoveryGuard recovery,TaskAgentAccess agents,
-                                    TaskIntentService intents,TaskCommandPolicy commands,StrictRequestJson json,Clock clock,TaskSourceAuthorization sources) {
+                                    TaskIntentService intents,TaskCommandPolicy commands,StrictRequestJson json,Clock clock,TaskSourceAuthorization sources,AuditWriter audit) {
         this.tasks=tasks;this.recovery=recovery;this.agents=agents;this.intents=intents;this.commands=commands;this.json=json;this.clock=clock;
         this.sources=sources;
+        this.audit=audit;
     }
     /** 在任务行锁及全局预算锁下核验派发权，重投不增加执行序号。 {@inheritDoc} */
     @Override @Transactional public TaskTransportTypes.ClaimResponse claim(TaskTransportTypes.ClaimRequest request) {
@@ -134,7 +149,11 @@ public class TaskExecutionServiceImpl implements TaskExecutionService {
         if(!outputMatches(row,result))return new TaskTransportTypes.ReportResponse(false,null,"OUTPUT_INCOMPLETE");
         if(row.outputHash()!=null) {
             String digest=SecuritySecrets.sha256(tasks.encode(result));
-            if(!row.outputHash().equals(result.outputHash())||!digest.equals(tasks.resultHash(row.id(),row.attempt())))throw TaskRepository.conflict();
+            if(!row.outputHash().equals(result.outputHash())||!digest.equals(tasks.resultHash(row.id(),row.attempt()))) {
+                // 拒绝会回滚当前任务事务，必须通过独立审计事务保留证据；仅记录可信标识，不保存载荷正文。
+                audit.denied("agent:"+report.agentId(),"task:result:conflict","task:"+row.id()+"/attempt:"+row.attempt(),"DENIED");
+                throw TaskRepository.conflict();
+            }
             return finalAck(row,result.outputHash());
         }
         if(row.status()==TaskStatus.DISPATCHED&&result.status()==TaskStatus.SUCCEEDED) {
