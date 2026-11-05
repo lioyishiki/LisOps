@@ -5905,7 +5905,7 @@
           },
           "capabilities": {
             "type": "array",
-            "maxItems": 5,
+            "maxItems": 6,
             "uniqueItems": true,
             "items": {
               "type": "string",
@@ -5914,7 +5914,8 @@
                 "HEARTBEAT",
                 "METRICS",
                 "PROCESS_SNAPSHOT",
-                "LOG_WINDOW"
+                "LOG_WINDOW",
+                "TASK_EXECUTION"
               ]
             }
           },
@@ -6072,7 +6073,7 @@
           },
           "capabilities": {
             "type": "array",
-            "maxItems": 5,
+            "maxItems": 6,
             "uniqueItems": true,
             "items": {
               "type": "string",
@@ -6081,7 +6082,8 @@
                 "HEARTBEAT",
                 "METRICS",
                 "PROCESS_SNAPSHOT",
-                "LOG_WINDOW"
+                "LOG_WINDOW",
+                "TASK_EXECUTION"
               ]
             }
           }
