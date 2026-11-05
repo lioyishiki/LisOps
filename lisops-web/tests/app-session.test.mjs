@@ -7,6 +7,8 @@ import { compileScript, parse } from '@vue/compiler-sfc';
 import ts from 'typescript';
 import * as vue from 'vue';
 import * as vueRouter from 'vue-router';
+import * as officialIcons from '@element-plus/icons-vue';
+import * as vueUse from '@vueuse/core';
 import { createServer } from 'vite';
 
 let compiler;
@@ -41,6 +43,9 @@ before(async () => {
   const operation = await compiler.ssrLoadModule('/src/composables/operation.ts');
   const session = { useSession: () => identity };
   const feedback = await component('../src/components/OperationFeedback.vue', { vue, '../api/client': client }, true);
+  const workspaceNavigation = await component('../src/components/WorkspaceNavigation.vue', {
+    vue, '@element-plus/icons-vue': officialIcons
+  }, true);
   const shared = { vue, '../api/client': client, '../composables/operation': operation, '../composables/session': session, '../components/OperationFeedback.vue': { default: feedback }, '../components/ValidatedForm.vue': {} };
   const login = await component('../src/views/LoginView.vue', shared);
   const agents = await component('../src/views/AgentsView.vue', {
@@ -70,8 +75,10 @@ before(async () => {
   applicationRoutes = routesModule.exports;
   application = await component('../src/App.vue', {
     vue, 'vue-router': vueRouter, './router': applicationRoutes,
+    '@element-plus/icons-vue': officialIcons, '@vueuse/core': vueUse,
     './composables/operation': operation, './composables/session': session,
     './components/OperationFeedback.vue': { default: feedback },
+    './components/WorkspaceNavigation.vue': { default: workspaceNavigation },
     './views/LoginView.vue': { default: login }
   }, true);
 });
@@ -130,7 +137,9 @@ async function mountApplication() {
   await router.push('/');
   app.use(router);
   // 宿主没有 DOM；按钮替身仅呈现真实外壳插槽与点击事件，路由及业务脚本保持正式实现。
-  app.component('ElButton', { setup: (_, { attrs, slots }) => () => vue.h('button', attrs, slots.default?.().map((node) => node.children).join('')) });
+  app.component('ElButton', { setup: (_, { attrs, slots }) => () => vue.h('button', attrs, slots.default?.()) });
+  app.component('ElIcon', { setup: (_, { slots }) => () => vue.h('span', slots.default?.()) });
+  app.component('ElDrawer', { props: ['modelValue'], setup: (props, { slots }) => () => props.modelValue ? vue.h('aside', slots.default?.()) : null });
   app.mount({ children: [] });
   return app;
 }
@@ -144,6 +153,16 @@ function* renderedNodes(node = mounted._instance.subTree) {
       if (typeof child === 'object' && child !== null) yield* renderedNodes(child);
     }
   }
+}
+
+/** 提取按钮实际插槽中的文字，使图标及标签嵌套不影响可见动作的定位。 */
+function renderedText(node) {
+  if (node.type === vue.Comment) return '';
+  if (node.component) return renderedText(node.component.subTree);
+  if (typeof node.children === 'string') return node.children;
+  return Array.isArray(node.children)
+    ? node.children.filter((child) => typeof child === 'object' && child !== null).map(renderedText).join('')
+    : '';
 }
 
 /** 提取真实模板渲染的告警节点，避免只断言内部状态。 */
@@ -165,7 +184,7 @@ async function loginAndRefreshAgents() {
   login.submitLogin();
   await settle();
   assert.equal(identity.session.value?.username, 'synthetic-user');
-  const navigation = [...renderedNodes()].find((node) => node.type === 'button' && typeof node.children === 'string' && node.children.trim() === '探针连接');
+  const navigation = [...renderedNodes()].find((node) => node.type === 'button' && renderedText(node).trim() === '探针连接');
   navigation.props.onClick();
   await settle();
   const agents = [...renderedNodes()].find((node) => node.component?.type.__name === 'AgentsView').component.setupState;
@@ -210,7 +229,7 @@ test('a new identity refresh failure remains visible after a successful agent re
   mounted = await mountApplication();
   await settle();
   const agents = await loginAndRefreshAgents();
-  const refresh = [...renderedNodes()].find((node) => node.type === 'button' && typeof node.children === 'string' && node.children.trim() === '刷新身份');
+  const refresh = [...renderedNodes()].find((node) => node.type === 'button' && renderedText(node).trim() === '刷新身份');
   await refresh.props.onClick();
   await settle();
   assert.equal(alerts().length, 1);
@@ -220,6 +239,34 @@ test('a new identity refresh failure remains visible after a successful agent re
   assert.equal(agents.failure, null);
   assert.equal(alerts().length, 1);
   assert.equal(alerts()[0].children[1].children, '请求编号：synthetic-new-503');
+});
+
+/** 分组导航只展示当前身份可访问的入口，权限收回后同时移除空分组。 */
+test('navigation groups hide unauthorized entries and disappear when their permissions are revoked', async () => {
+  const taskIdentity = {
+    csrfToken: 'synthetic-csrf', permissions: ['task:read'], recoveryGeneration: 'synthetic-generation',
+    userId: '9007199254740993', username: 'synthetic-task-user'
+  };
+  globalThis.fetch = async (path) => {
+    assert.equal(path, '/api/v1/auth/session');
+    return response(taskIdentity);
+  };
+  mounted = await mountApplication();
+  await settle();
+  const navigation = [...renderedNodes()].find((node) => node.type === 'nav' && node.props?.['aria-label'] === '工作台导航');
+  assert.deepEqual(
+    [...renderedNodes(navigation)].filter((node) => node.type === 'h2').map(renderedText),
+    ['任务自动化']
+  );
+  assert.deepEqual(
+    [...renderedNodes(navigation)].filter((node) => node.type === 'button').map(renderedText),
+    ['受控任务', '定时巡检']
+  );
+  identity.session.value = { ...taskIdentity, permissions: [] };
+  await settle();
+  assert.equal([...renderedNodes()].filter((node) => node.type === 'h2').length, 0);
+  const updatedNavigation = [...renderedNodes()].find((node) => node.type === 'nav' && node.props?.['aria-label'] === '工作台导航');
+  assert.equal([...renderedNodes(updatedNavigation)].filter((node) => node.type === 'button').length, 0);
 });
 
 /** 真实内存路由保留直达 URL、返回历史，并拒绝权限收回后的业务页面。 */
