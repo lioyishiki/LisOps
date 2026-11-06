@@ -38,7 +38,13 @@
 body { margin: 0; min-width: 320px; }
 a { color: inherit; }
 button, input, textarea, select { font: inherit; }
-a:focus-visible, button:focus-visible, [tabindex]:focus-visible { outline: 3px solid #9bbcff; outline-offset: 3px; }
+/* Element Plus 文本控件已有组件焦点边框，内层输入不再叠加通用轮廓。 */
+a:focus-visible,
+button:focus-visible,
+[tabindex]:not(:where(.el-input__inner, .el-textarea__inner, .el-select__input)):focus-visible {
+  outline: 3px solid #9bbcff;
+  outline-offset: 3px;
+}
 h1, h2, h3, p { margin-top: 0; }
 h1 { margin-bottom: 7px; font-size: 22px; line-height: 1.35; font-weight: 600; letter-spacing: -0.3px; }
 h2 { margin-bottom: 0; font-size: 17px; font-weight: 600; }
