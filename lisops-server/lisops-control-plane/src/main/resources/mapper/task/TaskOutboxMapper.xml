@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.lisops.controlplane.task.mapper.TaskOutboxMapper">
+    <select id="isolate" resultType="io.lisops.contracts.EntityId" affectData="true">
+        UPDATE task_outbox SET manual_review=true,last_reason='RECOVERY_GENERATION_MISMATCH',lease_until=NULL
+        WHERE event_id IN (SELECT event_id FROM task_outbox WHERE recovery_generation&lt;&gt;#{generation}
+            AND published_at IS NULL AND NOT manual_review ORDER BY event_id FOR UPDATE SKIP LOCKED LIMIT 100)
+        RETURNING task_id
+    </select>
+    <select id="candidate" resultType="io.lisops.controlplane.task.dto.TaskPublishLease">
+        SELECT event_id,task_id,current_attempt AS attempt_id,attempt_no,payload,recovery_generation,retry_cycle_start
+        FROM task_outbox WHERE recovery_generation=#{generation} AND published_at IS NULL AND NOT manual_review
+            AND attempt_no-retry_cycle_start&lt;8 AND next_attempt_at&lt;=CURRENT_TIMESTAMP
+            AND (lease_until IS NULL OR lease_until&lt;CURRENT_TIMESTAMP)
+        ORDER BY next_attempt_at,event_id FOR UPDATE SKIP LOCKED LIMIT 1
+    </select>
+    <update id="lease">UPDATE task_outbox SET current_attempt=#{lease.attemptId},attempt_no=#{lease.attemptNo},
+        lease_until=CURRENT_TIMESTAMP+INTERVAL '15 seconds' WHERE event_id=#{lease.eventId} AND recovery_generation=#{lease.recoveryGeneration}</update>
+    <update id="expireAttempts">UPDATE task_publish_attempts SET completed_at=CURRENT_TIMESTAMP,outcome='ATTEMPT_EXPIRED'
+        WHERE id IN (SELECT p.id FROM task_publish_attempts p JOIN task_outbox o ON o.current_attempt=p.id
+            WHERE p.completed_at IS NULL AND o.lease_until&lt;CURRENT_TIMESTAMP LIMIT 100)</update>
+    <select id="exhausted" resultType="io.lisops.contracts.EntityId" affectData="true">
+        UPDATE task_outbox SET manual_review=true,last_reason='ATTEMPT_EXHAUSTED'
+        WHERE event_id IN (SELECT event_id FROM task_outbox WHERE published_at IS NULL AND NOT manual_review
+            AND attempt_no-retry_cycle_start&gt;=8 AND (lease_until IS NULL OR lease_until&lt;CURRENT_TIMESTAMP)
+            ORDER BY event_id FOR UPDATE SKIP LOCKED LIMIT 100) RETURNING task_id
+    </select>
+    <insert id="insertAttempt">INSERT INTO task_publish_attempts(id,event_id,attempt_no,recovery_generation)
+        VALUES(#{lease.attemptId},#{lease.eventId},#{lease.attemptNo},#{lease.recoveryGeneration})</insert>
+    <update id="started">UPDATE task_publish_attempts SET channel_generation=#{coordinates.generation},publish_sequence=#{coordinates.sequence}
+        WHERE id=#{lease.attemptId} AND completed_at IS NULL AND EXISTS(SELECT 1 FROM task_outbox
+            WHERE event_id=#{lease.eventId} AND current_attempt=#{lease.attemptId} AND lease_until&gt;CURRENT_TIMESTAMP
+            AND published_at IS NULL AND NOT manual_review AND recovery_generation=#{lease.recoveryGeneration})</update>
+    <update id="completeAttempt">UPDATE task_publish_attempts SET completed_at=CURRENT_TIMESTAMP,returned=#{outcome.returned},
+        confirmed=#{outcome.confirmed},outcome=#{outcome.reason} WHERE id=#{lease.attemptId} AND completed_at IS NULL</update>
+    <update id="published">UPDATE task_outbox SET published_at=CURRENT_TIMESTAMP,lease_until=NULL,last_reason=NULL
+        WHERE event_id=#{lease.eventId} AND current_attempt=#{lease.attemptId} AND lease_until&gt;CURRENT_TIMESTAMP
+        AND recovery_generation=#{lease.recoveryGeneration} AND NOT manual_review AND EXISTS(SELECT 1 FROM task_publish_attempts
+            WHERE id=#{lease.attemptId} AND confirmed=true AND returned=false AND outcome='ACK_ROUTED')</update>
+    <update id="postpone">UPDATE task_outbox SET lease_until=NULL,last_reason=#{reason},next_attempt_at=#{next},
+        manual_review=(attempt_no-retry_cycle_start&gt;=8) WHERE event_id=#{lease.eventId} AND current_attempt=#{lease.attemptId}
+        AND published_at IS NULL AND recovery_generation=#{lease.recoveryGeneration}</update>
+    <update id="resume">UPDATE task_outbox SET retry_cycle_start=attempt_no,manual_review=false,next_attempt_at=CURRENT_TIMESTAMP,
+        lease_until=NULL,last_reason='MANUAL_RESUME' WHERE task_id=#{taskId} AND recovery_generation=#{generation}
+        AND published_at IS NULL AND manual_review AND last_reason&lt;&gt;'RECOVERY_GENERATION_MISMATCH'</update>
+</mapper>

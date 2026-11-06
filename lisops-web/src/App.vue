@@ -1,8 +1,11 @@
 <script setup lang="ts">
 // 应用外壳入口：恢复浏览器会话，并按当前动作权限展示可访问的业务页面。
-import { computed, onMounted, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
+import { useNow } from '@vueuse/core';
+import { Clock, Menu, Refresh, SwitchButton } from '@element-plus/icons-vue';
 import LoginView from './views/LoginView.vue';
 import OperationFeedback from './components/OperationFeedback.vue';
+import WorkspaceNavigation from './components/WorkspaceNavigation.vue';
 import { useOperation } from './composables/operation';
 import { useSession } from './composables/session';
 import { RouterView, useRoute, useRouter } from 'vue-router';
@@ -13,6 +16,19 @@ const { pending, failure, execute } = useOperation();
 const route = useRoute();
 const router = useRouter();
 const sections = computed(() => navigation.filter((section) => can(section.action)));
+const mobileNavigationOpen = ref(false);
+const currentSection = computed(() => sections.value.find((section) => section.id === route.name));
+const avatarText = computed(() => Array.from(session.value?.username ?? '').slice(0, 2).join(''));
+const now = useNow({ interval: 60_000 });
+const currentDate = computed(() =>
+  new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(now.value)
+);
+
+/** 统一处理桌面与移动导航；选中入口后关闭移动抽屉，并保留原路由授权边界。 */
+function navigate(id: string): void {
+  mobileNavigationOpen.value = false;
+  void router.push(id ? `/${id}` : '/');
+}
 // 身份恢复、登录和权限变更后重新核对直达地址，导航与最终服务端授权保持一致。
 watch(
   [session, sections],
@@ -37,42 +53,58 @@ onMounted(() => execute(restoreSession));
     <div class="login-system-feedback"><OperationFeedback :failure="failure" /></div>
   </template>
   <div v-else class="workspace">
+    <a class="skip-link" href="#main-content">跳到主要内容</a>
     <aside class="sidebar">
-      <a
-        class="wordmark"
-        href="/"
-        @click.prevent="router.push(sections[0] ? `/${sections[0].id}` : '/')"
-        >Lis<span>Ops</span></a
-      >
-      <p class="sidebar-caption">运维管理工作台</p>
-      <nav aria-label="工作台导航">
-        <el-button
-          v-for="section in sections"
-          :key="section.id"
-          native-type="button"
-          :class="{ active: route.name === section.id }"
-          :aria-current="route.name === section.id ? 'page' : undefined"
-          @click="router.push(`/${section.id}`)"
-        >
-          {{ section.label }}
-        </el-button>
-      </nav>
-      <div class="sidebar-note">资产、指标与告警<br />受控只读诊断</div>
+      <WorkspaceNavigation :sections="sections" :active-id="String(route.name)" @navigate="navigate" />
     </aside>
+    <el-drawer
+      v-model="mobileNavigationOpen"
+      class="navigation-drawer"
+      direction="ltr"
+      title="工作台导航"
+      :with-header="false"
+      destroy-on-close
+      size="min(300px, calc(100% - 32px))"
+    >
+      <WorkspaceNavigation
+        :sections="sections"
+        :active-id="String(route.name)"
+        show-close
+        @navigate="navigate"
+        @close="mobileNavigationOpen = false"
+      />
+    </el-drawer>
     <div class="workspace-body">
       <header class="topbar">
-        <span class="environment-badge">管理控制台</span>
-        <div class="button-row">
-          <span>{{ session.username }}</span>
-          <el-button native-type="button" :disabled="pending" @click="execute(restoreSession)">
+        <div class="topbar-location">
+          <el-button
+            class="mobile-navigation-toggle"
+            text
+            :icon="Menu"
+            aria-label="打开导航"
+            :aria-expanded="mobileNavigationOpen"
+            @click="mobileNavigationOpen = true"
+          />
+          <nav class="breadcrumb" aria-label="当前位置">
+            <span>运维控制台</span><span class="breadcrumb-divider" aria-hidden="true">/</span>
+            <span aria-current="page">{{ currentSection?.label ?? '管理控制台' }}</span>
+          </nav>
+        </div>
+        <div class="topbar-actions">
+          <time class="topbar-date" :datetime="now.toISOString()">
+            <el-icon aria-hidden="true"><Clock /></el-icon>{{ currentDate }}
+          </time>
+          <div class="user-identity">
+            <span class="user-avatar" aria-hidden="true">{{ avatarText }}</span>
+            <div class="user-copy"><strong :title="session.username">{{ session.username }}</strong></div>
+          </div>
+          <el-button class="identity-refresh" text native-type="button" :icon="Refresh" :disabled="pending" @click="execute(restoreSession)">
             刷新身份
           </el-button>
-          <el-button native-type="button" :disabled="pending" @click="execute(logout)"
-            >退出登录</el-button
-          >
+          <el-button class="logout-button" text native-type="button" :icon="SwitchButton" :disabled="pending" @click="execute(logout)">退出登录</el-button>
         </div>
       </header>
-      <main class="content">
+      <main id="main-content" class="content" tabindex="-1">
         <OperationFeedback :failure="failure" />
         <RouterView :key="String(route.name)" />
       </main>

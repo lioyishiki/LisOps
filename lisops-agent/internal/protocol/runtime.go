@@ -40,6 +40,12 @@ var payloadValidators = map[string]func(*DecodedMessage) error{
 	"METRICS_DISCARD_ACK": validateDiscardAck,
 	"EVIDENCE_REQUEST":    validateEvidenceRequest,
 	"EVIDENCE_RESPONSE":   validateEvidenceResponse,
+	"TASK_DISPATCH":       validateTaskDispatch,
+	"TASK_CANCEL":         validateTaskCancel,
+	"TASK_ACK":            validateTaskAck,
+	"TASK_OUTPUT":         validateTaskOutput,
+	"TASK_RESULT":         validateTaskResult,
+	"TASK_RESULT_ACK":     validateTaskResultAck,
 }
 
 // Ready 承载网关为当前连接确认的正式心跳周期和恢复代际。
@@ -252,11 +258,11 @@ func ValidGeneration(candidate string) bool { return generation.MatchString(cand
 
 // effectiveCapabilities 限制探测响应只携带当前实现的只读能力。
 func effectiveCapabilities(capabilities []string) bool {
-	if len(capabilities) > 5 {
+	if len(capabilities) > 6 {
 		return false
 	}
 	for _, capability := range capabilities {
-		if capability != "BASIC_INFO" && capability != "HEARTBEAT" && capability != "METRICS" && capability != "PROCESS_SNAPSHOT" && capability != "LOG_WINDOW" {
+		if capability != "BASIC_INFO" && capability != "HEARTBEAT" && capability != "METRICS" && capability != "PROCESS_SNAPSHOT" && capability != "LOG_WINDOW" && capability != "TASK_EXECUTION" {
 			return false
 		}
 	}

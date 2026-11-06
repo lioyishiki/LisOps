@@ -4,6 +4,7 @@ import io.lisops.foundation.configuration.DiscoveryRemoteConfiguration;
 import io.lisops.foundation.configuration.PlatformConfiguration;
 import io.lisops.foundation.configuration.RedisConfiguration;
 import io.lisops.foundation.remote.AgentRemoteConfiguration;
+import io.lisops.foundation.remote.TaskRemoteConfiguration;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 
@@ -13,6 +14,7 @@ import org.springframework.context.annotation.Import;
         PlatformConfiguration.class,
         DiscoveryRemoteConfiguration.class,
         AgentRemoteConfiguration.class,
+        TaskRemoteConfiguration.Gateway.class,
         RedisConfiguration.class
 })
 public class InfrastructureConfiguration {}

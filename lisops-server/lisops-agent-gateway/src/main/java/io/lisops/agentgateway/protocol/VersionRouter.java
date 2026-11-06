@@ -10,6 +10,7 @@ import java.time.format.DateTimeParseException;
 import java.util.HashSet;
 import java.util.Set;
 import io.lisops.agentgateway.evidence.EvidenceRequestGuard;
+import io.lisops.agentgateway.task.TaskPayloadGuard;
 import org.springframework.stereotype.Component;
 
 /** 严格解析协议版本及消息载荷，在进入连接业务前统一拒绝歧义和越界输入。 */
@@ -40,7 +41,7 @@ public final class VersionRouter {
         validatePayload(type, envelope.get("payload"));
         String correlation = correlation(envelope);
         if (Set.of("HEARTBEAT", "METRICS_BATCH", "METRICS_DISCARD").contains(type) && correlation != null
-                || Set.of("PROBE_RESPONSE", "EVIDENCE_RESPONSE").contains(type) && correlation == null)
+                || Set.of("PROBE_RESPONSE", "EVIDENCE_RESPONSE", "TASK_ACK", "TASK_OUTPUT", "TASK_RESULT").contains(type) && correlation == null)
             throw new ProtocolFailure("INVALID_CORRELATION");
         MetricPayloadGuard.entityId(envelope.path("agentId"));
         return new AgentEnvelope(1, identifier(envelope, "messageId"), identifier(envelope, "agentId"),
@@ -77,6 +78,7 @@ public final class VersionRouter {
             case "METRICS_BATCH" -> MetricPayloadGuard.batch(payload);
             case "METRICS_DISCARD" -> MetricPayloadGuard.discard(payload);
             case "EVIDENCE_RESPONSE" -> EvidenceRequestGuard.response(payload);
+            case "TASK_ACK", "TASK_OUTPUT", "TASK_RESULT" -> TaskPayloadGuard.incoming(type, payload);
             default -> throw new ProtocolFailure("UNSUPPORTED_TYPE");
         }
     }
@@ -101,10 +103,10 @@ public final class VersionRouter {
      */
     private static void effectiveCapabilities(JsonNode payload) {
         JsonNode capabilities = payload.get("capabilities");
-        if (!capabilities.isArray() || capabilities.size() > 5) throw new ProtocolFailure("INVALID_PAYLOAD");
+        if (!capabilities.isArray() || capabilities.size() > 6) throw new ProtocolFailure("INVALID_PAYLOAD");
         Set<String> unique = new HashSet<>();
         for (JsonNode capability : capabilities) {
-            if (!capability.isTextual() || !Set.of("HEARTBEAT", "BASIC_INFO", "METRICS", "PROCESS_SNAPSHOT", "LOG_WINDOW").contains(capability.textValue())
+            if (!capability.isTextual() || !Set.of("HEARTBEAT", "BASIC_INFO", "METRICS", "PROCESS_SNAPSHOT", "LOG_WINDOW", "TASK_EXECUTION").contains(capability.textValue())
                     || !unique.add(capability.textValue())) throw new ProtocolFailure("INVALID_PAYLOAD");
         }
     }

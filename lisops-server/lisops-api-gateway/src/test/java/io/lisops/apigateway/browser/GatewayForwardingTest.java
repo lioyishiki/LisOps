@@ -164,6 +164,93 @@ class GatewayForwardingTest {
         verify(balancingFactory).getInstance(CONTROL_SERVICE, ReactorServiceInstanceLoadBalancer.class);
     }
 
+    /** 任务和定时计划的根入口、查询串与实际子资源均须经过同一官方业务路由。 */
+    @Test
+    void taskAndScheduleRootsAndChildrenReachControlPlane() {
+        for (String path : List.of("/api/v1/tasks", "/api/v1/tasks?page=1&size=10", "/api/v1/tasks/catalog",
+                "/api/v1/tasks/9007199254740993", "/api/v1/tasks/9007199254740993/events",
+                "/api/v1/tasks/9007199254740993/output", "/api/v1/schedules",
+                "/api/v1/schedules/9007199254740993", "/api/v1/schedules/9007199254740993/runs")) {
+            assertEquals(200, get(path).getStatus().value(), path);
+            assertEquals(URI.create(path), captured.uri(), path);
+            assertEquals("GET", captured.method(), path);
+            assertEquals("x".repeat(32), captured.headers().getFirst("X-Lisops-Service-Token"), path);
+        }
+        verify(balancingFactory, atLeastOnce()).getInstance(CONTROL_SERVICE, ReactorServiceInstanceLoadBalancer.class);
+    }
+
+    /** 新业务入口仍保留原始 HTTP 事实，Cookie 与 CSRF 继续交由控制面裁决身份和授权。 */
+    @Test
+    void taskAndScheduleMutationsPreserveHttpAndTrustedIdentityContract() {
+        byte[] payload = "{\"name\":\"受控任务\"}".getBytes(StandardCharsets.UTF_8);
+        String query = "filter=a%2Fb+c&repeat=1&repeat=2";
+        response = exchange -> respond(exchange, 409, payload);
+        for (String path : List.of("/api/v1/tasks", "/api/v1/tasks/9007199254740993/approve",
+                "/api/v1/schedules", "/api/v1/schedules/9007199254740993/approvals")) {
+            var reply = mutation(path + "?" + query).header("Cookie", "session=original")
+                    .header("X-CSRF-Token", "csrf").header("Authorization", "forged")
+                    .header("X-User-Id", "forged").header("X-Roles", "ADMIN")
+                    .header("X-Lisops-Service-Token", "forged").header("X-Lisops-Client-Address", "forged")
+                    .header("X-Forwarded-For", "192.0.2.15").bodyValue(payload).exchange().expectBody().returnResult();
+            assertEquals(409, reply.getStatus().value(), path); assertArrayEquals(payload, reply.getResponseBody(), path);
+            assertEquals("POST", captured.method(), path); assertEquals(path, captured.uri().getRawPath(), path);
+            assertEquals(query, captured.uri().getRawQuery(), path); assertArrayEquals(payload, captured.body(), path);
+            assertEquals("session=original", captured.headers().getFirst("Cookie"), path);
+            assertEquals("csrf", captured.headers().getFirst("X-CSRF-Token"), path);
+            assertEquals(ORIGIN, captured.headers().getFirst("Origin"), path);
+            assertEquals("application/json", captured.headers().getFirst("Content-Type"), path);
+            assertEquals("x".repeat(32), captured.headers().getFirst("X-Lisops-Service-Token"), path);
+            assertEquals("127.0.0.1", captured.headers().getFirst("X-Lisops-Client-Address"), path);
+            for (String name : List.of("Authorization", "X-User-Id", "X-Roles", "X-Forwarded-For"))
+                assertNull(captured.headers().getFirst(name), path + ": " + name);
+            assertEquals(reply.getResponseHeaders().getFirst("traceparent"), captured.headers().getFirst("traceparent"), path);
+            assertEquals(reply.getResponseHeaders().getFirst("X-Request-Id"), captured.headers().getFirst("X-Request-Id"), path);
+        }
+    }
+
+    /** 路由补齐不得扩大到相近前缀或内部机器入口，未开放路径也不能触发发现。 */
+    @Test
+    void similarTaskAndSchedulePathsRemainUnrouted() {
+        for (String path : List.of("/api/v1/task", "/api/v1/tasks-extra", "/api/v1/tasks-extra/catalog",
+                "/api/v1/task-templates", "/api/v1/schedule", "/api/v1/schedules-extra",
+                "/api/v1/schedules-extra/runs", "/api/v1/scheduler", "/internal/tasks/v1/claim"))
+            assertFailure(get(path), 404, "NOT_FOUND");
+        verifyNoInteractions(balancing);
+        assertNull(captured);
+    }
+
+    /** 任务和计划仍受来源、JSON、别名、实际请求预算及生产 HTTPS 边界保护。 */
+    @Test
+    void taskAndScheduleRoutesRetainBrowserAndRequestLimits() {
+        for (String path : List.of("/api/v1/tasks", "/api/v1/schedules")) {
+            assertFailure(request(HttpMethod.POST, path).contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue("{}").exchange().expectBody().returnResult(), 403, "BROWSER_REJECTED");
+            assertFailure(request(HttpMethod.GET, path).header("Origin", "https://unapproved.example.test")
+                    .exchange().expectBody().returnResult(), 403, "BROWSER_REJECTED");
+            assertFailure(request(HttpMethod.POST, path).header("Origin", ORIGIN).contentType(MediaType.TEXT_PLAIN)
+                    .bodyValue("{}").exchange().expectBody().returnResult(), 403, "BROWSER_REJECTED");
+            assertFailure(mutation(path).bodyValue(new byte[65537]).exchange().expectBody().returnResult(), 400, "INVALID_ARGUMENT");
+            assertFailure(get(path + "?" + "q".repeat(4097)), 400, "INVALID_ARGUMENT");
+            assertFailure(get(path + ";alias"), 403, "BROWSER_REJECTED");
+        }
+        verifyNoInteractions(balancing); assertNull(captured);
+        context.close(); configureGateway("foundation-test", false);
+        assertFailure(get("/api/v1/tasks"), 403, "BROWSER_REJECTED");
+        assertFailure(get("/api/v1/schedules"), 403, "BROWSER_REJECTED");
+        verifyNoInteractions(balancing); assertNull(captured);
+    }
+
+    /** 新路由继续使用普通一 MiB 响应预算，不能借用指标或诊断接口的额外额度。 */
+    @Test
+    void taskAndScheduleResponsesKeepOrdinaryByteBudget() {
+        response = exchange -> respondChunked(exchange, 1048577);
+        assertFailure(get("/api/v1/tasks/9007199254740993/output"), 503, "ROUTE_UNAVAILABLE");
+        assertFailure(get("/api/v1/schedules/9007199254740993/runs"), 503, "ROUTE_UNAVAILABLE");
+        response = exchange -> respondChunked(exchange, 1048576);
+        assertEquals(1048576, get("/api/v1/tasks/9007199254740993/output").getResponseBody().length);
+        assertEquals(1048576, get("/api/v1/schedules/9007199254740993/runs").getResponseBody().length);
+    }
+
     /** 请求恰好 64 KiB 可转发，多一字节必须在发现之前拒绝。 */
     @Test
     void requestBudgetRejectsBeforeDiscovery() {
@@ -385,7 +472,7 @@ class GatewayForwardingTest {
     @Test
     void routesRemainBehindTheReactiveSecurityBoundary() {
         for (String group : List.of("auth", "users", "roles", "hosts", "host-groups", "audit-events",
-                "agents", "metrics", "alert-rules", "alerts", "notifications", "evidence", "permissions")) {
+                "agents", "metrics", "alert-rules", "alerts", "tasks", "schedules", "notifications", "evidence", "permissions")) {
             assertEquals(200, get("/api/v1/" + group).getStatus().value(), group);
         }
         clearInvocations(balancing);

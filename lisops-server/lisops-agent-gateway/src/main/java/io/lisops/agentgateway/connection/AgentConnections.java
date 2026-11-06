@@ -7,6 +7,7 @@ import io.lisops.agentgateway.auth.AgentCredentialVerifier.AuthenticatedConnecti
 import io.lisops.agentgateway.evidence.EvidenceRequestGuard;
 import io.lisops.agentgateway.protocol.AgentEnvelope;
 import io.lisops.agentgateway.protocol.ProtocolFailure;
+import io.lisops.agentgateway.task.TaskReportRelay;
 import io.lisops.foundation.http.ApiException;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
@@ -35,6 +36,7 @@ public final class AgentConnections {
     private final RouteLeaseRepository routes;
     private final ObjectMapper json;
     private final GatewayMetrics metrics;
+    private final TaskReportRelay taskReports;
     private final ExecutorService validations = Executors.newVirtualThreadPerTaskExecutor();
     // 采集传输允许慢依赖，但不能占用套接字接收线程或无限创建后台任务。
     private final ThreadPoolExecutor transfers = new ThreadPoolExecutor(4, 4, 0, TimeUnit.SECONDS,
@@ -48,9 +50,12 @@ public final class AgentConnections {
      * @param routes 提供共享连接路由与原子租约操作的仓库
      * @param json 项目使用的 JSON 编码器；严格边界按需复制配置
      * @param metrics 探针连接、心跳及固定拒绝原因的指标出口
+     * @param taskReports 按顺序提交任务事实并等待持久结果确认的有界转发器
      */
-    public AgentConnections(AgentControlClient control, RouteLeaseRepository routes, ObjectMapper json, GatewayMetrics metrics) {
+    public AgentConnections(AgentControlClient control, RouteLeaseRepository routes, ObjectMapper json, GatewayMetrics metrics,
+                            TaskReportRelay taskReports) {
         this.control = control; this.routes = routes; this.json = json; this.metrics = metrics;
+        this.taskReports = taskReports;
         metrics.connections(sessions, Map::size);
     }
 
@@ -108,8 +113,32 @@ public final class AgentConnections {
             case "HEARTBEAT" -> heartbeat(connection, envelope);
             case "PROBE_RESPONSE", "EVIDENCE_RESPONSE" -> connection.correlations().complete(envelope);
             case "METRICS_BATCH", "METRICS_DISCARD" -> scheduleTransfer(connection, envelope);
+            case "TASK_ACK", "TASK_OUTPUT", "TASK_RESULT" -> taskReports.submit(connection, envelope);
             default -> throw new ProtocolFailure("UNSUPPORTED_TYPE");
         }
+    }
+
+    /**
+     * 复核实际凭据、主机和完整路由后写入受控命令，写入成功不代表进程已经启动。
+     * @param expected 权威领取绑定的精确连接
+     * @param claim 已校验的领取响应
+     * @return 仅表示套接字已写入的内部回执
+     */
+    public JsonNode dispatchTask(AgentRoute expected, JsonNode claim) {
+        AgentSession connection = sessions.values().stream().filter(candidate -> sameConnection(candidate.route(), expected)
+                        && candidate.route().gatewayId().equals(expected.gatewayId()))
+                .findFirst().orElseThrow(AgentConnections::offline);
+        JsonNode dispatch = claim.path("dispatch");
+        JsonNode authenticated = control.authenticate(expected.agentId(), connection.credential());
+        if (!connection.active() || !routes.isCurrent(expected) || !control.valid(expected, connection.credential())
+                || !authenticated.path("hostId").asText().equals(dispatch.path("hostId").asText())
+                || !expected.recoveryGeneration().equals(dispatch.path("recoveryGeneration").asText())) throw offline();
+        boolean cancel = claim.path("cancel").booleanValue();
+        JsonNode payload = cancel ? json.createObjectNode().setAll(java.util.Map.of("taskId", dispatch.path("taskId"),
+                "attempt", dispatch.path("attempt"), "commandHash", dispatch.path("commandHash"))) : dispatch;
+        try { connection.send(cancel ? "TASK_CANCEL" : "TASK_DISPATCH", null, payload); }
+        catch (IOException failed) { throw offline(); }
+        return json.createObjectNode().put("sent", true);
     }
 
     /**

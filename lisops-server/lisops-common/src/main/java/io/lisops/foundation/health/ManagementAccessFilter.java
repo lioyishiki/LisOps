@@ -40,7 +40,7 @@ public class ManagementAccessFilter extends OncePerRequestFilter {
     @Override protected boolean shouldNotFilter(HttpServletRequest request) {
         // 探针服务使用独立身份边界，诊断凭据不能据此获得服务调用权限。
         String path = request.getRequestURI().substring(request.getContextPath().length());
-        if (path.startsWith("/internal/agent/v1/")) return true;
+        if (path.startsWith("/internal/agent/v1/") || path.startsWith("/internal/tasks/v1/")) return true;
         return !request.getServletPath().startsWith("/internal/")
                 && !request.getRequestURI().startsWith("/internal/");
     }

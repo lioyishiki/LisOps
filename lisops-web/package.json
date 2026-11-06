@@ -19,6 +19,7 @@
     "generate:check": "python ../scripts/generate-openapi.py --check && python ../scripts/generate-identity-hosts-openapi.py --check"
   },
   "dependencies": {
+    "@element-plus/icons-vue": "2.3.2",
     "@vueuse/core": "14.4.0",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",

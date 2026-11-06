@@ -1,0 +1,387 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lisops.invalid/contracts/agent/task-v1.schema.json",
+  "title": "LisOps 受控任务协议",
+  "$comment": "最终确认要求所有输出块齐全、字节数及摘要一致并已持久化。UNKNOWN结果必须保留执行占位。",
+  "$defs": {
+    "TASK_DISPATCH": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "taskId": {
+          "$ref": "#/$defs/EntityId"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "commandHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "hostId": {
+          "$ref": "#/$defs/EntityId"
+        },
+        "commandId": {
+          "enum": [
+            "uname",
+            "id"
+          ]
+        },
+        "catalogVersion": {
+          "const": 1
+        },
+        "args": {
+          "type": "array",
+          "maxItems": 1,
+          "items": {
+            "type": "string",
+            "enum": [
+              "-a",
+              "-s",
+              "-r",
+              "-m",
+              "-u",
+              "-g",
+              "-G"
+            ]
+          }
+        },
+        "deadline": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$",
+          "maxLength": 64
+        },
+        "recoveryGeneration": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        }
+      },
+      "required": [
+        "taskId",
+        "attempt",
+        "commandHash",
+        "hostId",
+        "commandId",
+        "catalogVersion",
+        "args",
+        "deadline",
+        "recoveryGeneration"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "commandId": {
+                "const": "uname"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "args": {
+                "items": {
+                  "enum": [
+                    "-a",
+                    "-s",
+                    "-r",
+                    "-m"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "commandId": {
+                "const": "id"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "args": {
+                "items": {
+                  "enum": [
+                    "-u",
+                    "-g",
+                    "-G"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "TASK_CANCEL": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "taskId": {
+          "$ref": "#/$defs/EntityId"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "commandHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "taskId",
+        "attempt",
+        "commandHash"
+      ]
+    },
+    "TASK_ACK": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "taskId": {
+          "$ref": "#/$defs/EntityId"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "commandHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "status": {
+          "enum": [
+            "STARTED",
+            "REJECTED"
+          ]
+        },
+        "pid": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "startedAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "pattern": "Z$",
+          "maxLength": 64
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[A-Z0-9_]*$"
+        }
+      },
+      "required": [
+        "taskId",
+        "attempt",
+        "commandHash",
+        "status",
+        "pid",
+        "startedAt",
+        "reason"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "STARTED"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "pid": {
+                "type": "integer"
+              },
+              "startedAt": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "TASK_OUTPUT": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "taskId": {
+          "$ref": "#/$defs/EntityId"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "commandHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1023
+        },
+        "stream": {
+          "enum": [
+            "stdout",
+            "stderr"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 16384,
+          "$comment": "运行边界另强制 UTF-8 字节数不超过16384，不能仅按字符数限制。"
+        }
+      },
+      "required": [
+        "taskId",
+        "attempt",
+        "commandHash",
+        "index",
+        "stream",
+        "text"
+      ]
+    },
+    "TASK_RESULT": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "taskId": {
+          "$ref": "#/$defs/EntityId"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "commandHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "status": {
+          "enum": [
+            "SUCCEEDED",
+            "FAILED",
+            "CANCELLED",
+            "TIMED_OUT"
+          ]
+        },
+        "exitCode": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": -2147483648,
+          "maximum": 2147483647
+        },
+        "startedAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "pattern": "Z$",
+          "maxLength": 64
+        },
+        "finishedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$",
+          "maxLength": 64
+        },
+        "requiresManualReview": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[A-Z0-9_]*$"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "outputChunks": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1024
+        },
+        "outputBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1048576
+        },
+        "outputHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "taskId",
+        "attempt",
+        "commandHash",
+        "status",
+        "exitCode",
+        "startedAt",
+        "finishedAt",
+        "requiresManualReview",
+        "reason",
+        "truncated",
+        "outputChunks",
+        "outputBytes",
+        "outputHash"
+      ]
+    },
+    "TASK_RESULT_ACK": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "taskId": {
+          "$ref": "#/$defs/EntityId"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "commandHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "outputHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "taskId",
+        "attempt",
+        "commandHash",
+        "outputHash"
+      ]
+    },
+    "EntityId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 19,
+      "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$(?![\\s\\S])",
+      "description": "Canonical positive decimal entity ID, at most 9223372036854775807. JSON numbers, signs, leading zeros and UUIDs are not accepted."
+    }
+  }
+}

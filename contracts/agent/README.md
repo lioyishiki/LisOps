@@ -37,6 +37,14 @@ epoch 和 sequence 上限均为 `9007199254740991`。拒绝浮点、溢出、重
 | 网关 → 探针 `METRICS_DISCARD_ACK` | `{spoolGeneration,lossSeq}`，只确认摘要接收 |
 | 网关 → 探针 `EVIDENCE_REQUEST` | 可信 host/agent/epoch、类型、十秒内 deadline、授权快照及有限参数 |
 | 探针 → 网关 `EVIDENCE_RESPONSE` | 来源、状态、时间、质量与受限内容，关联当前请求 |
+| 网关 → 探针 `TASK_DISPATCH` | taskId、attempt、hostId、固定目录、argv、命令摘要、截止与恢复代际 |
+| 网关 → 探针 `TASK_CANCEL` | taskId、attempt、命令摘要；请求取消不等于已终止 |
+| 探针 → 网关 `TASK_ACK` | STARTED或REJECTED；STARTED必须包含真实PID及开始时间 |
+| 探针 → 网关 `TASK_OUTPUT` | 稳定输出索引、stdout/stderr、先脱敏后持久化的受限文本 |
+| 探针 → 网关 `TASK_RESULT` | 终态、退出码、人工复核、截断和完整输出的块数/字节数/摘要 |
+| 网关 → 探针 `TASK_RESULT_ACK` | 控制面持久核对完整输出和结果后返回原执行身份及输出摘要 |
+
+任务合同见 [task-v1.schema.json](task-v1.schema.json)。命令摘要为 UTF-8 编码的 `commandId + "\n1\n" + args.join("\n")` 的 SHA-256 小写十六进制。派发和取消的 correlationId 为 null，任务上报及最终确认必须非空；账本重放可使用稳定的 `taskId:attempt` 关联，无须依赖已经消失的旧连接消息。每次上报仍须通过当前连接身份验证。单块输出最多16384 UTF-8字节，完整输出最多1024块且双流合计不超过1048576字节；摘要按索引顺序拼接文本原始UTF-8字节计算。缺块、冲突、摘要不匹配及持久提交失败均不发送最终确认。
 
 指标载荷见 [metrics-v1.schema.json](metrics-v1.schema.json)，只读诊断见 [evidence-v1.schema.json](evidence-v1.schema.json)。点身份使用可信 canonical labels 和 UTC 毫秒，sampleId、单位及连接序号不成为时序标签。心跳与指标存储等待隔离。进程只采集批准的七个字段，日志只读已登记文件；无任意命令或路径入口。`fixtures/` 是合成协议样例，不代表真实主机证据或运行结果。
 

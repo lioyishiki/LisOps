@@ -1,10 +1,10 @@
 # lisops-agent
 
-Go 主机探针，支持 Linux amd64 和 Windows amd64。通过一次性注册凭证交换独立身份，主动连接 Agent Gateway 的 WSS 服务，提供心跳、基础信息、十五秒主机指标与按需只读进程快照。仅当管理员显式登记日志 source 时提供受限日志窗口；不提供命令执行、终端、文件管理或 Docker 操作。
+Go 主机探针，支持 Linux amd64 和 Windows amd64。通过一次性注册凭证交换独立身份，主动连接 Agent Gateway 的 WSS 服务，提供心跳、基础信息、十五秒主机指标与按需只读进程快照。仅当管理员显式登记日志 source 时提供受限日志窗口。Linux 支持目录内的受控只读任务；Windows 明确拒绝执行。当前不提供任意 shell、终端、文件管理或 Docker 操作。
 
 ## 包职责
 
-`cmd/` 负责正式探针与模拟器入口；`internal/connection` 管理会话、重连和消息关联；`internal/protocol` 持有协议校验与类型化回执；`internal/metrics` 管理采样、持久缓冲及补传；`internal/evidence` 提供受控证据采集。`internal/hostsource` 固定本机系统接口来源，防止环境变量把统计库重定向到其他 proc/sys 树。`internal/identity` 管理身份内容，`internal/securefile` 统一受保护文件读取、平台权限、原子替换及遗留项清理，供身份和缓冲复用。
+`cmd/` 负责正式探针与模拟器入口；`internal/connection` 管理会话、重连和消息关联；`internal/protocol` 持有协议校验与类型化回执；`internal/metrics` 管理采样、持久缓冲及补传；`internal/evidence` 提供受控证据采集。`internal/execution` 管理执行账本、幂等及跨连接生命周期，`internal/runner` 管理可信进程、输出预算和进程组清理，`internal/redaction` 统一日志与执行输出的脱敏规则。`internal/hostsource` 固定本机系统接口来源，防止环境变量把统计库重定向到其他 proc/sys 树。`internal/identity` 管理身份内容，`internal/securefile` 统一受保护文件读取、平台权限、原子替换及遗留项清理，供身份、缓冲和执行账本复用。
 
 系统 CPU、物理内存、磁盘 total/used、Linux 网络累计量及进程 CPU/RSS 复用 `gopsutil/v4 v4.26.9`；Linux 时钟频率复用 `go-sysconf`。项目适配层负责登记身份、采样口径、单飞、期限和缺失质量。严格 JSON 复用 `sigs.k8s.io/json` 的精确字段、重复字段及未知字段检查，并补充 UTF-8 拒绝、深度 32 和单值门禁；固定版本与摘要保存在 `go.mod` / `go.sum`。协议源仍由 `contracts/agent` 管理，连接与业务代码复用协议层已验证的回执模型。
 
@@ -90,6 +90,23 @@ Linux 可由 systemd 以专用账户运行控制台程序，设置 `ExecStart` �
 持久缓冲年龄使用操作系统启动身份和包含休眠的 uptime：Linux 为内核 boot_id/CLOCK_BOOTTIME，Windows 为启动 GUID/GetTickCount64。同一次系统启动内，进程重启与系统时间回拨都不会延长指标或摘要 TTL。若操作系统重启、uptime 回退或旧记录缺少可信时钟锚点，年龄不能证明，探针会保守提前淘汰旧 payload 并生成精确 `TTL_EXPIRED` 摘要；旧摘要转为可见的 `SUMMARY_INCOMPLETE`。原 collectedAt 和 value 不会被改写。时钟来源不可读时明确停止缓冲操作，不退回墙上时钟。
 
 日志只读取管理员批准的一处自定义文件，不接受客户端路径，不自动扫描全机日志。行首时间解析器固定为 UTC RFC3339；无法解析的行仅计数，不发送原文。每次窗口最多十五分钟、二百行，脱敏后的 JSON 内容最多六十四 KiB，扫描原文最多四 MiB；超限返回截断或明确拒绝。安全句柄拒绝路径穿越、符号链接、Windows 重解析点、多硬链接及读取中身份变化；不提升操作系统权限。凭据键、Bearer、带口令 URI 和跨行私钥在编码前脱敏。每个主机和用户每分钟最多六次、同一主机最多一个在途采集，当前身份/epoch/授权上下文/deadline均会再次校验。
+
+## 受控只读任务
+
+Linux 探针声明 `TASK_EXECUTION` 能力，目录版本固定为 1，每探针最多一个执行进程组。当前仅允许以下固定目录；参数只能为空数组或表中单个选项，不接受远端路径、脚本文本、shell 拼接和额外选项。
+
+| 命令 | 固定可执行文件 | 单个允许选项 |
+| --- | --- | --- |
+| `uname` | `/usr/bin/uname` | `-a`、`-s`、`-r`、`-m` |
+| `id` | `/usr/bin/id` | `-u`、`-g`、`-G` |
+
+执行前通过 `openat2` 拒绝软链接与魔术链接，验证 root 拥有的目录和普通 ELF 不能被组或其他用户写入；拒绝 set-id 文件。随后使用固定已打开文件描述符启动同一 inode，封闭检查后替换路径的竞态。环境固定为 `LANG=C` 与 `LC_ALL=C`，工作目录固定为 `/`，参数交给 `os/exec` 独立传递。运行环境需要支持 `openat2` 的 Linux 内核及可用的 `/proc/self/fd`，检查不支持时明确拒绝，不降级为不安全执行。
+
+实际进程创建后先持久化 PID 和开始时间，才发送 `TASK_ACK/STARTED`。最长执行期限为五分钟，取消与到期对独立进程组先发送 TERM，最多四秒后发送 KILL，并等进程回收后形成终止结果。WSS 中断不丢失执行所有权，进程继续受同一客户端生命周期和 deadline 管理；探针退出时取消并等待清理。
+
+stdout 与 stderr 共用一 MiB 持久输出预算；逐行跨写入脱敏，单行最多六十四 KiB，超长或二进制内容使该输出流的剩余内容保守隐藏，避免秘密状态丢失后泄露原文。超预算继续排空管道，避免子进程阻塞。脱敏结果按最多十六 KiB 的 UTF-8 分块回传，最终元数据含块数、总字节和按序文本 SHA-256；控制面持久校验后发送 `TASK_RESULT_ACK`。确认之前保留全部分块，断线后重放原结果；不会把发送成功或收到任务当作已经执行成功。
+
+身份文件旁的 `lisops-execution/<身份文件名>.ledger` 保存受保护原子账项，使用操作系统排他锁防止多个进程共用。`taskId/attempt` 相同而命令摘要不同的派发会被拒绝，已完成同次执行仅重放，不再启动进程。账本最多四千零九十六项、六十四 MiB JSON 内容，触限明确拒绝新任务；不会静默淘汰未确认结果。恢复发现预留或运行中的未知窗口时保留 PID 证据、要求人工复核并阻止新执行，避免残留进程重叠；这类记录不能靠确认结果或删除文件来证明此前未执行。Windows 继续采集与心跳，但所有执行请求返回 `EXECUTION_PLATFORM_UNSUPPORTED`。
 
 ## 模拟器与资源采样
 

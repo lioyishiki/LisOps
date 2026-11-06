@@ -47,7 +47,8 @@ public class AgentMachineBoundaryFilter extends OncePerRequestFilter {
     @Override protected void doFilterInternal(HttpServletRequest request,HttpServletResponse response,FilterChain chain) throws ServletException,IOException {
         try {
             String path=ApiRequestPath.canonical(request);
-            if (!path.startsWith("/agent/v1/") && !path.startsWith("/internal/agent/v1/")) { chain.doFilter(request,response); return; }
+            if (!path.startsWith("/agent/v1/") && !path.startsWith("/internal/agent/v1/")
+                    && !path.startsWith("/internal/tasks/v1/")) { chain.doFilter(request,response); return; }
             requireBoundary(request,path);
             response.setHeader("Cache-Control","no-store");
             chain.doFilter(new BoundedServletRequest(request,bodyLimit(path)),response);

@@ -19,7 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** 将一次性注册凭证兑换为探针身份，并验证身份摘要与恢复代际。 */
 @Service("agentCredentialService")
 public class AgentCredentialServiceImpl implements AgentCredentialService {
-    private static final Set<String> POLICY = Set.of("BASIC_INFO","HEARTBEAT","METRICS","PROCESS_SNAPSHOT","LOG_WINDOW");
+    private static final Set<String> POLICY = Set.of("BASIC_INFO","HEARTBEAT","METRICS","PROCESS_SNAPSHOT","LOG_WINDOW","TASK_EXECUTION");
     private final AgentRepository agents;
     private final RegistrationCredentialConsumer bootstrap;
     private final TrustedRecovery recovery;

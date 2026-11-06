@@ -2,7 +2,7 @@
 
 LisOps 是一个基于 Java、Go 和 Python 的分布式 AI 运维平台，面向主机监控、探针管理、任务调度与智能故障诊断。
 
-项目处于早期开发中，提供六项开发依赖、四个 Java 服务、Python 合成诊断服务、Go 主机探针与 Vue 管理界面。已实现登录、用户角色与主机资源授权、主机资产和分组、审计、探针注册、WSS 连接、心跳重连、主机指标查询、阈值告警、站内通知和受控只读诊断证据。任务调度和真实 AI 推理仍在开发。
+项目处于早期开发中，提供六项开发依赖、四个 Java 服务、Python 合成诊断服务、Go 主机探针与 Vue 管理界面。已实现登录、用户角色与主机资源授权、主机资产和分组、审计、探针注册、WSS 连接、心跳重连、主机指标查询、阈值告警、站内通知、受控只读诊断证据、受控任务和定时巡检。真实 AI 推理仍在开发。
 
 ## 本地运行
 
@@ -21,7 +21,7 @@ MinIO 首次运行需要从锁定源码构建。完整端口、认证、诊断�
 
 ## 服务基础
 
-Java 角色提供健康、就绪、实例身份和 OpenAPI 导出；`lisops-common` 保存共同运行能力，`lisops-infrastructure` 保存共享项目适配和数据库迁移，各服务在自身 POM 中直接选择所需官方 starter 或 SDK。control-plane 提供身份、权限、资产、指标、告警与受控证据管理，API gateway 转发浏览器业务并校验请求边界。agent-gateway 管理主动 WSS 连接、路由租约和类型化采集请求。Python 通过 gRPC 返回确定的合成诊断结果，并提供 LangGraph 最小图验证。Go 探针支持 Linux amd64 和 Windows amd64 的主机采集，Vue 提供对应管理、监控和诊断页面。
+Java 角色提供健康、就绪、实例身份和 OpenAPI 导出；`lisops-common` 保存共同运行能力，`lisops-infrastructure` 保存共享项目适配和数据库迁移，各服务在自身 POM 中直接选择所需官方 starter 或 SDK。control-plane 提供身份、权限、资产、指标、告警、受控证据及任务计划管理，API gateway 转发浏览器业务并校验请求边界。agent-gateway 管理主动 WSS 连接、路由租约、类型化采集和任务执行消息；task-worker 持久接收任务事件并按权威许可派发。Python 通过 gRPC 返回确定的合成诊断结果，并提供 LangGraph 最小图验证。Go 探针支持 Linux amd64 和 Windows amd64 的主机采集，Vue 提供对应管理、监控和诊断页面。
 
 浏览器通过 HttpOnly Cookie 登录，写操作使用会话绑定 CSRF 和精确 Origin 校验。动作权限与主机资源授权共同生效，管理员也须获得主机范围授权。主机建档保持“未注册”，注册凭证绑定单台主机、10 分钟有效且只能消费一次。探针通过 HTTPS 注册后保存独立身份，以 WSS 主动连接；只有首个有效心跳才确认在线。平台每 10 秒接收心跳，最后有效心跳达到 30 秒后判离线，支持身份轮换和吊销。Linux、Windows 支持 CPU、内存、磁盘、网络和运行时间采集；不支持的观测明确标为缺失。
 
@@ -31,13 +31,16 @@ Java 角色提供健康、就绪、实例身份和 OpenAPI 导出；`lisops-comm
 
 运行业务进程前需要 JDK 21、Python 3.12.10、Node 24.15.0、npm 11.12.1 和 Go 1.27.3，具体入口与边界见各模块 README。Java 使用仓库内 Maven Wrapper；依赖版本通过各语言锁文件固定。
 
+受控任务支持 Linux 探针上的 `uname`、`id` 固定只读目录，提交与独立审批分离。任务意图、消息投递、进程启动和最终结果分别留痕；重复投递复用原任务尝试，断线后从探针受保护账本重放输出与结果。输出先脱敏，双流共享 1 MiB 预算；支持取消和最多五分钟的执行期限。未知执行保留并发占位并要求人工复核，复核记录不会自动重跑。Windows 采集能力保留，执行任务明确拒绝。
+
+定时巡检默认停用，使用受限的六字段 Quartz Cron、IANA 时区和固定 tzdb 版本，预览与实际触发共用解析器。计划变更撤销旧许可，触发保持原 UTC 时间并单独记录跳过和阻塞原因；过期补触发最多补十五分钟内最新一次，未终止执行重叠时跳过。任务与计划页面分别展示执行事实和调度事实。
+
 部署依赖配置位于 `deploy/local/`；Java 进程配置由各角色的 `application.yaml` 导入共享模块中按用途拆分的配置，Python 配置见 `lisops-ai-service/README.md`。初始化产生的本地秘密只保存在被忽略的环境文件中，服务地址和秘密通过各用途的环境变量注入。公共模板不包含开发者环境的实际配置。
 
 完整基础验证入口为 `pwsh -File scripts/verify-foundation.ps1 -ReportDirectory .build/foundation-report`。入口会创建干净的验证环境，运行构建、契约和真实依赖检查；需要专用 Docker 环境及额外的 Java 8/17 拒绝测试工具链，详见[验证说明](.github/workflows/README.md)。
 
 ## 规划功能
 
-- 任务调度：执行授权范围内的白名单任务，支持即时执行与定时调度。
 - AI 分析：通过 LangGraph 编排只读诊断工作流，生成带有证据来源的分析结果。
 - 分布式运行：支持服务拆分、消息驱动和多实例部署。
 
@@ -47,7 +50,7 @@ Java 角色提供健康、就绪、实例身份和 OpenAPI 导出；`lisops-comm
 
 Go 探针主动建立 WSS 连接，上报主机数据并接收任务；Java 服务负责认证授权、业务管理、任务调度与连接管理；Python 服务通过 gRPC 提供 AI 诊断能力；Vue 3 前端提供统一操作界面。
 
-主机时序指标存入 VictoriaMetrics，业务状态、无值接收台账与审计数据存入 PostgreSQL。RabbitMQ 用于告警通知及后续异步任务，Redis 用于缓存和连接路由，MinIO 用于私有诊断证据对象。
+主机时序指标存入 VictoriaMetrics，业务状态、无值接收台账与审计数据存入 PostgreSQL。RabbitMQ 用于告警通知及受控任务，Redis 用于缓存和连接路由，MinIO 用于私有诊断证据对象。
 
 ## 技术栈
 
@@ -73,9 +76,9 @@ Go 探针主动建立 WSS 连接，上报主机数据并接收任务；Java 服�
 | 目录 | 职责 |
 | --- | --- |
 | `lisops-server` | Java 后端，包括四个运行角色、纯协议契约、共同运行库和共享基础设施适配库；[模块及依赖说明](lisops-server/README.md) |
-| `lisops-agent` | HTTPS 注册、WSS 心跳、主机指标、持久补传和受控进程/日志采集 |
+| `lisops-agent` | HTTPS 注册、WSS 心跳、主机指标、持久补传、受控采集和 Linux 只读任务执行 |
 | `lisops-ai-service` | Python gRPC 合成诊断和 LangGraph 最小图；后续接入真实诊断工作流 |
-| `lisops-web` | 登录、资产、权限、审计、探针连接、指标图表、规则告警和证据查询界面 |
+| `lisops-web` | 登录、资产、权限、审计、探针连接、指标图表、告警、证据、任务与巡检计划界面 |
 | `contracts` | HTTP、WSS 和 gRPC 的跨语言协议 |
 | `deploy` | 部署配置 |
 | `scripts` | 契约生成、构建和架构边界检查等项目辅助脚本 |

@@ -9,6 +9,8 @@ import EvidenceView from './views/EvidenceView.vue';
 import GroupsView from './views/GroupsView.vue';
 import IdentityView from './views/IdentityView.vue';
 import AuditView from './views/AuditView.vue';
+import TasksView from './views/tasks/TasksView.vue';
+import SchedulePlans from './views/schedules/SchedulePlans.vue';
 import { useSession } from './composables/session';
 
 export const sections = [
@@ -17,6 +19,8 @@ export const sections = [
   { id: 'metrics', label: '主机指标', action: 'metric:read', component: MetricsView },
   { id: 'alerts', label: '告警与规则', action: 'alert:read', component: AlertsView },
   { id: 'evidence', label: '只读诊断证据', action: 'evidence:read', component: EvidenceView },
+  { id: 'tasks', label: '受控任务', action: 'task:read', component: TasksView },
+  { id: 'schedules', label: '定时巡检', action: 'task:read', component: SchedulePlans },
   { id: 'groups', label: '主机分组', action: 'group:read', component: GroupsView },
   { id: 'identity', label: '用户与角色', action: 'identity:manage', component: IdentityView },
   { id: 'audit', label: '审计记录', action: 'audit:read', component: AuditView }
