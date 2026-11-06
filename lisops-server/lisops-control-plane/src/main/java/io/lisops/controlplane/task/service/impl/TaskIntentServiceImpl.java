@@ -47,8 +47,12 @@ public class TaskIntentServiceImpl implements TaskIntentService {
         tasks.event(row.id(),"SCHEDULE_CREATED","已核验定时来源的固定审批和当前创建人权限",intent.ownerId());
         recovery.requireCurrent(intent.recoveryGeneration());return tasks.view(tasks.find(row.id()));
     }
-    /** 返回执行占位的可信释放事实，供调度重叠检查使用。 {@inheritDoc} */
-    @Override @Transactional(readOnly=true) public boolean executionReleased(EntityId taskId) { return tasks.find(taskId).executionReleased(); }
+    /** 仅任务已终结且执行已确认释放时允许清理巡检占位，结果未知时继续阻止重叠。 {@inheritDoc} */
+    @Override @Transactional(readOnly=true) public boolean executionReleased(EntityId taskId) {
+        var task=tasks.find(taskId);
+        // 未派发任务的释放标记只表示尚未取得执行槽，不能据此认定整次巡检已经结束。
+        return task.status().terminal() && task.executionReleased() && !task.requiresManualReview();
+    }
     /** 后台重新核验真实创建人、主机授权与 Linux 执行能力。 {@inheritDoc} */
     @Override public void requireOwner(EntityId ownerId,Set<EntityId> hostIds,String generation) {
         recovery.requireCurrent(generation);owners.requireTaskOwner(ownerId,hostIds,generation);

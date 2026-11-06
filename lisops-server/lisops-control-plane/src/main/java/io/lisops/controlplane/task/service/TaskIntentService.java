@@ -14,9 +14,9 @@ public interface TaskIntentService {
      */
     TaskDtos.TaskView createScheduled(ScheduledTaskIntent intent);
     /**
-     * 核对可信终止或确认未开始。
+     * 核对任务已终结且执行已确认释放，供巡检派发与活动占位清理统一判断。
      * @param taskId 任务标识
-     * @return 是否可以释放活动占位
+     * @return 仅任务处于终态、执行已释放且无需人工复核时允许释放活动占位
      */
     boolean executionReleased(EntityId taskId);
     /**
